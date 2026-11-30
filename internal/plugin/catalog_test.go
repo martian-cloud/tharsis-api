@@ -85,19 +85,19 @@ func TestNewObjectStorePlugin(t *testing.T) {
 	})
 }
 
-func TestNewJWSProviderPlugin(t *testing.T) {
+func TestNewSigningKeyProviderPlugin(t *testing.T) {
 	lg, _ := logger.NewForTest()
 
 	t.Run("memory backend", func(t *testing.T) {
-		cfg := &config.Config{JWSProviderPluginType: "memory"}
-		plugin, err := newJWSProviderPlugin(t.Context(), lg, cfg)
+		cfg := &config.Config{SigningKeyProviderPluginType: "memory"}
+		plugin, err := newSigningKeyProviderPlugin(t.Context(), lg, cfg)
 		require.NoError(t, err)
 		assert.NotNil(t, plugin)
 	})
 
 	t.Run("unknown type errors", func(t *testing.T) {
-		cfg := &config.Config{JWSProviderPluginType: "bogus"}
-		plugin, err := newJWSProviderPlugin(t.Context(), lg, cfg)
+		cfg := &config.Config{SigningKeyProviderPluginType: "bogus"}
+		plugin, err := newSigningKeyProviderPlugin(t.Context(), lg, cfg)
 		assert.Error(t, err)
 		assert.Nil(t, plugin)
 	})

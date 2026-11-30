@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<cb56e87b63d4bd8a785546836bcaa59b>>
+ * @generated SignedSource<<f53773f3d6e938fe22389481622caebb>>
  * @lightSyntaxTransform
  */
 
@@ -13,7 +13,7 @@ export type GroupDetailsFragment_group$data = {
   readonly fullPath: string;
   readonly id: string;
   readonly name: string;
-  readonly " $fragmentSpreads": FragmentRefs<"CleanupPoliciesFragment_namespace" | "FederatedRegistriesFragment_group" | "GPGKeysFragment_group" | "GroupDetailsIndexFragment_group" | "GroupPackagesFragment_group" | "GroupPoliciesFragment_group" | "GroupRunnersFragment_group" | "GroupRunsFragment_group" | "GroupSettingsFragment_group" | "ManagedIdentitiesFragment_group" | "NamespaceActivityFragment_activity" | "NamespaceMembershipsFragment_memberships" | "ProviderMirrorsFragment_namespace" | "ServiceAccountsFragment_group" | "TerraformModulesFragment_group" | "VCSProvidersFragment_group" | "VariablesFragment_variables">;
+  readonly " $fragmentSpreads": FragmentRefs<"CleanupPoliciesFragment_namespace" | "FederatedRegistriesFragment_group" | "GPGKeysFragment_group" | "GroupDetailsIndexFragment_group" | "GroupPackagesFragment_group" | "GroupPoliciesFragment_group" | "GroupRunnersFragment_group" | "GroupRunsFragment_group" | "GroupSettingsFragment_group" | "ManagedIdentitiesFragment_group" | "NamespaceActivityFragment_activity" | "NamespaceAuditEventsFragment_namespace" | "NamespaceMembershipsFragment_memberships" | "ProviderMirrorsFragment_namespace" | "ServiceAccountsFragment_group" | "TerraformModulesFragment_group" | "VCSProvidersFragment_group" | "VariablesFragment_variables">;
   readonly " $fragmentType": "GroupDetailsFragment_group";
 };
 export type GroupDetailsFragment_group$key = {
@@ -131,6 +131,11 @@ const node: ReaderFragment = {
     {
       "args": null,
       "kind": "FragmentSpread",
+      "name": "NamespaceAuditEventsFragment_namespace"
+    },
+    {
+      "args": null,
+      "kind": "FragmentSpread",
       "name": "GroupSettingsFragment_group"
     }
   ],
@@ -138,6 +143,6 @@ const node: ReaderFragment = {
   "abstractKey": null
 };
 
-(node as any).hash = "08e0cbf75e049a51daeaad7dfb6f1aac";
+(node as any).hash = "8c1dfd00e0d2bb1cbfb09aab941211a8";
 
 export default node;

@@ -180,14 +180,14 @@ func (r *ConfigResolver) CorsAllowedOrigins() string {
 	return r.cfg.CorsAllowedOrigins
 }
 
-// AsymmetricSigningKeyRotationPeriodDays resolver
-func (r *ConfigResolver) AsymmetricSigningKeyRotationPeriodDays() int32 {
-	return int32(r.cfg.AsymmetricSigningKeyRotationPeriodDays)
+// JWTSigningKeyRotationPeriodDays resolver
+func (r *ConfigResolver) JWTSigningKeyRotationPeriodDays() int32 {
+	return int32(r.cfg.JWTSigningKeyRotationPeriodDays)
 }
 
-// AsymmetricSigningKeyDecommissionPeriodDays resolver
-func (r *ConfigResolver) AsymmetricSigningKeyDecommissionPeriodDays() int32 {
-	return int32(r.cfg.AsymmetricSigningKeyDecommissionPeriodDays)
+// JWTSigningKeyDecommissionPeriodDays resolver
+func (r *ConfigResolver) JWTSigningKeyDecommissionPeriodDays() int32 {
+	return int32(r.cfg.JWTSigningKeyDecommissionPeriodDays)
 }
 
 // UserCredentialLoginEnabled resolver
@@ -233,9 +233,9 @@ func (r *ConfigResolver) RateLimitStorePluginType() string {
 	return r.cfg.RateLimitStorePluginType
 }
 
-// JWSProviderPluginType resolver
-func (r *ConfigResolver) JWSProviderPluginType() string {
-	return r.cfg.JWSProviderPluginType
+// SigningKeyProviderPluginType resolver
+func (r *ConfigResolver) SigningKeyProviderPluginType() string {
+	return r.cfg.SigningKeyProviderPluginType
 }
 
 // SecretManagerPluginType resolver
@@ -346,9 +346,9 @@ func (r *ConfigResolver) RateLimitStorePluginData() []*PluginDataEntryResolver {
 	return mapToPluginDataEntries(r.cfg.RateLimitStorePluginData)
 }
 
-// JWSProviderPluginData resolver
-func (r *ConfigResolver) JWSProviderPluginData() []*PluginDataEntryResolver {
-	return mapToPluginDataEntries(r.cfg.JWSProviderPluginData)
+// SigningKeyProviderPluginData resolver
+func (r *ConfigResolver) SigningKeyProviderPluginData() []*PluginDataEntryResolver {
+	return mapToPluginDataEntries(r.cfg.SigningKeyProviderPluginData)
 }
 
 // SecretManagerPluginData resolver

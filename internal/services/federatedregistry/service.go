@@ -9,6 +9,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/registry"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -52,7 +53,7 @@ type service struct {
 	logger           logger.Logger
 	dbClient         *db.Client
 	limitChecker     limits.LimitChecker
-	identityProvider auth.SigningKeyManager
+	identityProvider sign.JWTKeyManager
 }
 
 // NewService creates an instance of Service
@@ -60,7 +61,7 @@ func NewService(
 	logger logger.Logger,
 	dbClient *db.Client,
 	limitChecker limits.LimitChecker,
-	identityProvider auth.SigningKeyManager,
+	identityProvider sign.JWTKeyManager,
 ) Service {
 	return newService(
 		logger,
@@ -74,7 +75,7 @@ func newService(
 	logger logger.Logger,
 	dbClient *db.Client,
 	limitChecker limits.LimitChecker,
-	identityProvider auth.SigningKeyManager,
+	identityProvider sign.JWTKeyManager,
 ) Service {
 	return &service{
 		logger,

@@ -2,16 +2,15 @@ package runner
 
 import (
 	"context"
-	"sync"
-	"time"
-
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	jobtypes "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/runner/jobdispatcher/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/job"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/runner"
+	"sync"
+	"time"
 )
 
 const (
@@ -69,12 +68,12 @@ type Client interface {
 
 // InternalTokenProvider is a token provider for internal runners
 type InternalTokenProvider struct {
-	runnerName        string
-	runnerGID         string
-	signingKeyManager auth.SigningKeyManager
-	expires           *time.Time
-	token             string
-	mutex             sync.RWMutex
+	runnerName    string
+	runnerGID     string
+	jwtKeyManager sign.JWTKeyManager
+	expires       *time.Time
+	token         string
+	mutex         sync.RWMutex
 }
 
 // GetToken retrieves an ID token for the internal runner, generating a new one if the current one is expired.
@@ -86,7 +85,7 @@ func (i *InternalTokenProvider) GetToken(ctx context.Context) (string, error) {
 	}
 
 	expiration := time.Now().Add(internalRunnerJWTExpiration)
-	token, err := i.signingKeyManager.GenerateToken(ctx, &auth.TokenInput{
+	token, err := i.jwtKeyManager.GenerateToken(ctx, &sign.TokenInput{
 		Expiration: &expiration,
 		Subject:    i.runnerName,
 		Audience:   internalRunnerJWTAudience,
@@ -116,11 +115,11 @@ func (i *InternalTokenProvider) isTokenExpired() bool {
 }
 
 // NewInternalTokenProvider creates a new InternalTokenProvider for internal runners.
-func NewInternalTokenProvider(runnerName string, runnerID string, signingKeyManager auth.SigningKeyManager) *InternalTokenProvider {
+func NewInternalTokenProvider(runnerName string, runnerID string, jwtKeyManager sign.JWTKeyManager) *InternalTokenProvider {
 	return &InternalTokenProvider{
-		runnerName:        runnerName,
-		runnerGID:         gid.ToGlobalID(types.RunnerModelType, runnerID),
-		signingKeyManager: signingKeyManager,
+		runnerName:    runnerName,
+		runnerGID:     gid.ToGlobalID(types.RunnerModelType, runnerID),
+		jwtKeyManager: jwtKeyManager,
 	}
 }
 

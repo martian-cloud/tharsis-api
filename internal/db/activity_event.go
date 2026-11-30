@@ -245,8 +245,8 @@ func (m *activityEvents) CreateActivityEvent(ctx context.Context, input *models.
 	// TODO: Consider setting trace/span attributes for the input.
 	defer span.End()
 
-	var namespaceID *string
-	if input.NamespacePath != nil {
+	namespaceID := input.NamespaceID
+	if namespaceID == nil && input.NamespacePath != nil {
 
 		namespace, err := getNamespaceByPath(ctx, m.dbClient.getConnection(ctx), *input.NamespacePath)
 		if err != nil {

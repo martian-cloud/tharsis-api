@@ -75,10 +75,8 @@ func PrometheusMiddleware(next http.Handler) http.Handler {
 			callerType = "anonymous"
 		}
 
-		var userAgent string
-		if value := r.Context().Value(contextKeyUserAgent); value != nil {
-			userAgent, _ = value.(string)
-		} else {
+		userAgent := auth.GetUserAgent(r.Context())
+		if userAgent == "" {
 			userAgent = "unknown"
 		}
 

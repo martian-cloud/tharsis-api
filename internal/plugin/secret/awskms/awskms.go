@@ -56,12 +56,12 @@ func newPlugin(
 }
 
 // Create encrypts the value using the KMS key and returns the encrypted value
-func (s *secretManager) Create(ctx context.Context, key string, value string) ([]byte, error) {
+func (s *secretManager) Create(ctx context.Context, key string, value string, opts ...secret.Option) ([]byte, error) {
 	// Encrypt value using kms key
 	input := kms.EncryptInput{
 		KeyId:             &s.keyID,
 		Plaintext:         []byte(value),
-		EncryptionContext: createEncryptionContext(key),
+		EncryptionContext: createEncryptionContext(key, secret.ApplyOptions(opts)),
 	}
 
 	output, err := s.client.Encrypt(ctx, &input)
@@ -73,22 +73,22 @@ func (s *secretManager) Create(ctx context.Context, key string, value string) ([
 }
 
 // Update encrypts the new value using the KMS key
-func (s *secretManager) Update(ctx context.Context, key string, _ []byte, newValue string) ([]byte, error) {
+func (s *secretManager) Update(ctx context.Context, key string, _ []byte, newValue string, opts ...secret.Option) ([]byte, error) {
 	// Delegate to create since this plugin doesn't need to update any existing values
-	return s.Create(ctx, key, newValue)
+	return s.Create(ctx, key, newValue, opts...)
 }
 
 // Get decrypts the secret using the KMS key
-func (s *secretManager) Get(ctx context.Context, key string, secret []byte) (string, error) {
+func (s *secretManager) Get(ctx context.Context, key string, secretData []byte, opts ...secret.Option) (string, error) {
 	// Decrypt secret using kms key
 	input := kms.DecryptInput{
 		KeyId:             &s.keyID,
-		CiphertextBlob:    secret,
-		EncryptionContext: createEncryptionContext(key),
+		CiphertextBlob:    secretData,
+		EncryptionContext: createEncryptionContext(key, secret.ApplyOptions(opts)),
 	}
 	output, err := s.client.Decrypt(ctx, &input)
 	if err != nil {
-		return "", fmt.Errorf("aws kms secret manager failed to deccrypt secret key %q: %w", key, err)
+		return "", fmt.Errorf("aws kms secret manager failed to decrypt secret key %q: %w", key, err)
 	}
 	return string(output.Plaintext), nil
 }
@@ -102,8 +102,16 @@ func clientBuilder(ctx context.Context, region string) (client, error) {
 	return kms.NewFromConfig(awsCfg), nil
 }
 
-// createEncryptionContext uses the app name and variable name for additional security when encrypting secrets
-func createEncryptionContext(varName string) map[string]string {
+// createEncryptionContext binds a secret to the app and to what it is: the variable name for a namespace
+// variable, or the purpose for any other secret. A purpose secret's context has no variable_name, so a variable
+// can never decrypt it, whatever the variable is named.
+func createEncryptionContext(varName string, opts secret.Options) map[string]string {
+	if opts.Purpose != "" {
+		return map[string]string{
+			"app":     "tharsis",
+			"purpose": opts.Purpose,
+		}
+	}
 	return map[string]string{
 		"app":           "tharsis",
 		"variable_name": varName,

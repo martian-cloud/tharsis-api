@@ -26,6 +26,8 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/asynctask"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	auditworker "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/worker"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/cleanup"
 	packageregistrycore "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/packageregistry"
 	providerregistrycore "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/providerregistry"
@@ -37,6 +39,7 @@ import (
 	runtransformers "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/transformers"
 	runtypes "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
 	runvariables "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/variables"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	coreworkspace "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/workspace"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/email"
@@ -56,6 +59,8 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/adminlogtail"
 	agentsvc "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/agent"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/announcement"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/auditevent"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/auditproof"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/cleanuppolicy"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/cli"
 	emailsvc "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/email"
@@ -78,6 +83,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/runner"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/scim"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/serviceaccount"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/signingkey"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/team"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/user"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/variable"
@@ -206,10 +212,10 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 	}
 	emailWorkerSupervisor.Start(ctx)
 
-	signingKeyManager, err := auth.NewSigningKeyManager(
+	jwtKeyManager, err := sign.NewJWTKeyManager(
 		ctx,
 		logger,
-		pluginCatalog.JWSProvider,
+		pluginCatalog.SigningKeyProvider,
 		dbClient,
 		eventManager,
 		cfg,
@@ -219,15 +225,33 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 		return nil, fmt.Errorf("failed to initialize identity provider: %w", err)
 	}
 
+	// Audit log checkpoint keys share the signing key provider plugin and the asym_signing_keys table with the JWT keys.
+	checkpointKeyManager, err := sign.NewCheckpointKeyManager(ctx, logger, dbClient, &sign.CheckpointKeyManagerOptions{
+		EventManager:       eventManager,
+		Plugin:             pluginCatalog.SigningKeyProvider,
+		PluginType:         cfg.SigningKeyProviderPluginType,
+		DecommissionPeriod: time.Duration(cfg.AuditCheckpointKeyDecommissionPeriodDays) * 24 * time.Hour,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize audit checkpoint key manager: %w", err)
+	}
+
+	// The intermediate data key that encrypts users' audit PII keys is decrypted once per process by the secret manager
+	// plugin, so sequencing and reading events never call KMS. It loads in the background and retries until it
+	// does: a secret manager that is briefly down, or a key that can't be read, holds up only sequencing events with
+	// user actors and reading their personal data, never startup.
+	auditPIIKeyring := audit.NewPIIKeyring(dbClient, pluginCatalog.SecretManager, cfg.SecretManagerPluginType)
+	auditPIIKeyring.Start(ctx, logger)
+
 	userAuth := auth.NewUserAuth(ctx, cfg.OauthProviders, logger, dbClient, maintenanceMonitor, openIDConfigFetcher, cfg.AdminUserEmail)
 	federatedRegistryAuth := auth.NewFederatedRegistryAuth(ctx, cfg.FederatedRegistryTrustPolicies, logger, openIDConfigFetcher, dbClient)
 
 	inheritedSettingsResolver := namespace.NewInheritedSettingResolver(dbClient)
 
-	authenticator := auth.NewAuthenticator(userAuth, federatedRegistryAuth, signingKeyManager, dbClient, maintenanceMonitor, inheritedSettingsResolver, cfg.JWTIssuerURL)
+	authenticator := auth.NewAuthenticator(userAuth, federatedRegistryAuth, jwtKeyManager, dbClient, maintenanceMonitor, inheritedSettingsResolver, cfg.JWTIssuerURL)
 	userSessionManager, err := auth.NewUserSessionManager(
 		dbClient,
-		signingKeyManager,
+		jwtKeyManager,
 		authenticator,
 		logger,
 		cfg.UserSessionAccessTokenExpirationMinutes,
@@ -253,15 +277,15 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 	logStreamStore := logstream.NewLogStore(trackedObjectStore, dbClient.ObjectStoreRefs)
 	logStreamManager := logstream.New(logStreamStore, dbClient, eventManager, logger, cfg.MaxLogStreamSizeBytes)
 
-	managedIdentityDelegates, err := managedidentity.NewManagedIdentityDelegateMap(ctx, signingKeyManager)
+	managedIdentityDelegates, err := managedidentity.NewManagedIdentityDelegateMap(ctx, jwtKeyManager)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize managed identity delegate map %v", err)
 	}
 
 	limits := limits.NewLimitChecker(dbClient)
 	notificationManager := namespace.NewNotificationManager(dbClient, inheritedSettingsResolver)
-	federatedRegistryClient := registry.NewFederatedRegistryClient(logger, signingKeyManager, apiVersion, outboundPolicy)
-	moduleResolver := registry.NewModuleResolver(dbClient, httpClient, federatedRegistryClient, logger, cfg.TharsisAPIURL, signingKeyManager)
+	federatedRegistryClient := registry.NewFederatedRegistryClient(logger, jwtKeyManager, apiVersion, outboundPolicy)
+	moduleResolver := registry.NewModuleResolver(dbClient, httpClient, federatedRegistryClient, logger, cfg.TharsisAPIURL, jwtKeyManager)
 	runVariablesBuilder := runvariables.NewBuilder(dbClient, pluginCatalog.SecretManager, artifactStore)
 	runAdmitter := admission.New(dbClient)
 	runCmdFactory := runcommands.NewFactory(logger, dbClient, runAdmitter, runVariablesBuilder, moduleResolver, cfg.TerraformCLIVersionConstraint, limits, artifactStore)
@@ -307,6 +331,11 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 
 	objectstoregc.NewJanitor(logger, dbClient, pluginCatalog.ObjectStore, maintenanceMonitor).Start(ctx)
 
+	// Start the audit log's partition maintenance and log workers. Tiles and checkpoints go to the object store
+	// plugin itself, never the tracked store: audit objects have no owner row, so the janitor would reclaim them.
+	auditworker.Start(ctx, logger, cfg.AuditEventLogging, dbClient, maintenanceMonitor, eventManager, pluginCatalog.ObjectStore, checkpointKeyManager,
+		auditPIIKeyring, time.Duration(cfg.AuditEventRetentionDays)*24*time.Hour)
+
 	// Start namespace cleanup policy sweeper
 	cleanup.NewScheduler(
 		dbClient,
@@ -316,7 +345,11 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 
 	// Services.
 	var (
-		activityService            = activityevent.NewService(dbClient, logger)
+		activityService   = activityevent.NewService(dbClient, logger)
+		auditEventService = auditevent.NewService(logger, dbClient, auditPIIKeyring)
+		// Proofs read the tiles and checkpoints the log workers publish to the object store plugin itself, and
+		// restore recovery verifies them with the checkpoint keys.
+		auditProofService          = auditproof.NewService(logger, dbClient, pluginCatalog.ObjectStore, checkpointKeyManager, auditPIIKeyring)
 		adminLogTailService        = adminlogtail.NewService(pluginCatalog.AdminLogTailStore)
 		cliService                 = cli.NewService(logger, httpClient, taskManager, cliStore, cfg.TerraformCLIVersionConstraint)
 		announcementService        = announcement.NewService(logger, dbClient, emailEnqueuer)
@@ -324,9 +357,9 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 		namespaceMembershipService = namespacemembership.NewService(logger, dbClient, emailEnqueuer, notificationManager)
 		groupService               = group.NewService(logger, dbClient, limits, namespaceMembershipService, inheritedSettingsResolver)
 		workspaceService           = workspacesvc.NewService(logger, dbClient, limits, artifactStore, eventManager, cfg.TerraformCLIVersionConstraint, inheritedSettingsResolver)
-		jobService                 = job.NewService(logger, dbClient, runCmdProcessor, runCmdFactory, signingKeyManager, logStreamManager, eventManager)
+		jobService                 = job.NewService(logger, dbClient, runCmdProcessor, runCmdFactory, jwtKeyManager, logStreamManager, eventManager)
 		managedIdentityService     = managedidentity.NewService(logger, dbClient, limits, managedIdentityDelegates, workspaceService)
-		saService                  = serviceaccount.NewService(logger, dbClient, limits, signingKeyManager, openIDConfigFetcher, cfg.ServiceAccountClientSecretMaxExpirationDays)
+		saService                  = serviceaccount.NewService(logger, dbClient, limits, jwtKeyManager, openIDConfigFetcher, cfg.ServiceAccountClientSecretMaxExpirationDays)
 		variableService            = variable.NewService(logger, dbClient, limits, pluginCatalog.SecretManager, cfg.DisableSensitiveVariableFeature)
 		teamService                = team.NewService(logger, dbClient)
 		providerRegistryService    = providerregistry.NewService(logger, dbClient, limits, providerRegistryStore)
@@ -336,12 +369,13 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 		cleanupPolicyService       = cleanuppolicy.NewService(logger, dbClient)
 		gpgKeyService              = gpgkey.NewService(logger, dbClient, limits)
 		scimService                = scim.NewService(logger, dbClient, cfg.OauthProviders, cfg.SCIMTokenMaxExpirationDays)
-		federatedRegistryService   = federatedregistry.NewService(logger, dbClient, limits, signingKeyManager)
+		federatedRegistryService   = federatedregistry.NewService(logger, dbClient, limits, jwtKeyManager)
 		providerRegistryClient     = provider.NewRegistryClient(httpClient)
 		runService                 = run.NewService(logger, dbClient, runCmdProcessor, runCmdFactory, artifactStore, eventManager, runVariablesBuilder)
 		runnerService              = runner.NewService(logger, dbClient, limits, logStreamManager, eventManager)
 		roleService                = role.NewService(logger, dbClient)
 		resourceLimitService       = resourcelimit.NewService(logger, dbClient)
+		signingKeyService          = signingkey.NewService(logger, jwtKeyManager, checkpointKeyManager)
 		providerMirrorService      = providermirror.NewService(logger, dbClient, providerRegistryClient, limits, mirrorStore)
 		maintenanceModeService     = maint.NewService(logger, dbClient)
 		emailService               = emailsvc.NewService(logger, dbClient)
@@ -371,6 +405,8 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 
 	serviceCatalog := &services.Catalog{
 		ActivityEventService:             activityService,
+		AuditEventService:                auditEventService,
+		AuditProofService:                auditProofService,
 		CleanupPolicyService:             cleanupPolicyService,
 		AdminLogTailService:              adminLogTailService,
 		AnnouncementService:              announcementService,
@@ -387,6 +423,7 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 		PolicyService:                    policySetService,
 		NamespaceService:                 namespaceService,
 		ResourceLimitService:             resourceLimitService,
+		SigningKeyService:                signingKeyService,
 		RoleService:                      roleService,
 		RunnerService:                    runnerService,
 		RunService:                       runService,
@@ -468,7 +505,7 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 		}
 	}
 
-	router, err := api.BuildRouter(ctx, cfg, logger, respWriter, pluginCatalog, authenticator, openIDConfigFetcher, serviceCatalog, universalSearchManager, userSessionManager, signingKeyManager, httpClient, apiVersion)
+	router, err := api.BuildRouter(ctx, cfg, logger, respWriter, pluginCatalog, authenticator, openIDConfigFetcher, serviceCatalog, universalSearchManager, userSessionManager, jwtKeyManager, checkpointKeyManager, httpClient, apiVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -503,7 +540,7 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 				DispatcherType:       r.JobDispatcherType,
 				ServiceDiscoveryHost: cfg.ServiceDiscoveryHost,
 				PluginData:           r.JobDispatcherData,
-				TokenGetterFunc:      rnr.NewInternalTokenProvider(r.Name, runnerModel.Metadata.ID, signingKeyManager).GetToken,
+				TokenGetterFunc:      rnr.NewInternalTokenProvider(r.Name, runnerModel.Metadata.ID, jwtKeyManager).GetToken,
 			})
 		if err != nil {
 			return nil, fmt.Errorf("failed to create runner %v", err)

@@ -86,6 +86,7 @@ func NewServer(ctx context.Context, options *ServerOptions) *Server {
 
 	// Create server instances.
 	var (
+		auditLogServer                = servers.NewAuditLogServer(options.ServiceCatalog)
 		authSettingsServer            = servers.NewAuthSettingsServer(options.APIServerConfig)
 		callerIdentityServer          = servers.NewCallerIdentityServer(options.ServiceCatalog)
 		configurationVersionServer    = servers.NewConfigurationVersionServer(options.ServiceCatalog)
@@ -103,6 +104,7 @@ func NewServer(ctx context.Context, options *ServerOptions) *Server {
 		runGateServer                 = servers.NewRunGateServer(options.ServiceCatalog)
 		runnerServer                  = servers.NewRunnerServer(options.ServiceCatalog)
 		serviceAccountServer          = servers.NewServiceAccountServer(options.ServiceCatalog)
+		signingKeyServer              = servers.NewSigningKeyServer(options.ServiceCatalog)
 		stateVersionServer            = servers.NewStateVersionServer(options.ServiceCatalog)
 		teamServer                    = servers.NewTeamServer(options.ServiceCatalog)
 		terraformModuleServer         = servers.NewTerraformModuleServer(options.ServiceCatalog)
@@ -116,6 +118,7 @@ func NewServer(ctx context.Context, options *ServerOptions) *Server {
 	)
 
 	// Register servers.
+	pb.RegisterAuditLogsServer(s, auditLogServer)
 	pb.RegisterAuthSettingsServer(s, authSettingsServer)
 	pb.RegisterCallerIdentityServer(s, callerIdentityServer)
 	pb.RegisterConfigurationVersionsServer(s, configurationVersionServer)
@@ -133,6 +136,7 @@ func NewServer(ctx context.Context, options *ServerOptions) *Server {
 	pb.RegisterRunGatesServer(s, runGateServer)
 	pb.RegisterRunnersServer(s, runnerServer)
 	pb.RegisterServiceAccountsServer(s, serviceAccountServer)
+	pb.RegisterSigningKeysServer(s, signingKeyServer)
 	pb.RegisterStateVersionsServer(s, stateVersionServer)
 	pb.RegisterTeamsServer(s, teamServer)
 	pb.RegisterTerraformModulesServer(s, terraformModuleServer)

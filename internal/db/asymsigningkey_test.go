@@ -29,6 +29,7 @@ func TestGetAsymSigningKeyByID(t *testing.T) {
 		PublicKey:  []byte("test-public-key"),
 		PluginData: []byte("test-plugin-data"),
 		Status:     models.AsymSigningKeyStatusCreating,
+		KeyUsage:   models.AsymSigningKeyUsageJWS,
 	})
 	require.NoError(t, err)
 
@@ -84,6 +85,7 @@ func TestGetAsymSigningKeyByTRN(t *testing.T) {
 		PublicKey:  []byte("test-public-key"),
 		PluginData: []byte("test-plugin-data"),
 		Status:     models.AsymSigningKeyStatusCreating,
+		KeyUsage:   models.AsymSigningKeyUsageJWS,
 	})
 	require.NoError(t, err)
 
@@ -143,11 +145,21 @@ func TestCreateAsymSigningKey(t *testing.T) {
 
 	testCases := []testCase{
 		{
+			name: "usage is required",
+			asymSigningKey: &models.AsymSigningKey{
+				PublicKey:  []byte("test-public-key"),
+				PluginData: []byte("test-plugin-data"),
+				Status:     models.AsymSigningKeyStatusCreating,
+			},
+			expectErrorCode: errors.EInvalid,
+		},
+		{
 			name: "successfully create resource",
 			asymSigningKey: &models.AsymSigningKey{
 				PublicKey:  []byte("test-public-key"),
 				PluginData: []byte("test-plugin-data"),
 				Status:     models.AsymSigningKeyStatusCreating,
+				KeyUsage:   models.AsymSigningKeyUsageJWS,
 			},
 		},
 		{
@@ -156,6 +168,7 @@ func TestCreateAsymSigningKey(t *testing.T) {
 				PublicKey:  []byte("another-public-key"),
 				PluginData: []byte("another-plugin-data"),
 				Status:     models.AsymSigningKeyStatusDecommissioning,
+				KeyUsage:   models.AsymSigningKeyUsageJWS,
 			},
 		},
 	}
@@ -186,6 +199,7 @@ func TestUpdateAsymSigningKey(t *testing.T) {
 		PublicKey:  []byte("original-public-key"),
 		PluginData: []byte("original-plugin-data"),
 		Status:     models.AsymSigningKeyStatusCreating,
+		KeyUsage:   models.AsymSigningKeyUsageJWS,
 	})
 	require.NoError(t, err)
 
@@ -251,6 +265,7 @@ func TestDeleteAsymSigningKey(t *testing.T) {
 		PublicKey:  []byte("test-public-key"),
 		PluginData: []byte("test-plugin-data"),
 		Status:     models.AsymSigningKeyStatusCreating,
+		KeyUsage:   models.AsymSigningKeyUsageJWS,
 	})
 	require.NoError(t, err)
 
@@ -304,6 +319,7 @@ func TestGetAsymSigningKeys(t *testing.T) {
 		PublicKey:  []byte("test-public-key-1"),
 		PluginData: []byte("test-plugin-data-1"),
 		Status:     models.AsymSigningKeyStatusCreating,
+		KeyUsage:   models.AsymSigningKeyUsageJWS,
 	})
 	require.NoError(t, err)
 
@@ -311,18 +327,21 @@ func TestGetAsymSigningKeys(t *testing.T) {
 		PublicKey:  []byte("test-public-key-2"),
 		PluginData: []byte("test-plugin-data-2"),
 		Status:     models.AsymSigningKeyStatusDecommissioning,
+		KeyUsage:   models.AsymSigningKeyUsageJWS,
 	})
 	require.NoError(t, err)
 
-	// A key of another usage, as a later release adds for audit checkpoints. This version has no way to create
-	// one, so it is inserted directly.
-	_, err = testClient.client.getConnection(ctx).Exec(ctx,
-		`INSERT INTO asym_signing_keys (id, version, created_at, updated_at, public_key, plugin_data, plugin_type, pub_key_id, status, key_usage)
-		VALUES (gen_random_uuid(), 1, NOW(), NOW(), 'checkpoint-public-key', 'checkpoint-plugin-data', 'memory', 'checkpoint-key-id', 'active', 'audit_checkpoint')`)
+	// A key of another usage, which JWS filters must exclude.
+	_, err = testClient.client.AsymSigningKeys.CreateAsymSigningKey(ctx, &models.AsymSigningKey{
+		PublicKey:  []byte("checkpoint-public-key"),
+		PluginData: []byte("checkpoint-plugin-data"),
+		Status:     models.AsymSigningKeyStatusActive,
+		KeyUsage:   models.AsymSigningKeyUsageAuditCheckpoint,
+	})
 	require.NoError(t, err)
 
 	jwsUsage := models.AsymSigningKeyUsageJWS
-	checkpointUsage := models.AsymSigningKeyUsage("audit_checkpoint")
+	checkpointUsage := models.AsymSigningKeyUsageAuditCheckpoint
 
 	type testCase struct {
 		filter            *AsymSigningKeyFilter
@@ -385,6 +404,7 @@ func TestGetAsymSigningKeysWithPaginationAndSorting(t *testing.T) {
 			PublicKey:  []byte(fmt.Sprintf("test-public-key-%d", i)),
 			PluginData: []byte(fmt.Sprintf("test-plugin-data-%d", i)),
 			Status:     models.AsymSigningKeyStatusDecommissioning,
+			KeyUsage:   models.AsymSigningKeyUsageJWS,
 		})
 		require.NoError(t, err)
 	}

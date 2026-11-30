@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://audit.tharsis.example/schema/v1/details.json",
+  "$defs": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+
+    "empty": { "type": "object", "additionalProperties": false },
+
+    "admin_mode": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "expires_at": { "type": "string", "format": "date-time", "maxLength": 64 }
+      }
+    },
+
+    "membership.update": {
+      "type": "object", "additionalProperties": false,
+      "required": ["member_type", "member_id", "previous_role_id", "role_id"],
+      "properties": {
+        "member_type":      { "enum": ["user", "service_account", "team"] },
+        "member_id":        { "$ref": "#/$defs/id" },
+        "previous_role_id": { "$ref": "#/$defs/id" },
+        "role_id":          { "$ref": "#/$defs/id" }
+      }
+    },
+
+    "audit_log.recovered": {
+      "type": "object", "additionalProperties": false, "required": ["lost_start", "lost_end"],
+      "properties": {
+        "lost_start":    { "type": "integer", "minimum": 0, "maximum": 9007199254740991,
+                           "description": "the first position a database restore lost, inclusive" },
+        "lost_end":      { "type": "integer", "minimum": 0, "maximum": 9007199254740991,
+                           "description": "the end of the lost positions, exclusive: this event's own position" }
+      }
+    },
+
+    "user.audit_pii_erase": {
+      "type": "object", "additionalProperties": false, "required": ["kid", "erasure_ref"],
+      "properties": {
+        "kid":         { "$ref": "#/$defs/id", "description": "the destroyed audit PII key; never the person" },
+        "erasure_ref": { "type": "string", "minLength": 1, "maxLength": 128,
+                         "description": "the approved erasure request" }
+      }
+    },
+
+    "service_account.login": {
+      "type": "object", "additionalProperties": false, "required": ["method"],
+      "properties": {
+        "method":     { "enum": ["oidc_federated", "client_credentials"] },
+        "issuer":     { "type": "string", "format": "uri", "maxLength": 2048,
+                        "description": "issuer of the trust policy the OIDC token satisfied" },
+        "expires_at": { "type": "string", "format": "date-time", "maxLength": 64,
+                        "description": "when the issued token expires" }
+      }
+    }
+  }
+}

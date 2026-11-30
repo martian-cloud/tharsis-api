@@ -20,6 +20,7 @@ import {
 } from 'mdi-material-ui';
 import { Link } from 'react-router-dom';
 import Drawer from '../common/Drawer';
+import { AuditIcon } from '../common/Icons';
 import NamespaceAvatar from '../common/NamespaceAvatar';
 
 interface Props {
@@ -45,6 +46,7 @@ const NAV_SECTIONS = [
             { route: 'service_accounts', label: 'Service Accounts', icon: <ServiceAccountIcon /> },
             { route: 'policies', label: 'Policies', icon: <PolicyIcon /> },
             { route: 'members', label: 'Members', icon: <MembersIcon /> },
+            { route: 'audit_events', label: 'Audit Events', icon: <AuditIcon /> },
         ],
     },
     {

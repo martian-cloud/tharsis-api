@@ -136,17 +136,24 @@ func (_m *MockObjectStore) GetPresignedURL(ctx context.Context, key string) (str
 	return r0, r1
 }
 
-// UploadObject provides a mock function with given fields: ctx, key, body
-func (_m *MockObjectStore) UploadObject(ctx context.Context, key string, body io.Reader) error {
-	ret := _m.Called(ctx, key, body)
+// UploadObject provides a mock function with given fields: ctx, key, body, opts
+func (_m *MockObjectStore) UploadObject(ctx context.Context, key string, body io.Reader, opts ...UploadOption) error {
+	_va := make([]interface{}, len(opts))
+	for _i := range opts {
+		_va[_i] = opts[_i]
+	}
+	var _ca []interface{}
+	_ca = append(_ca, ctx, key, body)
+	_ca = append(_ca, _va...)
+	ret := _m.Called(_ca...)
 
 	if len(ret) == 0 {
 		panic("no return value specified for UploadObject")
 	}
 
 	var r0 error
-	if rf, ok := ret.Get(0).(func(context.Context, string, io.Reader) error); ok {
-		r0 = rf(ctx, key, body)
+	if rf, ok := ret.Get(0).(func(context.Context, string, io.Reader, ...UploadOption) error); ok {
+		r0 = rf(ctx, key, body, opts...)
 	} else {
 		r0 = ret.Error(0)
 	}

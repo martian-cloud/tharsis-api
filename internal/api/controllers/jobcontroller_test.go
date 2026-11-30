@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/mock"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
@@ -97,7 +97,7 @@ func TestGetRunNodeLogs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			mockJobService := jobservice.NewMockService(t)
 			mockRunService := runservice.NewMockService(t)
-			mockSigningKeyManager := auth.NewMockSigningKeyManager(t)
+			mockJWTKeyManager := sign.NewMockJWTKeyManager(t)
 
 			if tt.expectGetRun {
 				run := &models.Run{
@@ -116,10 +116,10 @@ func TestGetRunNodeLogs(t *testing.T) {
 				// A regression that passed a different subject would fail to match here.
 				subjectIsRunGID := tokenSubjectMatcher(runGID)
 				if tt.tokenValid {
-					mockSigningKeyManager.On("VerifyToken", mock.Anything, token, subjectIsRunGID).
-						Return(&auth.VerifyTokenOutput{}, nil)
+					mockJWTKeyManager.On("VerifyToken", mock.Anything, token, subjectIsRunGID).
+						Return(&sign.VerifyTokenOutput{}, nil)
 				} else {
-					mockSigningKeyManager.On("VerifyToken", mock.Anything, token, subjectIsRunGID).
+					mockJWTKeyManager.On("VerifyToken", mock.Anything, token, subjectIsRunGID).
 						Return(nil, errors.New("bad token", errors.WithErrorCode(errors.EUnauthorized)))
 				}
 			}
@@ -134,7 +134,7 @@ func TestGetRunNodeLogs(t *testing.T) {
 				testLogger,
 				response.NewWriter(testLogger),
 				nil, // jwtAuthMiddleware unused: this route relies on the path token
-				mockSigningKeyManager,
+				mockJWTKeyManager,
 				mockJobService,
 				mockRunService,
 			)
@@ -185,10 +185,10 @@ func TestGetRunNodeLogs_TokenScopedToDifferentRun(t *testing.T) {
 
 	mockJobService := jobservice.NewMockService(t)
 	mockRunService := runservice.NewMockService(t)
-	mockSigningKeyManager := auth.NewMockSigningKeyManager(t)
+	mockJWTKeyManager := sign.NewMockJWTKeyManager(t)
 
 	// The token's real subject is run A, so verifying it against run B's GID fails.
-	mockSigningKeyManager.On("VerifyToken", mock.Anything, token, tokenSubjectMatcher(runBGID)).
+	mockJWTKeyManager.On("VerifyToken", mock.Anything, token, tokenSubjectMatcher(runBGID)).
 		Return(nil, errors.New("subject mismatch", errors.WithErrorCode(errors.EUnauthorized)))
 
 	testLogger, _ := logger.NewForTest()
@@ -196,7 +196,7 @@ func TestGetRunNodeLogs_TokenScopedToDifferentRun(t *testing.T) {
 		testLogger,
 		response.NewWriter(testLogger),
 		nil,
-		mockSigningKeyManager,
+		mockJWTKeyManager,
 		mockJobService,
 		mockRunService,
 	)

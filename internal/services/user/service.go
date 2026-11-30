@@ -7,6 +7,7 @@ import (
 
 	"github.com/aws/smithy-go/ptr"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/namespace"
@@ -1069,9 +1070,9 @@ func (s *service) ActivateAdminMode(ctx context.Context, input *ActivateAdminMod
 	userToUpdate := *userCaller.User
 	userToUpdate.AdminModeExpiration = &expiration
 
-	updatedUser, err := s.dbClient.Users.UpdateUser(ctx, &userToUpdate)
+	updatedUser, err := s.updateUserWithAuditEvent(ctx, &userToUpdate, audit.UserAdminModeActivate(userCaller.User, expiration))
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to update user", errors.WithSpan(span))
+		return nil, errors.Wrap(err, "failed to activate admin mode", errors.WithSpan(span))
 	}
 
 	s.logger.WithContextFields(ctx).Infow("Admin mode activated",
@@ -1080,6 +1081,37 @@ func (s *service) ActivateAdminMode(ctx context.Context, input *ActivateAdminMod
 		"duration", duration.String(),
 		"expiresAt", expiration,
 	)
+
+	return updatedUser, nil
+}
+
+// updateUserWithAuditEvent updates a user and records the audit event for it in one transaction. The event is
+// written before the update, so the actor is recorded as the user was when acting: the writer reads the user's
+// admin mode in the transaction, and for an admin mode change the update would otherwise flip it.
+func (s *service) updateUserWithAuditEvent(ctx context.Context, user *models.User, event *audit.CreateAuditEventInput) (*models.User, error) {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction")
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for user update: %v", txErr)
+		}
+	}()
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, event); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event")
+	}
+
+	updatedUser, err := s.dbClient.Users.UpdateUser(txContext, user)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to update user")
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction")
+	}
 
 	return updatedUser, nil
 }
@@ -1105,9 +1137,9 @@ func (s *service) DeactivateAdminMode(ctx context.Context) (*models.User, error)
 	userToUpdate := *userCaller.User
 	userToUpdate.AdminModeExpiration = nil
 
-	updatedUser, err := s.dbClient.Users.UpdateUser(ctx, &userToUpdate)
+	updatedUser, err := s.updateUserWithAuditEvent(ctx, &userToUpdate, audit.UserAdminModeDeactivate(userCaller.User))
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to update user", errors.WithSpan(span))
+		return nil, errors.Wrap(err, "failed to deactivate admin mode", errors.WithSpan(span))
 	}
 
 	s.logger.WithContextFields(ctx).Infow("Admin mode deactivated",

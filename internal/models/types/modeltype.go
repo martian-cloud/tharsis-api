@@ -20,6 +20,8 @@ var (
 	AgentSessionRunModelType                 = ModelType{trnType: trn.TypeAgentSessionRun, gidCode: "ASR"}
 	AnnouncementModelType                    = ModelType{trnType: trn.TypeAnnouncement, gidCode: "AN"}
 	AsymSigningKeyModelType                  = ModelType{trnType: trn.TypeAsymSigningKey, gidCode: "ASK"}
+	AuditEventModelType                      = ModelType{trnType: trn.TypeAuditEvent, gidCode: "AEV"}
+	AuditLogModelType                        = ModelType{trnType: trn.TypeAuditLog, gidCode: "AL"}
 	ConfigurationVersionModelType            = ModelType{trnType: trn.TypeConfigurationVersion, gidCode: "C"}
 	CleanupPolicyModelType                   = ModelType{trnType: trn.TypeCleanupPolicy, gidCode: "CP"}
 	EmailOutboxItemModelType                 = ModelType{trnType: trn.TypeEmailOutboxItem, gidCode: "EOI"}

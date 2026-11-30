@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
@@ -1034,13 +1035,13 @@ func TestCreateFederatedRegistryTokensForJob(t *testing.T) {
 
 	testCases := []struct {
 		name            string
-		setupMocks      func(*auth.MockCaller, *db.MockJobs, *db.MockWorkspaces, *db.MockFederatedRegistries, *auth.MockSigningKeyManager)
+		setupMocks      func(*auth.MockCaller, *db.MockJobs, *db.MockWorkspaces, *db.MockFederatedRegistries, *sign.MockJWTKeyManager)
 		expectTokens    []*Token
 		expectErrorCode errors.CodeType
 	}{
 		{
 			name: "authorization fails",
-			setupMocks: func(mockCaller *auth.MockCaller, _ *db.MockJobs, _ *db.MockWorkspaces, _ *db.MockFederatedRegistries, _ *auth.MockSigningKeyManager) {
+			setupMocks: func(mockCaller *auth.MockCaller, _ *db.MockJobs, _ *db.MockWorkspaces, _ *db.MockFederatedRegistries, _ *sign.MockJWTKeyManager) {
 				mockCaller.On("RequirePermission", mock.Anything, models.IssueFederatedRegistryTokenPermission, mock.Anything).
 					Return(errors.New("caller lacks permission", errors.WithErrorCode(errors.EForbidden)))
 			},
@@ -1048,7 +1049,7 @@ func TestCreateFederatedRegistryTokensForJob(t *testing.T) {
 		},
 		{
 			name: "successful token creation",
-			setupMocks: func(mockCaller *auth.MockCaller, mockJobs *db.MockJobs, mockWorkspaces *db.MockWorkspaces, mockFederatedRegistries *db.MockFederatedRegistries, mockIDP *auth.MockSigningKeyManager) {
+			setupMocks: func(mockCaller *auth.MockCaller, mockJobs *db.MockJobs, mockWorkspaces *db.MockWorkspaces, mockFederatedRegistries *db.MockFederatedRegistries, mockIDP *sign.MockJWTKeyManager) {
 				mockCaller.On("RequirePermission", mock.Anything, models.IssueFederatedRegistryTokenPermission, mock.Anything).
 					Return(nil)
 				mockJobs.On("GetJobByID", mock.Anything, jobID).Return(&models.Job{
@@ -1093,7 +1094,7 @@ func TestCreateFederatedRegistryTokensForJob(t *testing.T) {
 			mockJobs := db.NewMockJobs(t)
 			mockWorkspaces := db.NewMockWorkspaces(t)
 			mockFederatedRegistries := db.NewMockFederatedRegistries(t)
-			mockIDP := auth.NewMockSigningKeyManager(t)
+			mockIDP := sign.NewMockJWTKeyManager(t)
 
 			mockDBClient := &db.Client{
 				Jobs:                mockJobs,

@@ -2,6 +2,7 @@
 package aws
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -124,13 +125,47 @@ func (s *ObjectStore) logRequestFailure(ctx context.Context, err error, format s
 }
 
 // UploadObject uploads an object to the object store
-func (s *ObjectStore) UploadObject(ctx context.Context, key string, body io.Reader) error {
+func (s *ObjectStore) UploadObject(ctx context.Context, key string, body io.Reader, opts ...objectstore.UploadOption) error {
+	if objectstore.BuildUploadOptions(opts...).IfAbsent {
+		return s.uploadObjectIfAbsent(ctx, key, body)
+	}
+
 	_, err := s.uploader.Upload(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
 		Body:   body,
 	})
 	if err != nil {
+		s.logRequestFailure(ctx, err, "Failed to upload file to location %v", err)
+		return err
+	}
+
+	return nil
+}
+
+// uploadObjectIfAbsent writes the object only if the key doesn't exist, using a conditional PutObject
+// (If-None-Match: *). It uses a single PutObject rather than the multipart uploader, so the condition applies
+// to the whole write; create-if-absent objects are small. S3 answers 412 Precondition Failed when the key
+// exists, and 409 ConditionalRequestConflict while a concurrent conditional write to the key is in progress,
+// which is returned as a plain error so the caller retries.
+func (s *ObjectStore) uploadObjectIfAbsent(ctx context.Context, key string, body io.Reader) error {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+
+	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:        aws.String(s.bucket),
+		Key:           aws.String(key),
+		Body:          bytes.NewReader(data),
+		ContentLength: aws.Int64(int64(len(data))),
+		IfNoneMatch:   aws.String("*"),
+	})
+	if err != nil {
+		var respErr *awshttp.ResponseError
+		if errors.As(err, &respErr) && respErr.HTTPStatusCode() == http.StatusPreconditionFailed {
+			return objectstore.ErrObjectExists
+		}
 		s.logRequestFailure(ctx, err, "Failed to upload file to location %v", err)
 		return err
 	}

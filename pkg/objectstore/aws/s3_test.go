@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/objectstore"
 	"go.uber.org/zap/zapcore"
 )
 
@@ -205,6 +207,58 @@ func TestGetObjectStreamLogLevels(t *testing.T) {
 			errorCount, warnCount := counts()
 			assert.Equal(t, test.expectErrors, errorCount, "ERROR entries")
 			assert.Equal(t, test.expectWarns, warnCount, "WARN entries")
+		})
+	}
+}
+
+func TestUploadObjectIfAbsent(t *testing.T) {
+	tests := []struct {
+		name        string
+		status      int
+		body        string
+		expectErrIs error
+		expectErr   bool
+	}{
+		{name: "created", status: http.StatusOK},
+		{
+			name:        "existing key is ErrObjectExists",
+			status:      http.StatusPreconditionFailed,
+			body:        `<Error><Code>PreconditionFailed</Code><Message>At least one of the pre-conditions you specified did not hold</Message></Error>`,
+			expectErrIs: objectstore.ErrObjectExists,
+		},
+		{
+			name:      "concurrent conditional write is a plain error",
+			status:    http.StatusConflict,
+			body:      `<Error><Code>ConditionalRequestConflict</Code><Message>A conflicting conditional operation is in progress</Message></Error>`,
+			expectErr: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var gotIfNoneMatch, gotBody string
+			store, _ := newTestObjectStoreWithHandler(t, func(w http.ResponseWriter, r *http.Request) {
+				gotIfNoneMatch = r.Header.Get("If-None-Match")
+				b, _ := io.ReadAll(r.Body)
+				gotBody = string(b)
+				w.Header().Set("Content-Type", "application/xml")
+				w.WriteHeader(test.status)
+				_, _ = w.Write([]byte(test.body))
+			})
+
+			err := store.UploadObject(t.Context(), "audit/key", strings.NewReader("data"), objectstore.WithIfAbsent())
+
+			assert.Equal(t, "*", gotIfNoneMatch)
+			assert.Contains(t, gotBody, "data")
+			switch {
+			case test.expectErrIs != nil:
+				assert.ErrorIs(t, err, test.expectErrIs)
+			case test.expectErr:
+				require.Error(t, err)
+				assert.NotErrorIs(t, err, objectstore.ErrObjectExists)
+			default:
+				assert.NoError(t, err)
+			}
 		})
 	}
 }

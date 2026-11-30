@@ -6,7 +6,7 @@ import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined';
 import { Avatar, Box, List, ListItemButton, ListItemIcon, ListItemText, ListSubheader, Typography, useMediaQuery, useTheme } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import { Link, useLocation } from 'react-router-dom';
-import { AnnouncementIcon, RunnerIcon, SettingsIcon, UserIcon } from '../common/Icons';
+import { AnnouncementIcon, AuditIcon, RunnerIcon, SettingsIcon, UserIcon } from '../common/Icons';
 import Drawer from '../common/Drawer';
 
 const DRAWER_WIDTH = 224;
@@ -33,6 +33,7 @@ const NAV_SECTIONS = [
             { route: 'configuration', label: 'API Configuration', icon: <TuneOutlinedIcon /> },
             { route: 'resource_limits', label: 'Resource Limits', icon: <SpeedOutlinedIcon /> },
             { route: 'logs', label: 'API Logs', icon: <TerminalOutlinedIcon /> },
+            { route: 'audit_events', label: 'Audit Events', icon: <AuditIcon /> },
         ],
     },
 ];

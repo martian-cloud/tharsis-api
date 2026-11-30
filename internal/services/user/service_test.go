@@ -2497,192 +2497,205 @@ func TestGetNamespaceFavoriteByTRN(t *testing.T) {
 	}
 }
 
+// adminModeTestCaller returns the caller for an admin mode test: a user caller whose admin mode reads come from
+// mockUsers, or a mock caller for a caller that isn't a user.
+func adminModeTestCaller(t *testing.T, user *models.User, mockUsers *db.MockUsers) auth.Caller {
+	if user == nil {
+		return auth.NewMockCaller(t)
+	}
+	// The audit writer reads an admin's current admin mode, which is the state before the change.
+	mockUsers.On("GetUserByID", mock.Anything, user.Metadata.ID).Return(user, nil).Maybe()
+	return auth.NewUserCaller(user, nil, &db.Client{Users: mockUsers}, nil, nil)
+}
+
+// expectAdminModeAuditEvent sets up a transaction that writes one audit event matching match.
+func expectAdminModeAuditEvent(ctx context.Context, t *testing.T, match func(event *db.AuditOutboxEvent) bool) (*db.MockTransactions, *db.MockAuditEventOutbox) {
+	mockTransactions := db.NewMockTransactions(t)
+	mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+	mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+	mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+
+	mockAuditOutbox := db.NewMockAuditEventOutbox(t)
+	mockAuditOutbox.On("CreateOutboxEvent", mock.Anything, mock.MatchedBy(match)).Return(&db.AuditOutboxEvent{}, nil)
+
+	return mockTransactions, mockAuditOutbox
+}
+
 func TestActivateAdminMode(t *testing.T) {
-	adminUserID := "admin-user-id"
+	adminUserID := "0193a1b2-0000-7000-8000-0000000000ad"
+	admin := func() *models.User {
+		return &models.User{Metadata: models.ResourceMetadata{ID: adminUserID}, Admin: true}
+	}
 
 	type testCase struct {
 		name            string
-		caller          auth.Caller
+		user            *models.User
 		input           *ActivateAdminModeInput
-		expectError     bool
 		expectErrorCode errors.CodeType
 	}
 
 	testCases := []testCase{
 		{
-			name: "admin activates with default duration",
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata: models.ResourceMetadata{ID: adminUserID},
-					Admin:    true,
-				},
-			},
+			name:  "admin activates with default duration",
+			user:  admin(),
 			input: &ActivateAdminModeInput{},
 		},
 		{
 			name: "admin activates with custom duration",
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata: models.ResourceMetadata{ID: adminUserID},
-					Admin:    true,
-				},
-			},
+			user: admin(),
 			input: &ActivateAdminModeInput{
 				Duration: func() *time.Duration { d := 2 * time.Hour; return &d }(),
 			},
 		},
 		{
-			name: "non-admin user cannot activate",
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata: models.ResourceMetadata{ID: "regular-user"},
-					Admin:    false,
-				},
-			},
+			name:            "non-admin user cannot activate",
+			user:            &models.User{Metadata: models.ResourceMetadata{ID: "regular-user"}},
 			input:           &ActivateAdminModeInput{},
-			expectError:     true,
 			expectErrorCode: errors.EForbidden,
 		},
 		{
 			name: "duration exceeds maximum",
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata: models.ResourceMetadata{ID: adminUserID},
-					Admin:    true,
-				},
-			},
+			user: admin(),
 			input: &ActivateAdminModeInput{
 				Duration: func() *time.Duration { d := 7 * time.Hour; return &d }(),
 			},
-			expectError:     true,
 			expectErrorCode: errors.EInvalid,
 		},
 		{
 			name: "duration is zero",
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata: models.ResourceMetadata{ID: adminUserID},
-					Admin:    true,
-				},
-			},
+			user: admin(),
 			input: &ActivateAdminModeInput{
 				Duration: func() *time.Duration { d := time.Duration(0); return &d }(),
 			},
-			expectError:     true,
 			expectErrorCode: errors.EInvalid,
 		},
 		{
 			name:            "non-user caller cannot activate",
-			caller:          auth.NewMockCaller(t),
 			input:           &ActivateAdminModeInput{},
-			expectError:     true,
 			expectErrorCode: errors.EForbidden,
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := auth.WithCaller(context.Background(), tc.caller)
-
 			mockUsers := db.NewMockUsers(t)
-			if !tc.expectError {
+			ctx := auth.WithCaller(context.Background(), adminModeTestCaller(t, tc.user, mockUsers))
+			dbClient := &db.Client{Users: mockUsers}
+
+			if tc.expectErrorCode == "" {
 				mockUsers.On("UpdateUser", mock.Anything, mock.MatchedBy(func(u *models.User) bool {
 					return u.AdminModeExpiration != nil && u.AdminModeExpiration.After(time.Now())
-				})).Return(&models.User{
+				})).Run(func(args mock.Arguments) {
+					// Later reads see the update, so an event written after it would record admin mode on.
+					tc.user.AdminModeExpiration = args.Get(1).(*models.User).AdminModeExpiration
+				}).Return(&models.User{
 					Metadata:            models.ResourceMetadata{ID: adminUserID},
 					Admin:               true,
 					AdminModeExpiration: func() *time.Time { t := time.Now().Add(time.Hour); return &t }(),
 				}, nil)
+
+				// The activation is in the system log, and the user wasn't in admin mode when activating it.
+				dbClient.Transactions, dbClient.AuditEventOutbox = expectAdminModeAuditEvent(ctx, t, func(event *db.AuditOutboxEvent) bool {
+					payload := string(event.Payload)
+					return strings.Contains(string(event.Payload), `"action":"user.admin_mode_activate"`) &&
+						event.RootGroupID == nil &&
+						strings.Contains(payload, `"details_schema":"admin_mode"`) &&
+						strings.Contains(payload, `"expires_at":"`) &&
+						strings.Contains(payload, `"targets":[{"id":"`+adminUserID+`","type":"user"}]`) &&
+						!strings.Contains(payload, `"admin_mode":true`)
+				})
 			}
 
-			dbClient := &db.Client{Users: mockUsers}
 			testLogger, _ := logger.NewForTest()
 			svc := NewService(testLogger, dbClient, nil)
 
 			result, err := svc.ActivateAdminMode(ctx, tc.input)
 
-			if tc.expectError {
+			if tc.expectErrorCode != "" {
 				require.Error(t, err)
 				assert.Equal(t, tc.expectErrorCode, errors.ErrorCode(err))
 				assert.Nil(t, result)
-			} else {
-				require.NoError(t, err)
-				assert.NotNil(t, result)
-				assert.True(t, result.AdminModeExpiration.After(time.Now()))
+				return
 			}
+
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			assert.True(t, result.AdminModeExpiration.After(time.Now()))
 		})
 	}
 }
 
 func TestDeactivateAdminMode(t *testing.T) {
-	adminUserID := "admin-user-id"
+	adminUserID := "0193a1b2-0000-7000-8000-0000000000ad"
 
 	type testCase struct {
 		name            string
-		caller          auth.Caller
-		expectError     bool
+		user            *models.User
 		expectErrorCode errors.CodeType
 	}
 
 	testCases := []testCase{
 		{
 			name: "admin deactivates successfully",
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata:            models.ResourceMetadata{ID: adminUserID},
-					Admin:               true,
-					AdminModeExpiration: func() *time.Time { t := time.Now().Add(time.Hour); return &t }(),
-				},
+			user: &models.User{
+				Metadata:            models.ResourceMetadata{ID: adminUserID},
+				Admin:               true,
+				AdminModeExpiration: func() *time.Time { t := time.Now().Add(time.Hour); return &t }(),
 			},
 		},
 		{
-			name: "admin mode not active",
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata: models.ResourceMetadata{ID: adminUserID},
-					Admin:    true,
-				},
-			},
-			expectError:     true,
+			name:            "admin mode not active",
+			user:            &models.User{Metadata: models.ResourceMetadata{ID: adminUserID}, Admin: true},
 			expectErrorCode: errors.EInvalid,
 		},
 		{
 			name:            "non-user caller cannot deactivate",
-			caller:          auth.NewMockCaller(t),
-			expectError:     true,
 			expectErrorCode: errors.EForbidden,
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := auth.WithCaller(context.Background(), tc.caller)
-
 			mockUsers := db.NewMockUsers(t)
-			if !tc.expectError {
+			ctx := auth.WithCaller(context.Background(), adminModeTestCaller(t, tc.user, mockUsers))
+			dbClient := &db.Client{Users: mockUsers}
+
+			if tc.expectErrorCode == "" {
 				mockUsers.On("UpdateUser", mock.Anything, mock.MatchedBy(func(u *models.User) bool {
 					return u.AdminModeExpiration == nil
-				})).Return(&models.User{
+				})).Run(func(mock.Arguments) {
+					// Later reads see the update, so an event written after it would record admin mode off.
+					tc.user.AdminModeExpiration = nil
+				}).Return(&models.User{
 					Metadata: models.ResourceMetadata{ID: adminUserID},
 					Admin:    true,
 				}, nil)
+
+				// The user deactivated admin mode while in it, so the actor is recorded in admin mode.
+				dbClient.Transactions, dbClient.AuditEventOutbox = expectAdminModeAuditEvent(ctx, t, func(event *db.AuditOutboxEvent) bool {
+					payload := string(event.Payload)
+					return strings.Contains(string(event.Payload), `"action":"user.admin_mode_deactivate"`) &&
+						event.RootGroupID == nil &&
+						strings.Contains(payload, `"details_schema":"empty"`) &&
+						strings.Contains(payload, `"admin_mode":true`)
+				})
 			}
 
-			dbClient := &db.Client{Users: mockUsers}
 			testLogger, _ := logger.NewForTest()
 			svc := NewService(testLogger, dbClient, nil)
 
 			result, err := svc.DeactivateAdminMode(ctx)
 
-			if tc.expectError {
+			if tc.expectErrorCode != "" {
 				require.Error(t, err)
 				assert.Equal(t, tc.expectErrorCode, errors.ErrorCode(err))
 				assert.Nil(t, result)
-			} else {
-				require.NoError(t, err)
-				assert.NotNil(t, result)
-				assert.Nil(t, result.AdminModeExpiration)
+				return
 			}
+
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			assert.Nil(t, result.AdminModeExpiration)
 		})
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	tharsishttp "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/http"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -75,7 +76,7 @@ type FederatedRegistryClient interface {
 
 type federatedRegistryClient struct {
 	httpClient          *http.Client
-	identityProvider    auth.SigningKeyManager
+	identityProvider    sign.JWTKeyManager
 	logger              logger.Logger
 	version             string
 	remoteClientBuilder func(ctx context.Context, cfg *client.GRPCClientConfig) (remoteClient, error)
@@ -88,7 +89,7 @@ type federatedRegistryClient struct {
 // outbound policy.
 func NewFederatedRegistryClient(
 	logger logger.Logger,
-	identityProvider auth.SigningKeyManager,
+	identityProvider sign.JWTKeyManager,
 	version string,
 	outboundPolicy *tharsishttp.OutboundPolicy,
 ) FederatedRegistryClient {
@@ -225,13 +226,13 @@ func remoteClientBuilder(ctx context.Context, cfg *client.GRPCClientConfig) (rem
 // FederatedRegistryTokenInput is the input for generating a federated registry token.
 type FederatedRegistryTokenInput struct {
 	FederatedRegistry *models.FederatedRegistry
-	IdentityProvider  auth.SigningKeyManager
+	IdentityProvider  sign.JWTKeyManager
 }
 
 // NewFederatedRegistryToken generates a new federated registry token.
 func NewFederatedRegistryToken(ctx context.Context, input *FederatedRegistryTokenInput) (string, error) {
 	expiration := time.Now().Add(time.Minute)
-	token, err := input.IdentityProvider.GenerateToken(ctx, &auth.TokenInput{
+	token, err := input.IdentityProvider.GenerateToken(ctx, &sign.TokenInput{
 		Expiration: &expiration,
 		Subject:    input.FederatedRegistry.GetGlobalID(),
 		Audience:   input.FederatedRegistry.Audience,

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -360,4 +361,24 @@ func TestClaimAndProcess_ClaimsWhenNotInMaintenance(t *testing.T) {
 	s.claimAndProcess(ctx, db.QueuePendingRunsForWorkspaceType)
 
 	mockQueue.AssertCalled(t, "ClaimWorkItems", mock.Anything, mock.Anything)
+}
+
+func TestWorkItemTypeFilter(t *testing.T) {
+	filter := workItemTypeFilter(db.QueuePendingRunsForWorkspaceType)
+
+	tests := []struct {
+		name   string
+		data   string
+		expect bool
+	}{
+		{name: "matching type", data: `{"id":"1","type":"` + string(db.QueuePendingRunsForWorkspaceType) + `","payload":{}}`, expect: true},
+		{name: "other type", data: `{"id":"1","type":"` + string(db.EvaluateRunPolicyCheckType) + `","payload":{}}`, expect: false},
+		{name: "unreadable payload matches", data: `not json`, expect: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.expect, filter(json.RawMessage(test.data)))
+		})
+	}
 }

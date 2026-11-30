@@ -5,6 +5,7 @@ import ActivityIcon from '@mui/icons-material/TimelineOutlined';
 import VariablesIcon from '@mui/icons-material/WindowOutlined';
 import { Box, List, ListItemButton, ListItemIcon, ListItemText, ListSubheader, Typography, useMediaQuery, useTheme } from '@mui/material';
 import { alpha } from '@mui/material/styles';
+import { AuditIcon } from '../common/Icons';
 import { AccountLockOutline as ManagedIdentityIcon, ContentDuplicate as ProviderMirrorIcon, DeleteClockOutline as CleanupPolicyIcon, RocketLaunchOutline as RunIcon, SourceBranch as VCSEventsIcon, ShieldAccountOutline as RoleBindingIcon, ShieldLockOutline as PolicyIcon } from 'mdi-material-ui';
 import { Link } from 'react-router-dom';
 import Drawer from '../common/Drawer';
@@ -36,6 +37,7 @@ const NAV_SECTIONS = [
             { route: 'policies', label: 'Assigned Policies', icon: <PolicyIcon /> },
             { route: 'members', label: 'Members', icon: <MembersIcon /> },
             { route: 'role_binding', label: 'Role Binding', icon: <RoleBindingIcon /> },
+            { route: 'audit_events', label: 'Audit Events', icon: <AuditIcon /> },
         ],
     },
     {

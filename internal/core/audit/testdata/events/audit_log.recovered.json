@@ -1,0 +1,18 @@
+{
+  "action": "audit_log.recovered",
+  "actor": {
+    "auth": { "admin_mode": true, "method": "user_session", "token_id": "6a1e3c52-9f0d-4b8e-a7c1-2d4f5e6a7b8c" },
+    "id": "1f6b9a20-3c4d-4e5f-8a9b-0c1d2e3f4a5b",
+    "type": "user"
+  },
+  "details": { "lost_end": 1220, "lost_start": 1187 },
+  "details_schema": "audit_log.recovered",
+  "event_id": "019a7a10-4c00-7d2a-9b1c-4e5f6a7b8ca0",
+  "group_id": "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d",
+  "occurred_at": "2026-11-12T09:00:00.000000Z",
+  "outcome": { "result": "success" },
+  "request_id": "req-4",
+  "root_group_id": "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d",
+  "schema_version": 1,
+  "targets": [ { "id": "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", "type": "audit_log" } ]
+}

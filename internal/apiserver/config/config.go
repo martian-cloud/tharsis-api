@@ -18,34 +18,38 @@ import (
 )
 
 const (
-	defaultServerPort                                  = "8000"
-	defaultGRPCServerPort                              = "50051"
-	defaultPrometheusServerPort                        = "9090"
-	envOidcProviderConfigPrefix                        = "THARSIS_OAUTH_PROVIDERS_"
-	envRunnerConfigPrefix                              = "THARSIS_INTERNAL_RUNNERS_"
-	envFederatedRegistryTrustPolicyName                = "THARSIS_FEDERATED_REGISTRY_TRUST_POLICIES"
-	defaultMaxGraphQLComplexity                        = 0
-	defaultRateLimitStorePluginType                    = "memory"
-	defaultAdminLogTailStorePluginType                 = "noop"
-	defaultMaxGRPCRecvMsgSize                          = 1024 * 1024 * 64   // 64 MiB
-	defaultMaxGraphQLRequestBodySize                   = 1024 * 1024 * 64   // 64 MiB
-	defaultModuleRegistryMaxUploadSize                 = 1024 * 1024 * 128  // 128 MiB
-	defaultPlanMaxUploadSize                           = 1024 * 1024 * 1024 // 1 GiB
-	defaultStateVersionMaxUploadSize                   = 1024 * 1024 * 1024 // 1 GiB
-	defaultVCSRepositorySizeLimit                      = 1024 * 1024 * 5    // 5 MebiBytes in bytes.
-	defaultAsyncTaskTimeout                            = 180                // seconds
-	defaultDBAutoMigrateEnabled                        = true
-	defaultOtelTraceEnabled                            = false
-	defaultHTTPRateLimit                               = 60 // in calls per second
-	defaultTerraformCLIVersions                        = ">= 1.0.0"
-	defaultWorkspaceAssessmentIntervalHours            = 24
-	defaultEmailEphemeralRetentionDays                 = 7
+	defaultServerPort                       = "8000"
+	defaultGRPCServerPort                   = "50051"
+	defaultPrometheusServerPort             = "9090"
+	envOidcProviderConfigPrefix             = "THARSIS_OAUTH_PROVIDERS_"
+	envRunnerConfigPrefix                   = "THARSIS_INTERNAL_RUNNERS_"
+	envFederatedRegistryTrustPolicyName     = "THARSIS_FEDERATED_REGISTRY_TRUST_POLICIES"
+	defaultMaxGraphQLComplexity             = 0
+	defaultRateLimitStorePluginType         = "memory"
+	defaultAdminLogTailStorePluginType      = "noop"
+	defaultMaxGRPCRecvMsgSize               = 1024 * 1024 * 64   // 64 MiB
+	defaultMaxGraphQLRequestBodySize        = 1024 * 1024 * 64   // 64 MiB
+	defaultModuleRegistryMaxUploadSize      = 1024 * 1024 * 128  // 128 MiB
+	defaultPlanMaxUploadSize                = 1024 * 1024 * 1024 // 1 GiB
+	defaultStateVersionMaxUploadSize        = 1024 * 1024 * 1024 // 1 GiB
+	defaultVCSRepositorySizeLimit           = 1024 * 1024 * 5    // 5 MebiBytes in bytes.
+	defaultAsyncTaskTimeout                 = 180                // seconds
+	defaultDBAutoMigrateEnabled             = true
+	defaultOtelTraceEnabled                 = false
+	defaultHTTPRateLimit                    = 60 // in calls per second
+	defaultTerraformCLIVersions             = ">= 1.0.0"
+	defaultWorkspaceAssessmentIntervalHours = 24
+	defaultEmailEphemeralRetentionDays      = 7
+	// MinAuditEventRetentionDays is the committed minimum body retention for audit events, which the verifier
+	// assumes by default. Lowering it is a contractual change announced with a verifier release.
+	MinAuditEventRetentionDays                         = 365
 	defaultWorkspaceAssessmentRunLimit                 = 20
 	defaultUserSessionAccessTokenExpirationMinutes     = 60
 	defaultUserSessionRefreshTokenExpirationMinutes    = 60 * 12 // 12 hours
 	defaultUserSessionMaxSessionsPerUser               = 20
-	defaultAsymmetricSigningKeyDecommissionPeriodDays  = 7
-	defaultJWSProviderPluginType                       = "memory"
+	defaultJWTSigningKeyDecommissionPeriodDays         = 7
+	defaultAuditCheckpointKeyDecommissionPeriodDays    = 7
+	defaultSigningKeyProviderPluginType                = "memory"
 	defaultServiceAccountClientSecretMaxExpirationDays = 90
 	defaultMaxLogStreamSizeBytes                       = 1024 * 1024 * 10 // 10 MiB
 )
@@ -98,20 +102,20 @@ type MCPServerConfig struct {
 // Config represents an application configuration.
 type Config struct {
 	// Plugin Data
-	ObjectStorePluginData    map[string]string `yaml:"object_store_plugin_data" sensitive:"true"`
-	RateLimitStorePluginData map[string]string `yaml:"rate_limit_store_plugin_data" env:"RATE_LIMIT_STORE_PLUGIN_DATA" sensitive:"true"`
-	JWSProviderPluginData    map[string]string `yaml:"jws_provider_plugin_data" sensitive:"true"`
-	SecretManagerPluginData  map[string]string `yaml:"secret_manager_plugin_data" sensitive:"true"`
-	EmailClientPluginData    map[string]string `yaml:"email_client_plugin_data" sensitive:"true"`
-	LLMClientPluginData      map[string]string `yaml:"llm_client_plugin_data" sensitive:"true"`
+	ObjectStorePluginData        map[string]string `yaml:"object_store_plugin_data" sensitive:"true"`
+	RateLimitStorePluginData     map[string]string `yaml:"rate_limit_store_plugin_data" env:"RATE_LIMIT_STORE_PLUGIN_DATA" sensitive:"true"`
+	SigningKeyProviderPluginData map[string]string `yaml:"signing_key_provider_plugin_data" sensitive:"true"`
+	SecretManagerPluginData      map[string]string `yaml:"secret_manager_plugin_data" sensitive:"true"`
+	EmailClientPluginData        map[string]string `yaml:"email_client_plugin_data" sensitive:"true"`
+	LLMClientPluginData          map[string]string `yaml:"llm_client_plugin_data" sensitive:"true"`
 
 	// Plugin Type
-	ObjectStorePluginType    string `yaml:"object_store_plugin_type" env:"OBJECT_STORE_PLUGIN_TYPE"`
-	RateLimitStorePluginType string `yaml:"rate_limit_store_plugin_type" env:"RATE_LIMIT_STORE_PLUGIN_TYPE"`
-	JWSProviderPluginType    string `yaml:"jws_provider_plugin_type" env:"JWS_PROVIDER_PLUGIN_TYPE"`
-	SecretManagerPluginType  string `yaml:"secret_manager_plugin_type" env:"SECRET_MANAGER_PLUGIN_TYPE"`
-	EmailClientPluginType    string `yaml:"email_client_plugin_type" env:"EMAIL_CLIENT_PLUGIN_TYPE"`
-	LLMClientPluginType      string `yaml:"llm_client_plugin_type" env:"LLM_CLIENT_PLUGIN_TYPE"`
+	ObjectStorePluginType        string `yaml:"object_store_plugin_type" env:"OBJECT_STORE_PLUGIN_TYPE"`
+	RateLimitStorePluginType     string `yaml:"rate_limit_store_plugin_type" env:"RATE_LIMIT_STORE_PLUGIN_TYPE"`
+	SigningKeyProviderPluginType string `yaml:"signing_key_provider_plugin_type" env:"SIGNING_KEY_PROVIDER_PLUGIN_TYPE"`
+	SecretManagerPluginType      string `yaml:"secret_manager_plugin_type" env:"SECRET_MANAGER_PLUGIN_TYPE"`
+	EmailClientPluginType        string `yaml:"email_client_plugin_type" env:"EMAIL_CLIENT_PLUGIN_TYPE"`
+	LLMClientPluginType          string `yaml:"llm_client_plugin_type" env:"LLM_CLIENT_PLUGIN_TYPE"`
 
 	DisableSensitiveVariableFeature bool `yaml:"disable_sensitive_variable_feature" env:"DISABLE_SENSITIVE_VARIABLE_FEATURE"`
 
@@ -121,6 +125,17 @@ type Config struct {
 
 	// EmailEphemeralRetentionDays is how many days a completed ephemeral email is kept before the cleanup worker reclaims it.
 	EmailEphemeralRetentionDays int `yaml:"email_ephemeral_retention_days" env:"EMAIL_EPHEMERAL_RETENTION_DAYS"`
+
+	// AuditEventRetentionDays is how many days audit event bodies stay in the database, one platform-wide value.
+	// Bodies older than this are dropped with their monthly partition; tiles and checkpoints are kept forever.
+	// It can never be below MinAuditEventRetentionDays.
+	AuditEventRetentionDays int `yaml:"audit_event_retention_days" env:"AUDIT_EVENT_RETENTION_DAYS"`
+
+	// AuditEventLogging writes every sequenced audit event and every published checkpoint to the process's log
+	// output, for log collectors such as a FireLens sidecar to pick up. The checkpoints give the log pipeline a
+	// copy of each signed tree head to check the audit log against. The entries are best effort; the audit log is
+	// the complete record.
+	AuditEventLogging bool `yaml:"audit_event_logging" env:"AUDIT_EVENT_LOGGING"`
 
 	MCPServerConfig MCPServerConfig `yaml:"mcp_server_config"`
 
@@ -250,11 +265,18 @@ type Config struct {
 	// CorsAllowedOrigins is a comma delimited list of allowed origins (defaults to the UI URL)
 	CorsAllowedOrigins string `yaml:"cors_allowed_origins" env:"CORS_ALLOWED_ORIGINS"`
 
-	// AsymmetricSigningKeyRotationPeriodDays is the number of days after which an asymmetric signing key should be rotated (0 means no rotation)
-	AsymmetricSigningKeyRotationPeriodDays int `yaml:"asymmetric_signing_key_rotation_period_days" env:"ASYMMETRIC_SIGNING_KEY_ROTATION_PERIOD_DAYS"`
+	// JWTSigningKeyRotationPeriodDays is the number of days after which the JWT signing key is rotated (0 means
+	// it is only rotated on request). Audit checkpoint keys are only ever rotated on request.
+	JWTSigningKeyRotationPeriodDays int `yaml:"jwt_signing_key_rotation_period_days" env:"JWT_SIGNING_KEY_ROTATION_PERIOD_DAYS"`
 
-	// AsymmetricSigningKeyDecommissionPeriodDays is the number of days after which an asymmetric signing key should be decommissioned
-	AsymmetricSigningKeyDecommissionPeriodDays int `yaml:"asymmetric_signing_key_decommission_period_days" env:"ASYMMETRIC_SIGNING_KEY_DECOMMISSION_PERIOD_DAYS"`
+	// JWTSigningKeyDecommissionPeriodDays is the number of days a rotated-out JWT signing key keeps verifying
+	// tokens before it is retired and its private key deleted
+	JWTSigningKeyDecommissionPeriodDays int `yaml:"jwt_signing_key_decommission_period_days" env:"JWT_SIGNING_KEY_DECOMMISSION_PERIOD_DAYS"`
+
+	// AuditCheckpointKeyDecommissionPeriodDays is how many days a rotated-out checkpoint key waits before its private
+	// key is deleted. Only the active key signs, so this is only the wait before deletion; the public key is kept
+	// forever so old checkpoints stay verifiable.
+	AuditCheckpointKeyDecommissionPeriodDays int `yaml:"audit_checkpoint_key_decommission_period_days" env:"AUDIT_CHECKPOINT_KEY_DECOMMISSION_PERIOD_DAYS"`
 
 	// ServiceAccountClientSecretMaxExpirationDays is the maximum number of days a service account client secret can be valid
 	ServiceAccountClientSecretMaxExpirationDays int `yaml:"service_account_client_secret_max_expiration_days" env:"SERVICE_ACCOUNT_CLIENT_SECRET_MAX_EXPIRATION_DAYS"`
@@ -278,7 +300,8 @@ func (c Config) Validate() error {
 		validation.Field(&c.ObjectStorePluginType, validation.Required),
 		validation.Field(&c.TharsisAPIURL, validation.Required),
 		validation.Field(&c.TharsisUIURL, validation.Required),
-		validation.Field(&c.JWSProviderPluginType, validation.Required),
+		validation.Field(&c.SigningKeyProviderPluginType, validation.Required),
+		validation.Field(&c.AuditEventRetentionDays, validation.Min(MinAuditEventRetentionDays)),
 		validation.Field(&c.UserCredentialLoginEnabled, validation.By(func(any) error {
 			if !c.UserCredentialLoginEnabled && len(c.OauthProviders) == 0 {
 				return errors.New("must be true when no identity provider is configured")
@@ -311,12 +334,14 @@ func Load(file string, logger logger.Logger) (*Config, error) {
 		TerraformCLIVersionConstraint:               defaultTerraformCLIVersions,
 		WorkspaceAssessmentIntervalHours:            defaultWorkspaceAssessmentIntervalHours,
 		EmailEphemeralRetentionDays:                 defaultEmailEphemeralRetentionDays,
+		AuditEventRetentionDays:                     MinAuditEventRetentionDays,
 		WorkspaceAssessmentRunLimit:                 defaultWorkspaceAssessmentRunLimit,
 		UserSessionAccessTokenExpirationMinutes:     defaultUserSessionAccessTokenExpirationMinutes,
 		UserSessionRefreshTokenExpirationMinutes:    defaultUserSessionRefreshTokenExpirationMinutes,
 		UserSessionMaxSessionsPerUser:               defaultUserSessionMaxSessionsPerUser,
-		AsymmetricSigningKeyDecommissionPeriodDays:  defaultAsymmetricSigningKeyDecommissionPeriodDays,
-		JWSProviderPluginType:                       defaultJWSProviderPluginType,
+		JWTSigningKeyDecommissionPeriodDays:         defaultJWTSigningKeyDecommissionPeriodDays,
+		AuditCheckpointKeyDecommissionPeriodDays:    defaultAuditCheckpointKeyDecommissionPeriodDays,
+		SigningKeyProviderPluginType:                defaultSigningKeyProviderPluginType,
 		ServiceAccountClientSecretMaxExpirationDays: defaultServiceAccountClientSecretMaxExpirationDays,
 		AdminLogTailStorePluginType:                 defaultAdminLogTailStorePluginType,
 	}
@@ -330,6 +355,13 @@ func Load(file string, logger logger.Logger) (*Config, error) {
 		if err = yaml.Unmarshal(bytes, &c); err != nil {
 			return nil, fmt.Errorf("failed to parse yaml config file: %w", err)
 		}
+		if err = checkRenamedYAMLSettings(bytes); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := checkRenamedEnvSettings(); err != nil {
+		return nil, err
 	}
 
 	// load from environment variables prefixed with "THARSIS_"
@@ -384,8 +416,8 @@ func Load(file string, logger logger.Logger) (*Config, error) {
 		c.InternalRunners = runners
 	}
 
-	if c.JWSProviderPluginData == nil {
-		c.JWSProviderPluginData = make(map[string]string)
+	if c.SigningKeyProviderPluginData == nil {
+		c.SigningKeyProviderPluginData = make(map[string]string)
 	}
 
 	if c.SecretManagerPluginData == nil {
@@ -407,9 +439,9 @@ func Load(file string, logger logger.Logger) (*Config, error) {
 		c.LLMClientPluginData = make(map[string]string)
 	}
 
-	// Load JWS Provider plugin data
-	for k, v := range loadPluginData("THARSIS_JWS_PROVIDER_PLUGIN_DATA_") {
-		c.JWSProviderPluginData[k] = v
+	// Load signing key provider plugin data
+	for k, v := range loadPluginData("THARSIS_SIGNING_KEY_PROVIDER_PLUGIN_DATA_") {
+		c.SigningKeyProviderPluginData[k] = v
 	}
 
 	// Load Secret Manager plugin data
@@ -472,6 +504,54 @@ func Load(file string, logger logger.Logger) (*Config, error) {
 	}
 
 	return &c, nil
+}
+
+// renamedYAMLSettings maps removed YAML keys to the keys that replaced them. The YAML parser ignores unknown keys,
+// so without this check a deployment still using an old key would silently run with the default.
+var renamedYAMLSettings = map[string]string{
+	"jws_provider_plugin_type": "signing_key_provider_plugin_type",
+	"jws_provider_plugin_data": "signing_key_provider_plugin_data",
+}
+
+// renamedEnvSettings maps removed environment variables, or prefixes ending in "_", to their replacements.
+var renamedEnvSettings = map[string]string{
+	"THARSIS_JWS_PROVIDER_PLUGIN_TYPE":  "THARSIS_SIGNING_KEY_PROVIDER_PLUGIN_TYPE",
+	"THARSIS_JWS_PROVIDER_PLUGIN_DATA_": "THARSIS_SIGNING_KEY_PROVIDER_PLUGIN_DATA_",
+}
+
+// checkRenamedYAMLSettings refuses a config file that sets a renamed key.
+func checkRenamedYAMLSettings(data []byte) error {
+	var raw map[string]any
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return fmt.Errorf("failed to parse yaml config file: %w", err)
+	}
+
+	for oldKey, newKey := range renamedYAMLSettings {
+		if _, ok := raw[oldKey]; ok {
+			return fmt.Errorf("config file setting %s was renamed to %s; update the configuration", oldKey, newKey)
+		}
+	}
+
+	return nil
+}
+
+// checkRenamedEnvSettings refuses an environment that sets a renamed variable.
+func checkRenamedEnvSettings() error {
+	for _, e := range os.Environ() {
+		key, _, _ := strings.Cut(e, "=")
+		for oldName, newName := range renamedEnvSettings {
+			matches := key == oldName
+			if strings.HasSuffix(oldName, "_") {
+				matches = strings.HasPrefix(key, oldName)
+			}
+			if matches {
+				return fmt.Errorf("environment variable %s was renamed to %s; update the configuration",
+					key, newName+strings.TrimPrefix(key, oldName))
+			}
+		}
+	}
+
+	return nil
 }
 
 func loadPluginData(envPrefix string) map[string]string {

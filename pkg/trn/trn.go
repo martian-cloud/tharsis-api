@@ -43,6 +43,8 @@ const (
 	TypeAnnouncement                    Type = "announcement"
 	TypeApply                           Type = "apply"
 	TypeAsymSigningKey                  Type = "asym_signing_key"
+	TypeAuditEvent                      Type = "audit_event"
+	TypeAuditLog                        Type = "audit_log"
 	TypeConfigurationVersion            Type = "configuration_version"
 	TypeCleanupPolicy                   Type = "cleanup_policy"
 	TypeEmailOutboxItem                 Type = "email_outbox_item"

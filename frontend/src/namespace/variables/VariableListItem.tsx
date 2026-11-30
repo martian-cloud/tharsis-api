@@ -8,10 +8,15 @@ import React from 'react';
 import { useFragment } from 'react-relay/hooks';
 import CopyButton from '../../common/CopyButton';
 import { MASKED_VALUE, monoFontFamily } from '../../common/DataTableCell';
-import { ResponsiveRow } from '../../common/ResponsiveTable';
+import { ResponsiveRow, useCardMode } from '../../common/ResponsiveTable';
 import Link from '../../routes/Link';
 import { VariableListItemFragment_variable$key } from './__generated__/VariableListItemFragment_variable.graphql';
 import SensitiveVariableValue from './SensitiveVariableValue';
+
+// KEY_MIN_WIDTH keeps the key column readable in the table. Key and value both break anywhere, so without it a long
+// value takes the column widths and squeezes the key down to a few characters per line. A cell's content sets its
+// column's minimum width in every browser, which min-width on the cell itself doesn't.
+const KEY_MIN_WIDTH = 200;
 
 interface Props {
     fragmentRef: VariableListItemFragment_variable$key;
@@ -24,6 +29,8 @@ interface Props {
 
 function VariableListItem(props: Props) {
     const { onEdit, onDelete, onShowHistory, namespacePath, showValues } = props;
+    // In the card layout the key has its own line, so it needs no minimum width.
+    const cardMode = useCardMode();
     const data = useFragment<VariableListItemFragment_variable$key>(
         graphql`
         fragment VariableListItemFragment_variable on NamespaceVariable
@@ -42,7 +49,7 @@ function VariableListItem(props: Props) {
       `, props.fragmentRef);
 
     const keyContent = (
-        <Box>
+        <Box sx={{ minWidth: cardMode ? undefined : KEY_MIN_WIDTH }}>
             <Box
                 sx={{
                     display: "flex",

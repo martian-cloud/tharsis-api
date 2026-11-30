@@ -1,6 +1,7 @@
 package apiserver
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,10 +11,10 @@ import (
 func TestInsecureConfigWarnings(t *testing.T) {
 	secureConfig := func() *config.Config {
 		return &config.Config{
-			TharsisAPIURL:           "https://api.example.com",
-			SecretManagerPluginType: "awskms",
-			JWSProviderPluginType:   "awskms",
-			AdminUserEmail:          "admin@example.com",
+			TharsisAPIURL:                "https://api.example.com",
+			SecretManagerPluginType:      "awskms",
+			SigningKeyProviderPluginType: "awskms",
+			AdminUserEmail:               "admin@example.com",
 			InternalRunners: []config.RunnerConfig{
 				{Name: "runner", JobDispatcherType: "kubernetes"},
 			},
@@ -21,9 +22,11 @@ func TestInsecureConfigWarnings(t *testing.T) {
 	}
 
 	testCases := []struct {
-		name          string
-		modify        func(cfg *config.Config)
-		expectedCount int
+		name              string
+		modify            func(cfg *config.Config)
+		expectContains    []string
+		expectNotContains []string
+		expectedCount     int
 	}{
 		{
 			name:          "secure config has no warnings",
@@ -31,21 +34,25 @@ func TestInsecureConfigWarnings(t *testing.T) {
 			expectedCount: 0,
 		},
 		{
-			name:          "noop secret manager",
-			modify:        func(cfg *config.Config) { cfg.SecretManagerPluginType = "" },
-			expectedCount: 1,
+			name:           "noop secret manager",
+			modify:         func(cfg *config.Config) { cfg.SecretManagerPluginType = "" },
+			expectedCount:  1,
+			expectContains: []string{"sensitive variables", "audit PII intermediate data key"},
 		},
 		{
+			// The audit PII intermediate data key goes through the secret manager whatever the feature flag says.
 			name: "noop secret manager with sensitive variables disabled",
 			modify: func(cfg *config.Config) {
 				cfg.SecretManagerPluginType = ""
 				cfg.DisableSensitiveVariableFeature = true
 			},
-			expectedCount: 0,
+			expectedCount:     1,
+			expectContains:    []string{"audit PII intermediate data key"},
+			expectNotContains: []string{"sensitive variables"},
 		},
 		{
-			name:          "memory jws provider",
-			modify:        func(cfg *config.Config) { cfg.JWSProviderPluginType = "memory" },
+			name:          "memory signing key provider",
+			modify:        func(cfg *config.Config) { cfg.SigningKeyProviderPluginType = "memory" },
 			expectedCount: 1,
 		},
 		{
@@ -115,7 +122,16 @@ func TestInsecureConfigWarnings(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			cfg := secureConfig()
 			test.modify(cfg)
-			assert.Len(t, insecureConfigWarnings(cfg), test.expectedCount)
+			warnings := insecureConfigWarnings(cfg)
+			assert.Len(t, warnings, test.expectedCount)
+
+			joined := strings.Join(warnings, "\n")
+			for _, s := range test.expectContains {
+				assert.Contains(t, joined, s)
+			}
+			for _, s := range test.expectNotContains {
+				assert.NotContains(t, joined, s)
+			}
 		})
 	}
 }

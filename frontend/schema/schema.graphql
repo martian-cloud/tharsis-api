@@ -177,6 +177,7 @@ interface Actor {
 }
 
 enum ActorType {
+  FEDERATED_REGISTRY
   JOB
   SCIM
   SERVICE_ACCOUNT
@@ -516,6 +517,201 @@ type AssignServiceAccountToRunnerPayload {
   serviceAccount: ServiceAccount
 }
 
+type AuditEvent implements Node {
+  action: String!
+  actor: Actor!
+  adminMode: Boolean!
+  auditLog: AuditLog
+  authMethod: AuditEventAuthMethod!
+  canonicalJson: String!
+  currentNamespacePath: String
+  details: AuditEventDetails
+  detailsSchema: String
+  eventHash: String!
+  id: ID!
+  logIndex: Int64!
+  metadata: ResourceMetadata!
+  namespacePathSnapshot: String
+  occurredAt: Time!
+  outcome: AuditEventOutcome!
+  request: AuditEventRequest
+  sequencedAt: Time!
+  targets: [AuditEventTarget!]!
+}
+
+type AuditEventActorPII {
+  email: String
+  ip: String
+  userAgent: String
+  username: String
+}
+
+type AuditEventAdminModeDetails {
+  expiresAt: Time
+}
+
+type AuditEventAuditLogRecoveredDetails {
+  lostEnd: Int64
+  lostStart: Int64
+}
+
+enum AuditEventAuthMethod {
+  CLIENT_SECRET
+  FEDERATED_REGISTRY_TOKEN
+  IDP_TOKEN
+  INTERNAL
+  JOB_TOKEN
+  OIDC_TOKEN
+  SCIM_TOKEN
+  SERVICE_ACCOUNT_TOKEN
+  USER_SESSION
+  VCS_LINK_TOKEN
+}
+
+type AuditEventConnection {
+  edges: [AuditEventEdge]
+  pageInfo: PageInfo!
+}
+
+union AuditEventDetails = AuditEventAdminModeDetails | AuditEventAuditLogRecoveredDetails | AuditEventMembershipUpdateDetails | AuditEventServiceAccountLoginDetails | AuditEventUserAuditPIIEraseDetails
+
+type AuditEventEdge {
+  cursor: String!
+  node: AuditEvent
+}
+
+enum AuditEventMemberType {
+  SERVICE_ACCOUNT
+  TEAM
+  USER
+}
+
+type AuditEventMembershipUpdateDetails {
+  member: Member
+  memberId: ID
+  memberType: AuditEventMemberType
+  previousRole: Role
+  previousRoleId: ID
+  role: Role
+  roleId: ID
+}
+
+type AuditEventOutcome {
+  reason: AuditEventOutcomeReason
+  result: AuditEventOutcomeResult!
+}
+
+enum AuditEventOutcomeReason {
+  CONFLICT
+  EXPIRED_CREDENTIALS
+  FORBIDDEN
+  INTERNAL
+  INVALID_CREDENTIALS
+  INVALID_INPUT
+  LIMIT_EXCEEDED
+  NOT_FOUND
+  TRUST_POLICY_MISMATCH
+  UNAUTHENTICATED
+}
+
+enum AuditEventOutcomeResult {
+  DENIED
+  FAILURE
+  SUCCESS
+}
+
+type AuditEventRequest {
+  id: String
+  ip: String
+  userAgent: String
+}
+
+type AuditEventServiceAccountLoginDetails {
+  expiresAt: Time
+  issuer: String
+  method: AuditEventServiceAccountLoginMethod
+}
+
+enum AuditEventServiceAccountLoginMethod {
+  CLIENT_CREDENTIALS
+  OIDC_FEDERATED
+}
+
+type AuditEventUserAuditPIIEraseDetails {
+  erasureRef: String
+  keyId: String
+}
+
+type AuditEventTarget {
+  groupPath: String
+  name: String
+  resourceId: ID!
+  type: AuditEventTargetType!
+}
+
+enum AuditEventTargetType {
+  ANNOUNCEMENT
+  ASYM_SIGNING_KEY
+  AUDIT_LOG
+  CLEANUP_POLICY
+  CONFIGURATION_VERSION
+  EMAIL_SUPPRESSION
+  FEDERATED_REGISTRY
+  GPG_KEY
+  GROUP
+  JOB
+  MAINTENANCE_MODE
+  MANAGED_IDENTITY
+  MANAGED_IDENTITY_ACCESS_RULE
+  NAMESPACE_MEMBERSHIP
+  PACKAGE
+  PACKAGE_VERSION
+  POLICY
+  RESOURCE_LIMIT
+  ROLE
+  RUN
+  RUNNER
+  RUNNER_SESSION
+  RUN_GATE
+  SERVICE_ACCOUNT
+  STATE_VERSION
+  TEAM
+  TERRAFORM_MODULE
+  TERRAFORM_MODULE_ATTESTATION
+  TERRAFORM_MODULE_VERSION
+  TERRAFORM_PROVIDER
+  TERRAFORM_PROVIDER_PLATFORM
+  TERRAFORM_PROVIDER_PLATFORM_MIRROR
+  TERRAFORM_PROVIDER_VERSION
+  TERRAFORM_PROVIDER_VERSION_MIRROR
+  USER
+  USER_SESSION
+  VARIABLE
+  VCS_PROVIDER
+  WORKSPACE
+  WORKSPACE_ROLE_BINDING
+  WORKSPACE_VCS_PROVIDER_LINK
+}
+
+type AuditEventVerification {
+  failure: String
+  signedAt: Time
+  treeSize: Int64!
+  verified: Boolean!
+}
+
+type AuditLog implements Node {
+  closedAt: Time
+  id: ID!
+  lastSequencedAt: Time
+  metadata: ResourceMetadata!
+  publishedAt: Time
+  publishedSize: Int64!
+  rootGroup: Group
+  size: Int64!
+  systemLog: Boolean!
+}
+
 type AuthSettings {
   authType: UserAuthType!
   oidc: OidcAuthSettings
@@ -593,8 +789,6 @@ type Config {
   adminLogTailStorePluginType: String!
   adminUserEmail: String!
   aiEnabled: Boolean!
-  asymmetricSigningKeyDecommissionPeriodDays: Int!
-  asymmetricSigningKeyRotationPeriodDays: Int!
   asyncTaskTimeout: Int!
   cliLoginOIDCClientID: String
   corsAllowedOrigins: String!
@@ -612,9 +806,9 @@ type Config {
   federatedRegistryTrustPolicies: [FederatedRegistryTrustPolicy!]!
   httpRateLimit: Int!
   internalRunners: [RunnerConfig!]!
-  jwsProviderPluginData: [KeyValueEntry!]!
-  jwsProviderPluginType: String!
   jwtIssuerUrl: String!
+  jwtSigningKeyDecommissionPeriodDays: Int!
+  jwtSigningKeyRotationPeriodDays: Int!
   maxGraphQlComplexity: Int!
   mcpServerConfig: MCPServerConfig!
   moduleRegistryMaxUploadSize: Int!
@@ -637,6 +831,8 @@ type Config {
   serverPort: String!
   serviceAccountClientSecretMaxExpirationDays: Int!
   serviceDiscoveryHost: String!
+  signingKeyProviderPluginData: [KeyValueEntry!]!
+  signingKeyProviderPluginType: String!
   terraformCliVersionConstraint: String!
   tharsisApiUrl: String!
   tharsisSupportUrl: String!
@@ -1222,6 +1418,17 @@ input DeactivateAdminModeInput {
   clientMutationId: String
 }
 
+input DecryptAuditEventActorPIIInput {
+  clientMutationId: String
+  id: String!
+}
+
+type DecryptAuditEventActorPIIPayload {
+  actorPii: AuditEventActorPII
+  clientMutationId: String
+  problems: [Problem!]!
+}
+
 input DeleteAnnouncementInput {
   clientMutationId: String
   id: ID!
@@ -1694,6 +1901,11 @@ type FederatedRegistry implements Node {
   metadata: ResourceMetadata!
 }
 
+type FederatedRegistryActor implements Actor {
+  principalId: String
+  type: ActorType!
+}
+
 type FederatedRegistryConnection {
   edges: [FederatedRegistryEdge]
   pageInfo: PageInfo!
@@ -1765,6 +1977,7 @@ type GlobalUserPreferences {
 
 type Group implements Namespace & Node {
   activityEvents(actions: [ActivityEventAction!], after: String, before: String, first: Int, includeNested: Boolean, last: Int, serviceAccountId: String, serviceAccountPath: String, sort: ActivityEventSort, targetTypes: [ActivityEventTargetType!], timeRangeEnd: Time, timeRangeStart: Time, userId: String, username: String): ActivityEventConnection!
+  auditEvents(actions: [String!], actorId: String, actorIp: String, actorTypes: [ActorType!], adminModeOnly: Boolean, after: String, first: Int, includeDescendants: Boolean, requestId: String, resourceTypes: [AuditEventTargetType!], results: [AuditEventOutcomeResult!], targetId: ID, timeRangeEnd: Time, timeRangeStart: Time): AuditEventConnection!
   createdBy: String! @deprecated(reason: "Use createdByActor instead.")
   createdByActor: Actor
   descendentGroups(after: String, before: String, first: Int, last: Int, sort: GroupSort): GroupConnection!
@@ -2244,6 +2457,7 @@ type Mutation {
   createWorkspace(input: CreateWorkspaceInput!): CreateWorkspacePayload!
   createWorkspaceVCSProviderLink(input: CreateWorkspaceVCSProviderLinkInput!): CreateWorkspaceVCSProviderLinkPayload!
   deactivateAdminMode(input: DeactivateAdminModeInput!): UpdateUserAdminStatusPayload!
+  decryptAuditEventActorPii(input: DecryptAuditEventActorPIIInput!): DecryptAuditEventActorPIIPayload!
   deleteAnnouncement(input: DeleteAnnouncementInput!): DeleteAnnouncementPayload!
   deleteCleanupPolicy(input: DeleteCleanupPolicyInput!): CleanupPolicyMutationPayload!
   deleteEmailSuppression(input: DeleteEmailSuppressionInput!): DeleteEmailSuppressionPayload!
@@ -2329,10 +2543,12 @@ type Mutation {
   updateVCSProvider(input: UpdateVCSProviderInput!): UpdateVCSProviderPayload!
   updateWorkspace(input: UpdateWorkspaceInput!): UpdateWorkspacePayload!
   updateWorkspaceVCSProviderLink(input: UpdateWorkspaceVCSProviderLinkInput!): UpdateWorkspaceVCSProviderLinkPayload!
+  verifyAuditEvent(input: VerifyAuditEventInput!): VerifyAuditEventPayload!
 }
 
 interface Namespace {
   activityEvents(actions: [ActivityEventAction!], after: String, before: String, first: Int, includeNested: Boolean, last: Int, serviceAccountId: String, serviceAccountPath: String, sort: ActivityEventSort, targetTypes: [ActivityEventTargetType!], timeRangeEnd: Time, timeRangeStart: Time, userId: String, username: String): ActivityEventConnection!
+  auditEvents(actions: [String!], actorId: String, actorIp: String, actorTypes: [ActorType!], adminModeOnly: Boolean, after: String, first: Int, includeDescendants: Boolean, requestId: String, resourceTypes: [AuditEventTargetType!], results: [AuditEventOutcomeResult!], targetId: ID, timeRangeEnd: Time, timeRangeStart: Time): AuditEventConnection!
   description: String!
   driftDetectionEnabled: NamespaceDriftDetectionEnabled!
   effectiveCleanupPolicies: [CleanupPolicy!]!
@@ -2942,6 +3158,8 @@ type Query {
   adminLogTail(levels: [AdminLogTailLevel!], limit: Int, search: String): [AdminLogTailEntry!]!
   agentTrace(input: AgentTraceInput!): String
   announcements(active: Boolean, after: String, before: String, first: Int, last: Int, sort: AnnouncementSort): AnnouncementConnection!
+  auditEventActions: [String!]!
+  auditEvents(actions: [String!], actorId: String, actorIp: String, actorTypes: [ActorType!], adminModeOnly: Boolean, after: String, first: Int, includeDescendants: Boolean, namespacePath: String, requestId: String, resourceTypes: [AuditEventTargetType!], results: [AuditEventOutcomeResult!], targetId: ID, timeRangeEnd: Time, timeRangeStart: Time): AuditEventConnection!
   authSettings: AuthSettings
   availableRolePermissions: [String!]!
   config: Config!
@@ -4727,6 +4945,17 @@ enum VariableCategory {
   terraform
 }
 
+input VerifyAuditEventInput {
+  clientMutationId: String
+  id: String!
+}
+
+type VerifyAuditEventPayload {
+  clientMutationId: String
+  problems: [Problem!]!
+  verification: AuditEventVerification
+}
+
 type Version {
   buildTimestamp: Time!
   dbMigrationDirty: Boolean!
@@ -4739,6 +4968,7 @@ type Workspace implements Namespace & Node {
   assessment: WorkspaceAssessment
   assignedManagedIdentities: [ManagedIdentity!]!
   assignedPolicies: [Policy!]!
+  auditEvents(actions: [String!], actorId: String, actorIp: String, actorTypes: [ActorType!], adminModeOnly: Boolean, after: String, first: Int, includeDescendants: Boolean, requestId: String, resourceTypes: [AuditEventTargetType!], results: [AuditEventOutcomeResult!], targetId: ID, timeRangeEnd: Time, timeRangeStart: Time): AuditEventConnection!
   createdBy: String! @deprecated(reason: "Use createdByActor instead.")
   createdByActor: Actor
   currentApplyRun: Run

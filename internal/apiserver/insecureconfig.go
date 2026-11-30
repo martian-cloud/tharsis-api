@@ -15,15 +15,23 @@ const defaultAdminUserPassword = "martian"
 func insecureConfigWarnings(cfg *config.Config) []string {
 	warnings := []string{}
 
-	if cfg.SecretManagerPluginType == "" && !cfg.DisableSensitiveVariableFeature {
-		warnings = append(warnings, "No secret manager plugin is configured: sensitive variables will be stored "+
-			"in plain text in the database. Set THARSIS_SECRET_MANAGER_PLUGIN_TYPE for production deployments.")
+	// The audit PII intermediate data key is always stored through the secret manager, so this applies even with
+	// sensitive variables disabled.
+	if cfg.SecretManagerPluginType == "" {
+		stored := "the audit PII intermediate data key is"
+		if !cfg.DisableSensitiveVariableFeature {
+			stored = "sensitive variables and the audit PII intermediate data key are"
+		}
+		warnings = append(warnings, fmt.Sprintf("No secret manager plugin is configured: %s stored in plain text "+
+			"in the database. The intermediate data key decrypts every user's audit data key, so a database leak exposes "+
+			"the personal data in every audit event. Set THARSIS_SECRET_MANAGER_PLUGIN_TYPE for production "+
+			"deployments.", stored))
 	}
 
-	if cfg.JWSProviderPluginType == "memory" {
-		warnings = append(warnings, "The \"memory\" JWS provider plugin is configured: token signing private keys "+
-			"are stored in the database, so a database leak allows forging any token. Use a KMS-backed JWS "+
-			"provider plugin for production deployments.")
+	if cfg.SigningKeyProviderPluginType == "memory" {
+		warnings = append(warnings, "The \"memory\" signing key provider plugin is configured: token and audit "+
+			"checkpoint signing private keys are stored in the database, so a database leak allows forging any "+
+			"token or checkpoint. Use a KMS-backed signing key provider plugin for production deployments.")
 	}
 
 	if cfg.AdminUserEmail != "" && cfg.AdminUserPassword != "" {

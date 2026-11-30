@@ -10,6 +10,7 @@ import (
 	"github.com/aws/smithy-go/ptr"
 	"github.com/lestrrat-go/jwx/v2/jwt"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/apikey"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
@@ -57,7 +58,7 @@ type authenticator struct {
 func NewAuthenticator(
 	userAuth *UserAuth,
 	federatedRegistryAuth *FederatedRegistryAuth,
-	signingKeyManager SigningKeyManager,
+	jwtKeyManager sign.JWTKeyManager,
 	dbClient *db.Client,
 	maintenanceMonitor maintenance.Monitor,
 	inheritedSettingResolver namespace.InheritedSettingResolver,
@@ -68,7 +69,7 @@ func NewAuthenticator(
 		[]tokenAuthenticator{
 			&tharsisIDPTokenAuthenticator{
 				issuerURL:                issuerURL,
-				signingKeyManager:        signingKeyManager,
+				jwtKeyManager:            jwtKeyManager,
 				dbClient:                 dbClient,
 				maintenanceMonitor:       maintenanceMonitor,
 				inheritedSettingResolver: inheritedSettingResolver,
@@ -120,7 +121,7 @@ func (a *authenticator) Authenticate(ctx context.Context, tokenString string, us
 
 type tharsisIDPTokenAuthenticator struct {
 	issuerURL                string
-	signingKeyManager        SigningKeyManager
+	jwtKeyManager            sign.JWTKeyManager
 	dbClient                 *db.Client
 	maintenanceMonitor       maintenance.Monitor
 	inheritedSettingResolver namespace.InheritedSettingResolver
@@ -131,7 +132,7 @@ func (t *tharsisIDPTokenAuthenticator) Use(token jwt.Token) bool {
 }
 
 func (t *tharsisIDPTokenAuthenticator) Authenticate(ctx context.Context, tokenString string, useCache bool) (Caller, error) {
-	output, vtErr := t.signingKeyManager.VerifyToken(ctx, tokenString)
+	output, vtErr := t.jwtKeyManager.VerifyToken(ctx, tokenString)
 	if vtErr != nil {
 		return nil, errors.New(errorReason(vtErr), errors.WithErrorCode(errors.EUnauthorized))
 	}
@@ -224,7 +225,7 @@ func (t *tharsisIDPTokenAuthenticator) Authenticate(ctx context.Context, tokenSt
 }
 
 // verifyVCSToken verifies a legacy JWT VCS token, which is deprecated in favor of API keys.
-func (t *tharsisIDPTokenAuthenticator) verifyVCSToken(ctx context.Context, output *VerifyTokenOutput) (*VCSWorkspaceLinkCaller, error) {
+func (t *tharsisIDPTokenAuthenticator) verifyVCSToken(ctx context.Context, output *sign.VerifyTokenOutput) (*VCSWorkspaceLinkCaller, error) {
 	linkID, ok := output.PrivateClaims["link_id"]
 	if !ok {
 		return nil, errors.New("failed to get provider link id token claim", errors.WithErrorCode(errors.EUnauthorized))

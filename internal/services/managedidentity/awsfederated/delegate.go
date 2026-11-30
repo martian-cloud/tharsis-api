@@ -9,8 +9,7 @@ import (
 	"time"
 
 	"github.com/aws/smithy-go/ptr"
-
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	te "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 )
@@ -28,13 +27,13 @@ type Data struct {
 
 // Delegate for the AWS OIDC Federated managed identity type
 type Delegate struct {
-	signingKeyManager auth.SigningKeyManager
+	jwtKeyManager sign.JWTKeyManager
 }
 
 // New creates a new Delegate instance
-func New(_ context.Context, signingKeyManager auth.SigningKeyManager) (*Delegate, error) {
+func New(_ context.Context, jwtKeyManager sign.JWTKeyManager) (*Delegate, error) {
 	return &Delegate{
-		signingKeyManager: signingKeyManager,
+		jwtKeyManager: jwtKeyManager,
 	}, nil
 }
 
@@ -47,7 +46,7 @@ func (d *Delegate) CreateCredentials(ctx context.Context, identity *models.Manag
 
 	maxJobDuration := time.Duration(job.MaxJobDuration) * time.Minute
 
-	return d.signingKeyManager.GenerateToken(ctx, &auth.TokenInput{
+	return d.jwtKeyManager.GenerateToken(ctx, &sign.TokenInput{
 		Subject:    federatedData.Subject,
 		Expiration: ptr.Time(time.Now().Add(maxJobDuration)),
 		Audience:   "aws",

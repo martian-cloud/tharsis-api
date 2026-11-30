@@ -5,6 +5,7 @@ enum ActorType {
   VCS_PROVIDER
   SYSTEM
   SCIM
+  FEDERATED_REGISTRY
 }
 
 """
@@ -113,6 +114,15 @@ type SystemActor implements Actor {
 SCIMActor is a SCIM provisioning action. It has no backing record.
 """
 type SCIMActor implements Actor {
+  type: ActorType!
+  principalId: String
+}
+
+"""
+FederatedRegistryActor is an action performed by a federated registry with a token from a trusted issuer. It has
+no backing record.
+"""
+type FederatedRegistryActor implements Actor {
   type: ActorType!
   principalId: String
 }

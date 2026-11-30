@@ -64,6 +64,12 @@ func TestBuildStatusError(t *testing.T) {
 			expectedMsg:  "log stream s1 chunk 0 is missing the 4 bytes at offset 0",
 		},
 		{
+			name:         "out of range",
+			err:          errors.New("tree_size 9 is above the latest published tree size 7", errors.WithErrorCode(errors.EOutOfRange)),
+			expectedCode: codes.OutOfRange,
+			expectedMsg:  "tree_size 9 is above the latest published tree size 7",
+		},
+		{
 			name:         "invalid",
 			err:          errors.New("bad input", errors.WithErrorCode(errors.EInvalid)),
 			expectedCode: codes.InvalidArgument,

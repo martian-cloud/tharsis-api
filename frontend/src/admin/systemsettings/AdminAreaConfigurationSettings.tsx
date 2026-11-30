@@ -63,15 +63,15 @@ const query = graphql`
             terraformCliVersionConstraint
             workspaceAssessmentIntervalHours
             workspaceAssessmentRunLimit
-            asymmetricSigningKeyRotationPeriodDays
-            asymmetricSigningKeyDecommissionPeriodDays
+            jwtSigningKeyRotationPeriodDays
+            jwtSigningKeyDecommissionPeriodDays
             aiEnabled
             disableSensitiveVariableFeature
             emailFooter
             emailEphemeralRetentionDays
             objectStorePluginType
             rateLimitStorePluginType
-            jwsProviderPluginType
+            signingKeyProviderPluginType
             secretManagerPluginType
             emailClientPluginType
             adminLogTailStorePluginType
@@ -83,7 +83,7 @@ const query = graphql`
                 key
                 value
             }
-            jwsProviderPluginData {
+            signingKeyProviderPluginData {
                 key
                 value
             }

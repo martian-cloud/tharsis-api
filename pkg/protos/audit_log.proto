@@ -1,0 +1,197 @@
+syntax = "proto3";
+
+package martiancloud.tharsis.api.auditlog;
+
+option go_package = "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/protos/gen";
+
+import "google/protobuf/timestamp.proto";
+import "metadata.proto";
+
+// AuditLogs serves the verifiable audit log's checkpoints, proofs and event bodies. Every method but
+// RecoverAuditLog and EraseUserAuditPII is a read, and every proof is computed against a tree size the client chooses from a checkpoint
+// it holds, never "latest", so proof and checkpoint always match. Clients verify everything locally; nothing is
+// accepted on the server's word.
+//
+// Every proof and event request names its log by audit_log_id, a global ID or TRN, like every other Tharsis
+// request. A client finds the ID once with GetGroupAuditLog or GetSystemAuditLog and then uses it for every call,
+// so a multi-call export or monitor pass stays on one log: if the log closes partway, as when its root is
+// demoted, the later calls are denied instead of moving to another log.
+service AuditLogs {
+  // GetGroupAuditLog returns the current open log of a group's root group. Any group in the tenant may be given;
+  // reading the log requires view on the root group itself.
+  rpc GetGroupAuditLog(GetGroupAuditLogRequest) returns (AuditLog);
+  // GetSystemAuditLog returns the system log. System admins in admin mode only.
+  rpc GetSystemAuditLog(GetSystemAuditLogRequest) returns (AuditLog);
+  // GetCheckpoint returns the latest signed checkpoint, or with tree_size set, the archived checkpoint for that
+  // exact size, at most the latest published size. A client that holds an earlier checkpoint checks the latest
+  // extends it with GetConsistencyProof before trusting it.
+  rpc GetCheckpoint(GetCheckpointRequest) returns (Checkpoint);
+  // GetInclusionProof returns an inclusion proof by log index or event ID, or pending if the event isn't covered
+  // by a checkpoint at the requested size yet.
+  rpc GetInclusionProof(GetInclusionProofRequest) returns (GetInclusionProofResponse);
+  // GetConsistencyProof returns a consistency proof between two tree sizes.
+  rpc GetConsistencyProof(GetConsistencyProofRequest) returns (ConsistencyProof);
+  // GetRangeProof returns the hashes that summarize everything outside [start, end), for export bundles.
+  rpc GetRangeProof(GetRangeProofRequest) returns (RangeProof);
+  // GetLogEntries returns a log's positions in log order, each with its event body or marked lost, for exports
+  // and the monitor.
+  rpc GetLogEntries(GetLogEntriesRequest) returns (GetLogEntriesResponse);
+  // RecoverAuditLog repairs a log after a database restore to a point before its latest checkpoint, which leaves
+  // the log's database head behind the object store's head and the log blocked. It moves the head up to the
+  // store's head, leaving the positions in between without bodies, and appends audit_log.recovered naming them
+  // right after them, so indices are never reused. The lost range comes from the store's write-once extension
+  // records and signed checkpoints, never from the request; a log whose head isn't behind is refused. System
+  // admins in admin mode only.
+  rpc RecoverAuditLog(RecoverAuditLogRequest) returns (RecoverAuditLogResponse);
+  // EraseUserAuditPII erases a user's personal data from their audit events, for an approved erasure request. It
+  // destroys the user's audit PII key, so the encrypted personal data in their events can no longer be read,
+  // clears the client IPs of their events, and records user.audit_pii_erase in the system log, naming the destroyed key
+  // but not the person. The events and their hashes are unchanged, so every log still verifies. The user may have
+  // been deleted. Fails with not found when the user has no personal data left to erase. System admins in admin
+  // mode only.
+  rpc EraseUserAuditPII(EraseUserAuditPIIRequest) returns (EraseUserAuditPIIResponse);
+}
+
+// GetGroupAuditLogRequest is the input for GetGroupAuditLog.
+message GetGroupAuditLogRequest {
+  string group_id = 1; // global ID or TRN of any group; resolves to its root group's open log
+}
+
+// GetSystemAuditLogRequest is the input for GetSystemAuditLog.
+message GetSystemAuditLogRequest {}
+
+// AuditLog is one verifiable audit log: a root group's log, open or closed, or the system log.
+message AuditLog {
+  metadata.ResourceMetadata          metadata      = 1; // id is the global ID that audit_log_id takes
+  optional string                    root_group_id = 2; // global ID of the root group; unset for the system log
+  string                             origin        = 3; // the origin line of the log's checkpoints, tharsis-audit/log/{log_id}
+  optional google.protobuf.Timestamp closed_at     = 4; // set once the log is closed
+}
+
+// GetCheckpointRequest is the input for GetCheckpoint.
+message GetCheckpointRequest {
+  string          audit_log_id = 1;
+  optional uint64 tree_size    = 2; // unset for the latest
+}
+
+// Checkpoint is a C2SP signed-note checkpoint. Its tree size, root hash and timestamp are parsed from the note,
+// so a client can't accidentally trust an unsigned copy.
+message Checkpoint {
+  bytes signed_note = 1; // C2SP signed note, verbatim
+}
+
+// GetInclusionProofRequest is the input for GetInclusionProof.
+message GetInclusionProofRequest {
+  string audit_log_id = 1;
+  oneof event {
+    uint64 leaf_index = 2;
+    string event_id   = 4; // looked up to its log index
+  }
+  uint64 tree_size = 3; // from a checkpoint the client holds
+}
+
+// GetInclusionProofResponse is an inclusion proof, or pending.
+message GetInclusionProofResponse {
+  oneof result {
+    InclusionProof proof   = 1;
+    Pending        pending = 2; // sequenced or queued, not yet covered at the requested size
+  }
+}
+
+// Pending reports that an event isn't covered by a checkpoint at the requested size yet.
+message Pending {
+  google.protobuf.Timestamp expected_publish_time = 1;
+}
+
+// InclusionProof proves that a leaf is in the tree of a given size. The client computes the leaf itself, as
+// SHA-256(0x00 || SHA-256(event_bytes)).
+message InclusionProof {
+  uint64         leaf_index = 1;
+  uint64         tree_size  = 2;
+  repeated bytes hashes     = 3; // raw 32-byte hashes, leaf to root
+}
+
+// GetConsistencyProofRequest is the input for GetConsistencyProof.
+message GetConsistencyProofRequest {
+  string audit_log_id   = 1;
+  uint64 from_tree_size = 2;
+  uint64 to_tree_size   = 3;
+}
+
+// ConsistencyProof proves that the tree of from_tree_size is a prefix of the tree of to_tree_size.
+message ConsistencyProof {
+  uint64         from_tree_size = 1;
+  uint64         to_tree_size   = 2;
+  repeated bytes hashes         = 3;
+}
+
+// GetRangeProofRequest is the input for GetRangeProof.
+message GetRangeProofRequest {
+  string audit_log_id = 1;
+  uint64 start        = 2;
+  uint64 end          = 3;
+  uint64 tree_size    = 4;
+}
+
+// RangeProof holds the compact ranges that summarize every entry outside [start, end) in the tree of tree_size:
+// the roots of the perfect subtrees covering each side, left to right. With the range's leaves they rebuild the
+// root.
+message RangeProof {
+  repeated bytes left_hashes  = 1; // compact range for [0, start)
+  repeated bytes right_hashes = 2; // compact range for [end, tree_size)
+}
+
+// GetLogEntriesRequest is the input for GetLogEntries. It reads up to limit positions from
+// max(start_index, oldest retained) up to tree_size, in log order. Positions are contiguous, so a client pages by
+// asking again from the last entry's log_index + 1, until it reaches tree_size.
+message GetLogEntriesRequest {
+  string          audit_log_id = 1;
+  optional uint64 start_index  = 2; // default, and raised to: the oldest retained index
+  uint64          tree_size    = 3; // from a checkpoint the client holds; the end bound
+  optional uint32 limit        = 4; // 1 to 100, default 100; a page also stops early at 4 MiB
+}
+
+// GetLogEntriesResponse is up to limit of a log's entries. It is empty only once the start is at tree_size.
+message GetLogEntriesResponse {
+  repeated LogEntry entries               = 1; // log order, contiguous
+  uint64            oldest_retained_index = 2;
+}
+
+// LogEntry is one log position's event body.
+message LogEntry {
+  uint64 log_index = 1;
+  oneof body {
+    bytes event_bytes = 2; // exactly the hashed bytes
+    Lost  lost        = 3; // restore-recovery placeholder
+  }
+}
+
+// Lost marks a position below the published size that has no event body: lost in a database restore, which an
+// audit_log.recovered entry names, or deleted, which is tampering. leaf_hash is the position's leaf from the
+// tiles, so the root can still be rebuilt from the page.
+message Lost {
+  bytes leaf_hash = 1; // raw 32-byte leaf hash, SHA-256(0x00 || event_hash)
+}
+
+// RecoverAuditLogRequest is the input for RecoverAuditLog.
+message RecoverAuditLogRequest {
+  string audit_log_id = 1; // any log, open or closed, including the system log
+}
+
+// RecoverAuditLogResponse is a recovered log's lost range.
+message RecoverAuditLogResponse {
+  uint64 lost_start = 1; // the first lost position, inclusive
+  uint64 lost_end   = 2; // exclusive; audit_log.recovered is at this position
+}
+
+// EraseUserAuditPIIRequest is the input for EraseUserAuditPII.
+message EraseUserAuditPIIRequest {
+  string user_id     = 1; // global ID or TRN of the user; a deleted user's global ID, as its audit events name it, is accepted
+  string erasure_ref = 2; // the approved erasure request, such as its ticket number; at most 128 characters
+}
+
+// EraseUserAuditPIIResponse is the result of an erasure.
+message EraseUserAuditPIIResponse {
+  string key_id           = 1; // the destroyed audit PII key, as user.audit_pii_erase names it
+  uint64 cleared_ip_count = 2; // how many of the user's events had their client IP cleared
+}

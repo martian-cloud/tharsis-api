@@ -9,6 +9,7 @@ import (
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/email"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/email/builder"
@@ -464,18 +465,10 @@ func (s *service) UpdateNamespaceMembership(ctx context.Context,
 		return nil, errors.Wrap(err, "failed to update namespace membership", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &updatedNamespaceMembership.Namespace.Path,
-			Action:        models.ActionUpdate,
-			TargetType:    models.TargetNamespaceMembership,
-			TargetID:      updatedNamespaceMembership.Metadata.ID,
-			Payload: &models.ActivityEventUpdateNamespaceMembershipPayload{
-				PrevRole: string(prevRole.Name),
-				NewRole:  string(newRole.Name),
-			},
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	// Also writes the membership's activity event.
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.NamespaceMembershipUpdate(updatedNamespaceMembership, prevRole, newRole)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	// skip if caller is modifying their own membership

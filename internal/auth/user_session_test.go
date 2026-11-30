@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -58,13 +59,13 @@ func TestNewUserSessionManager(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			mockDBClient := &db.Client{}
-			mockSigningKeyManager := &MockSigningKeyManager{}
+			mockJWTKeyManager := &sign.MockJWTKeyManager{}
 			mockAuthenticator := &MockAuthenticator{}
 			logger, _ := logger.NewForTest()
 
 			manager, err := NewUserSessionManager(
 				mockDBClient,
-				mockSigningKeyManager,
+				mockJWTKeyManager,
 				mockAuthenticator,
 				logger,
 				15,
@@ -215,7 +216,7 @@ func TestUserSessionManager_CreateSession(t *testing.T) {
 		name               string
 		input              *CreateSessionInput
 		setupContext       func() context.Context
-		mockSetup          func(*db.MockUserSessions, *db.MockUsers, *db.MockTransactions, *MockAuthenticator, *MockSigningKeyManager)
+		mockSetup          func(*db.MockUserSessions, *db.MockUsers, *db.MockTransactions, *MockAuthenticator, *sign.MockJWTKeyManager)
 		expectErrorMessage string
 	}{
 		{
@@ -227,7 +228,7 @@ func TestUserSessionManager_CreateSession(t *testing.T) {
 			setupContext: func() context.Context {
 				return context.Background()
 			},
-			mockSetup: func(mockUserSessions *db.MockUserSessions, _ *db.MockUsers, mockTx *db.MockTransactions, mockAuth *MockAuthenticator, mockSigning *MockSigningKeyManager) {
+			mockSetup: func(mockUserSessions *db.MockUserSessions, _ *db.MockUsers, mockTx *db.MockTransactions, mockAuth *MockAuthenticator, mockSigning *sign.MockJWTKeyManager) {
 				user := &models.User{
 					Metadata: models.ResourceMetadata{ID: userID},
 					Email:    email,
@@ -250,7 +251,7 @@ func TestUserSessionManager_CreateSession(t *testing.T) {
 					PageInfo:     &pagination.PageInfo{TotalCount: pagination.StaticCount(0)},
 				}, nil)
 
-				mockSigning.On("GenerateToken", mock.Anything, mock.AnythingOfType("*auth.TokenInput")).Return([]byte("access-token"), nil).Times(3)
+				mockSigning.On("GenerateToken", mock.Anything, mock.AnythingOfType("*sign.TokenInput")).Return([]byte("access-token"), nil).Times(3)
 			},
 		},
 		{
@@ -263,7 +264,7 @@ func TestUserSessionManager_CreateSession(t *testing.T) {
 			setupContext: func() context.Context {
 				return context.Background()
 			},
-			mockSetup: func(mockUserSessions *db.MockUserSessions, mockUsers *db.MockUsers, mockTx *db.MockTransactions, _ *MockAuthenticator, mockSigning *MockSigningKeyManager) {
+			mockSetup: func(mockUserSessions *db.MockUserSessions, mockUsers *db.MockUsers, mockTx *db.MockTransactions, _ *MockAuthenticator, mockSigning *sign.MockJWTKeyManager) {
 				user := &models.User{
 					Metadata: models.ResourceMetadata{ID: userID},
 					Email:    email,
@@ -287,7 +288,7 @@ func TestUserSessionManager_CreateSession(t *testing.T) {
 					PageInfo:     &pagination.PageInfo{TotalCount: pagination.StaticCount(0)},
 				}, nil)
 
-				mockSigning.On("GenerateToken", mock.Anything, mock.AnythingOfType("*auth.TokenInput")).Return([]byte("access-token"), nil).Times(3)
+				mockSigning.On("GenerateToken", mock.Anything, mock.AnythingOfType("*sign.TokenInput")).Return([]byte("access-token"), nil).Times(3)
 			},
 		},
 		{
@@ -299,7 +300,7 @@ func TestUserSessionManager_CreateSession(t *testing.T) {
 			setupContext: func() context.Context {
 				return context.Background()
 			},
-			mockSetup: func(_ *db.MockUserSessions, _ *db.MockUsers, _ *db.MockTransactions, mockAuth *MockAuthenticator, _ *MockSigningKeyManager) {
+			mockSetup: func(_ *db.MockUserSessions, _ *db.MockUsers, _ *db.MockTransactions, mockAuth *MockAuthenticator, _ *sign.MockJWTKeyManager) {
 				mockAuth.On("Authenticate", mock.Anything, token, false).Return(nil, errors.New("invalid token"))
 			},
 			expectErrorMessage: "oidc token is invalid",
@@ -320,7 +321,7 @@ func TestUserSessionManager_CreateSession(t *testing.T) {
 				}
 				return WithCaller(context.Background(), caller)
 			},
-			mockSetup: func(_ *db.MockUserSessions, _ *db.MockUsers, _ *db.MockTransactions, mockAuth *MockAuthenticator, _ *MockSigningKeyManager) {
+			mockSetup: func(_ *db.MockUserSessions, _ *db.MockUsers, _ *db.MockTransactions, mockAuth *MockAuthenticator, _ *sign.MockJWTKeyManager) {
 				user := &models.User{
 					Metadata: models.ResourceMetadata{ID: userID},
 				}
@@ -364,16 +365,16 @@ func TestUserSessionManager_CreateSession(t *testing.T) {
 				Transactions: mockTransactions,
 			}
 			mockAuthenticator := &MockAuthenticator{}
-			mockSigningKeyManager := &MockSigningKeyManager{}
+			mockJWTKeyManager := &sign.MockJWTKeyManager{}
 			logger, _ := logger.NewForTest()
 
 			if test.mockSetup != nil {
-				test.mockSetup(mockUserSessions, mockUsers, mockTransactions, mockAuthenticator, mockSigningKeyManager)
+				test.mockSetup(mockUserSessions, mockUsers, mockTransactions, mockAuthenticator, mockJWTKeyManager)
 			}
 
 			manager := &userSessionManager{
 				dbClient:                      mockDBClient,
-				signingKeyManager:             mockSigningKeyManager,
+				jwtKeyManager:                 mockJWTKeyManager,
 				authenticator:                 mockAuthenticator,
 				logger:                        logger,
 				accessTokenExpirationMinutes:  15 * time.Minute,
@@ -409,14 +410,14 @@ func TestUserSessionManager_RefreshSession(t *testing.T) {
 	tests := []struct {
 		name               string
 		refreshToken       string
-		mockSetup          func(*db.MockUserSessions, *MockSigningKeyManager)
+		mockSetup          func(*db.MockUserSessions, *sign.MockJWTKeyManager)
 		expectErrorMessage string
 	}{
 		{
 			name:         "successful refresh",
 			refreshToken: refreshToken,
-			mockSetup: func(mockUserSessions *db.MockUserSessions, mockSigning *MockSigningKeyManager) {
-				verifyOutput := &VerifyTokenOutput{
+			mockSetup: func(mockUserSessions *db.MockUserSessions, mockSigning *sign.MockJWTKeyManager) {
+				verifyOutput := &sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type":         refreshTokenType,
 						SessionIDClaim: gid.ToGlobalID(types.UserSessionModelType, sessionID),
@@ -439,13 +440,13 @@ func TestUserSessionManager_RefreshSession(t *testing.T) {
 				updatedSession.RefreshTokenID = "new-refresh-123"
 				mockUserSessions.On("UpdateUserSession", mock.Anything, mock.AnythingOfType("*models.UserSession")).Return(&updatedSession, nil)
 
-				mockSigning.On("GenerateToken", mock.Anything, mock.AnythingOfType("*auth.TokenInput")).Return([]byte("new-token"), nil).Times(2)
+				mockSigning.On("GenerateToken", mock.Anything, mock.AnythingOfType("*sign.TokenInput")).Return([]byte("new-token"), nil).Times(2)
 			},
 		},
 		{
 			name:         "invalid refresh token",
 			refreshToken: "invalid-token",
-			mockSetup: func(_ *db.MockUserSessions, mockSigning *MockSigningKeyManager) {
+			mockSetup: func(_ *db.MockUserSessions, mockSigning *sign.MockJWTKeyManager) {
 				mockSigning.On("VerifyToken", mock.Anything, "invalid-token").Return(nil, errors.New("invalid token"))
 			},
 			expectErrorMessage: "refresh token is invalid",
@@ -453,8 +454,8 @@ func TestUserSessionManager_RefreshSession(t *testing.T) {
 		{
 			name:         "wrong token type",
 			refreshToken: refreshToken,
-			mockSetup: func(_ *db.MockUserSessions, mockSigning *MockSigningKeyManager) {
-				verifyOutput := &VerifyTokenOutput{
+			mockSetup: func(_ *db.MockUserSessions, mockSigning *sign.MockJWTKeyManager) {
+				verifyOutput := &sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type":         "wrong-type",
 						SessionIDClaim: gid.ToGlobalID(types.UserSessionModelType, sessionID),
@@ -468,8 +469,8 @@ func TestUserSessionManager_RefreshSession(t *testing.T) {
 		{
 			name:         "no session found",
 			refreshToken: refreshToken,
-			mockSetup: func(mockUserSessions *db.MockUserSessions, mockSigning *MockSigningKeyManager) {
-				verifyOutput := &VerifyTokenOutput{
+			mockSetup: func(mockUserSessions *db.MockUserSessions, mockSigning *sign.MockJWTKeyManager) {
+				verifyOutput := &sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type":         refreshTokenType,
 						SessionIDClaim: gid.ToGlobalID(types.UserSessionModelType, sessionID),
@@ -487,8 +488,8 @@ func TestUserSessionManager_RefreshSession(t *testing.T) {
 		{
 			name:         "expired session",
 			refreshToken: refreshToken,
-			mockSetup: func(mockUserSessions *db.MockUserSessions, mockSigning *MockSigningKeyManager) {
-				verifyOutput := &VerifyTokenOutput{
+			mockSetup: func(mockUserSessions *db.MockUserSessions, mockSigning *sign.MockJWTKeyManager) {
+				verifyOutput := &sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type":         refreshTokenType,
 						SessionIDClaim: gid.ToGlobalID(types.UserSessionModelType, sessionID),
@@ -517,15 +518,15 @@ func TestUserSessionManager_RefreshSession(t *testing.T) {
 			mockDBClient := &db.Client{
 				UserSessions: mockUserSessions,
 			}
-			mockSigningKeyManager := &MockSigningKeyManager{}
+			mockJWTKeyManager := &sign.MockJWTKeyManager{}
 
 			if test.mockSetup != nil {
-				test.mockSetup(mockUserSessions, mockSigningKeyManager)
+				test.mockSetup(mockUserSessions, mockJWTKeyManager)
 			}
 
 			manager := &userSessionManager{
-				dbClient:          mockDBClient,
-				signingKeyManager: mockSigningKeyManager,
+				dbClient:      mockDBClient,
+				jwtKeyManager: mockJWTKeyManager,
 			}
 
 			response, err := manager.RefreshSession(context.Background(), test.refreshToken)
@@ -554,14 +555,14 @@ func TestUserSessionManager_InvalidateSession(t *testing.T) {
 		name               string
 		accessToken        string
 		refreshToken       string
-		mockSetup          func(*db.MockUserSessions, *MockSigningKeyManager)
+		mockSetup          func(*db.MockUserSessions, *sign.MockJWTKeyManager)
 		expectErrorMessage string
 	}{
 		{
 			name:         "successful invalidation with refresh token",
 			refreshToken: refreshToken,
-			mockSetup: func(mockUserSessions *db.MockUserSessions, mockSigning *MockSigningKeyManager) {
-				verifyOutput := &VerifyTokenOutput{
+			mockSetup: func(mockUserSessions *db.MockUserSessions, mockSigning *sign.MockJWTKeyManager) {
+				verifyOutput := &sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type":         refreshTokenType,
 						SessionIDClaim: gid.ToGlobalID(types.UserSessionModelType, sessionID),
@@ -580,8 +581,8 @@ func TestUserSessionManager_InvalidateSession(t *testing.T) {
 		{
 			name:        "successful invalidation with access token",
 			accessToken: accessToken,
-			mockSetup: func(mockUserSessions *db.MockUserSessions, mockSigning *MockSigningKeyManager) {
-				verifyOutput := &VerifyTokenOutput{
+			mockSetup: func(mockUserSessions *db.MockUserSessions, mockSigning *sign.MockJWTKeyManager) {
+				verifyOutput := &sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type":         UserSessionAccessTokenType,
 						SessionIDClaim: gid.ToGlobalID(types.UserSessionModelType, sessionID),
@@ -603,8 +604,8 @@ func TestUserSessionManager_InvalidateSession(t *testing.T) {
 		{
 			name:         "session not found",
 			refreshToken: refreshToken,
-			mockSetup: func(mockUserSessions *db.MockUserSessions, mockSigning *MockSigningKeyManager) {
-				verifyOutput := &VerifyTokenOutput{
+			mockSetup: func(mockUserSessions *db.MockUserSessions, mockSigning *sign.MockJWTKeyManager) {
+				verifyOutput := &sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type":         refreshTokenType,
 						SessionIDClaim: gid.ToGlobalID(types.UserSessionModelType, sessionID),
@@ -617,8 +618,8 @@ func TestUserSessionManager_InvalidateSession(t *testing.T) {
 		{
 			name:         "invalid refresh token type",
 			refreshToken: refreshToken,
-			mockSetup: func(_ *db.MockUserSessions, mockSigning *MockSigningKeyManager) {
-				verifyOutput := &VerifyTokenOutput{
+			mockSetup: func(_ *db.MockUserSessions, mockSigning *sign.MockJWTKeyManager) {
+				verifyOutput := &sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type":         "wrong-type",
 						SessionIDClaim: gid.ToGlobalID(types.UserSessionModelType, sessionID),
@@ -631,8 +632,8 @@ func TestUserSessionManager_InvalidateSession(t *testing.T) {
 		{
 			name:        "invalid access token type",
 			accessToken: accessToken,
-			mockSetup: func(_ *db.MockUserSessions, mockSigning *MockSigningKeyManager) {
-				verifyOutput := &VerifyTokenOutput{
+			mockSetup: func(_ *db.MockUserSessions, mockSigning *sign.MockJWTKeyManager) {
+				verifyOutput := &sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type":         "wrong-type",
 						SessionIDClaim: gid.ToGlobalID(types.UserSessionModelType, sessionID),
@@ -650,15 +651,15 @@ func TestUserSessionManager_InvalidateSession(t *testing.T) {
 			mockDBClient := &db.Client{
 				UserSessions: mockUserSessions,
 			}
-			mockSigningKeyManager := &MockSigningKeyManager{}
+			mockJWTKeyManager := &sign.MockJWTKeyManager{}
 
 			if test.mockSetup != nil {
-				test.mockSetup(mockUserSessions, mockSigningKeyManager)
+				test.mockSetup(mockUserSessions, mockJWTKeyManager)
 			}
 
 			manager := &userSessionManager{
-				dbClient:          mockDBClient,
-				signingKeyManager: mockSigningKeyManager,
+				dbClient:      mockDBClient,
+				jwtKeyManager: mockJWTKeyManager,
 			}
 
 			err := manager.InvalidateSession(context.Background(), test.accessToken, test.refreshToken)
@@ -680,15 +681,15 @@ func TestUserSessionManager_VerifyCSRFToken(t *testing.T) {
 		name               string
 		requestSessionID   string
 		csrfToken          string
-		mockSetup          func(*MockSigningKeyManager)
+		mockSetup          func(*sign.MockJWTKeyManager)
 		expectErrorMessage string
 	}{
 		{
 			name:             "successful verification",
 			requestSessionID: sessionID,
 			csrfToken:        csrfToken,
-			mockSetup: func(mockSigning *MockSigningKeyManager) {
-				verifyOutput := &VerifyTokenOutput{
+			mockSetup: func(mockSigning *sign.MockJWTKeyManager) {
+				verifyOutput := &sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type":         UserSessionCSRFTokenType,
 						SessionIDClaim: gid.ToGlobalID(types.UserSessionModelType, sessionID),
@@ -701,7 +702,7 @@ func TestUserSessionManager_VerifyCSRFToken(t *testing.T) {
 			name:             "invalid csrf token",
 			requestSessionID: sessionID,
 			csrfToken:        "invalid-token",
-			mockSetup: func(mockSigning *MockSigningKeyManager) {
+			mockSetup: func(mockSigning *sign.MockJWTKeyManager) {
 				mockSigning.On("VerifyToken", mock.Anything, "invalid-token").Return(nil, errors.New("invalid token"))
 			},
 			expectErrorMessage: "csrf token is invalid",
@@ -710,8 +711,8 @@ func TestUserSessionManager_VerifyCSRFToken(t *testing.T) {
 			name:             "wrong token type",
 			requestSessionID: sessionID,
 			csrfToken:        csrfToken,
-			mockSetup: func(mockSigning *MockSigningKeyManager) {
-				verifyOutput := &VerifyTokenOutput{
+			mockSetup: func(mockSigning *sign.MockJWTKeyManager) {
+				verifyOutput := &sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type":         "wrong-type",
 						SessionIDClaim: gid.ToGlobalID(types.UserSessionModelType, sessionID),
@@ -725,8 +726,8 @@ func TestUserSessionManager_VerifyCSRFToken(t *testing.T) {
 			name:             "missing session id claim",
 			requestSessionID: sessionID,
 			csrfToken:        csrfToken,
-			mockSetup: func(mockSigning *MockSigningKeyManager) {
-				verifyOutput := &VerifyTokenOutput{
+			mockSetup: func(mockSigning *sign.MockJWTKeyManager) {
+				verifyOutput := &sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type": UserSessionCSRFTokenType,
 					},
@@ -739,8 +740,8 @@ func TestUserSessionManager_VerifyCSRFToken(t *testing.T) {
 			name:             "session id mismatch",
 			requestSessionID: sessionID,
 			csrfToken:        csrfToken,
-			mockSetup: func(mockSigning *MockSigningKeyManager) {
-				verifyOutput := &VerifyTokenOutput{
+			mockSetup: func(mockSigning *sign.MockJWTKeyManager) {
+				verifyOutput := &sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type":         UserSessionCSRFTokenType,
 						SessionIDClaim: gid.ToGlobalID(types.UserSessionModelType, "different-session"),
@@ -754,14 +755,14 @@ func TestUserSessionManager_VerifyCSRFToken(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			mockSigningKeyManager := &MockSigningKeyManager{}
+			mockJWTKeyManager := &sign.MockJWTKeyManager{}
 
 			if test.mockSetup != nil {
-				test.mockSetup(mockSigningKeyManager)
+				test.mockSetup(mockJWTKeyManager)
 			}
 
 			manager := &userSessionManager{
-				signingKeyManager: mockSigningKeyManager,
+				jwtKeyManager: mockJWTKeyManager,
 			}
 
 			err := manager.VerifyCSRFToken(context.Background(), test.requestSessionID, test.csrfToken)
@@ -785,7 +786,7 @@ func TestUserSessionManager_ExchangeOAuthCodeForSessionToken(t *testing.T) {
 	tests := []struct {
 		name               string
 		input              *ExchangeOAuthCodeForSessionTokenInput
-		mockSetup          func(*db.MockUserSessions, *MockSigningKeyManager)
+		mockSetup          func(*db.MockUserSessions, *sign.MockJWTKeyManager)
 		expectErrorMessage string
 	}{
 		{
@@ -795,7 +796,7 @@ func TestUserSessionManager_ExchangeOAuthCodeForSessionToken(t *testing.T) {
 				OAuthCodeVerifier: codeVerifier,
 				RedirectURI:       redirectURI,
 			},
-			mockSetup: func(mockUserSessions *db.MockUserSessions, mockSigning *MockSigningKeyManager) {
+			mockSetup: func(mockUserSessions *db.MockUserSessions, mockSigning *sign.MockJWTKeyManager) {
 				// Create sha256 hash of code verifier for comparison
 				hash := sha256.Sum256([]byte(codeVerifier))
 				hashedVerifier := base64.RawURLEncoding.EncodeToString(hash[:])
@@ -822,7 +823,7 @@ func TestUserSessionManager_ExchangeOAuthCodeForSessionToken(t *testing.T) {
 				updatedSession.OAuthRedirectURI = nil
 				mockUserSessions.On("UpdateUserSession", mock.Anything, mock.AnythingOfType("*models.UserSession")).Return(&updatedSession, nil)
 
-				mockSigning.On("GenerateToken", mock.Anything, mock.AnythingOfType("*auth.TokenInput")).Return([]byte("access-token"), nil)
+				mockSigning.On("GenerateToken", mock.Anything, mock.AnythingOfType("*sign.TokenInput")).Return([]byte("access-token"), nil)
 			},
 		},
 		{
@@ -856,7 +857,7 @@ func TestUserSessionManager_ExchangeOAuthCodeForSessionToken(t *testing.T) {
 				OAuthCodeVerifier: codeVerifier,
 				RedirectURI:       redirectURI,
 			},
-			mockSetup: func(mockUserSessions *db.MockUserSessions, _ *MockSigningKeyManager) {
+			mockSetup: func(mockUserSessions *db.MockUserSessions, _ *sign.MockJWTKeyManager) {
 				mockUserSessions.On("GetUserSessions", mock.Anything, mock.AnythingOfType("*db.GetUserSessionsInput")).Return(&db.UserSessionsResult{
 					UserSessions: []models.UserSession{},
 				}, nil)
@@ -870,7 +871,7 @@ func TestUserSessionManager_ExchangeOAuthCodeForSessionToken(t *testing.T) {
 				OAuthCodeVerifier: codeVerifier,
 				RedirectURI:       "http://different.com",
 			},
-			mockSetup: func(mockUserSessions *db.MockUserSessions, _ *MockSigningKeyManager) {
+			mockSetup: func(mockUserSessions *db.MockUserSessions, _ *sign.MockJWTKeyManager) {
 				session := &models.UserSession{
 					UserID:           userID,
 					Expiration:       time.Now().Add(time.Hour),
@@ -895,15 +896,15 @@ func TestUserSessionManager_ExchangeOAuthCodeForSessionToken(t *testing.T) {
 				UserSessions: mockUserSessions,
 				Transactions: mockTransactions,
 			}
-			mockSigningKeyManager := &MockSigningKeyManager{}
+			mockJWTKeyManager := &sign.MockJWTKeyManager{}
 
 			if test.mockSetup != nil {
-				test.mockSetup(mockUserSessions, mockSigningKeyManager)
+				test.mockSetup(mockUserSessions, mockJWTKeyManager)
 			}
 
 			manager := &userSessionManager{
 				dbClient:                     mockDBClient,
-				signingKeyManager:            mockSigningKeyManager,
+				jwtKeyManager:                mockJWTKeyManager,
 				accessTokenExpirationMinutes: 15 * time.Minute,
 			}
 
@@ -1164,14 +1165,14 @@ func TestUserSessionManager_GenerateAccessToken(t *testing.T) {
 				Metadata:   models.ResourceMetadata{ID: "01234567-89ab-cdef-0123-456789abcdef"},
 			}
 
-			mockSigning := NewMockSigningKeyManager(t)
+			mockSigning := sign.NewMockJWTKeyManager(t)
 			// The JWT itself must not outlive the session: authenticating an access token doesn't check it.
-			mockSigning.On("GenerateToken", mock.Anything, mock.MatchedBy(func(input *TokenInput) bool {
+			mockSigning.On("GenerateToken", mock.Anything, mock.MatchedBy(func(input *sign.TokenInput) bool {
 				return !input.Expiration.After(session.Expiration)
 			})).Return([]byte("access-token"), nil)
 
 			manager := &userSessionManager{
-				signingKeyManager:            mockSigning,
+				jwtKeyManager:                mockSigning,
 				accessTokenExpirationMinutes: 15 * time.Minute,
 			}
 

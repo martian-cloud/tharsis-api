@@ -21,6 +21,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/controllers"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -43,7 +44,7 @@ type workspaceController struct {
 	workspaceService       workspace.Service
 	groupService           group.Service
 	managedIdentityService managedidentity.Service
-	signingKeyManager      auth.SigningKeyManager
+	jwtKeyManager          sign.JWTKeyManager
 	variableService        variable.Service
 	tharsisAPIURL          string
 	tfeVersionedPath       string
@@ -59,7 +60,7 @@ func NewWorkspaceController(
 	workspaceService workspace.Service,
 	groupService group.Service,
 	managedIdentityService managedidentity.Service,
-	signingKeyManager auth.SigningKeyManager,
+	jwtKeyManager sign.JWTKeyManager,
 	variableService variable.Service,
 	tharsisAPIURL string,
 	tfeVersionedPath string,
@@ -72,7 +73,7 @@ func NewWorkspaceController(
 		workspaceService,
 		groupService,
 		managedIdentityService,
-		signingKeyManager,
+		jwtKeyManager,
 		variableService,
 		tharsisAPIURL,
 		tfeVersionedPath,
@@ -624,14 +625,14 @@ func (c *workspaceController) UploadConfigurationVersion(w http.ResponseWriter, 
 }
 
 func (c *workspaceController) createUploadToken(ctx context.Context, subjectClaim string) ([]byte, error) {
-	return c.signingKeyManager.GenerateToken(ctx, &auth.TokenInput{
+	return c.jwtKeyManager.GenerateToken(ctx, &sign.TokenInput{
 		Subject:    subjectClaim,
 		Expiration: ptr.Time(time.Now().Add(5 * time.Minute)),
 	})
 }
 
 func (c *workspaceController) verifyUploadToken(ctx context.Context, token string) (string, error) {
-	output, err := c.signingKeyManager.VerifyToken(ctx, token)
+	output, err := c.jwtKeyManager.VerifyToken(ctx, token)
 	if err != nil {
 		return "", fmt.Errorf("configuration version upload token is invalid: %w", err)
 	}

@@ -2,7 +2,7 @@ package engine
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"time"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/admission"
@@ -106,9 +106,18 @@ func (s *WorkItemConsumer) listenForWorkItems(ctx context.Context, workItemType 
 		{
 			Type:    events.WorkItemQueueSubscription,
 			Actions: []events.SubscriptionAction{events.CreateAction},
+			Filter:  workItemTypeFilter(workItemType),
 		},
 	})
-	defer s.eventManager.Unsubscribe(subscriber)
+
+	// Events are read on their own goroutine so the subscriber's buffer stays drained while a batch is
+	// processed. A size-1 buffer coalesces a burst of inserts, or ones arriving mid-batch, into one
+	// follow-up claim.
+	wake := make(chan struct{}, 1)
+	go func() {
+		defer s.eventManager.Unsubscribe(subscriber)
+		s.forwardWorkItemEvents(ctx, subscriber, wake)
+	}()
 
 	for {
 		// Process any available work items on startup and after each event or
@@ -117,21 +126,50 @@ func (s *WorkItemConsumer) listenForWorkItems(ctx context.Context, workItemType 
 
 		// Wait for the next work-item event, falling back to a poll if none
 		// arrives within the timeout.
-		waitCtx, cancel := context.WithTimeout(ctx, workItemEventTimeout)
-		_, err := subscriber.GetEvent(waitCtx)
-		cancel()
+		timer := time.NewTimer(workItemEventTimeout)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-wake:
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}
 
-		// Stop when the work item consumer's context is canceled (shutdown).
+// forwardWorkItemEvents signals wake on each work-item event until ctx is done. A subscription error (a
+// listener reconnect, or events dropped because the buffer was full) may mean an insert was missed, so it
+// signals wake too.
+func (s *WorkItemConsumer) forwardWorkItemEvents(ctx context.Context, subscriber *events.Subscriber, wake chan<- struct{}) {
+	for {
+		_, err := subscriber.GetEvent(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-
-		// A deadline-exceeded error just means no event arrived in time, which is
-		// the expected fallback-poll trigger; log anything else (the loop polls
-		// again on the next iteration regardless).
-		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		if err != nil {
 			s.logger.Errorf("work items event subscription error: %v", err)
 		}
+
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// workItemTypeFilter matches work-item events of the given type, so a burst of one type doesn't fill the
+// buffers of the other types' listeners. An unreadable payload matches, erring toward an extra claim
+// rather than a missed one.
+func workItemTypeFilter(workItemType db.WorkItemType) func(data json.RawMessage) bool {
+	return func(data json.RawMessage) bool {
+		var row struct {
+			Type db.WorkItemType `json:"type"`
+		}
+		if err := json.Unmarshal(data, &row); err != nil {
+			return true
+		}
+		return row.Type == workItemType
 	}
 }
 

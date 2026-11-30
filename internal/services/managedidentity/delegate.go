@@ -6,8 +6,7 @@ package managedidentity
 import (
 	"context"
 	"fmt"
-
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/managedidentity/awsfederated"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/managedidentity/azurefederated"
@@ -22,20 +21,20 @@ type Delegate interface {
 }
 
 // NewManagedIdentityDelegateMap creates a map containing a delegate for each managed identity type
-func NewManagedIdentityDelegateMap(ctx context.Context, signingKeyManager auth.SigningKeyManager) (map[models.ManagedIdentityType]Delegate, error) {
-	azureHandler, err := azurefederated.New(ctx, signingKeyManager)
+func NewManagedIdentityDelegateMap(ctx context.Context, jwtKeyManager sign.JWTKeyManager) (map[models.ManagedIdentityType]Delegate, error) {
+	azureHandler, err := azurefederated.New(ctx, jwtKeyManager)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize %s managed identity handler %v", models.ManagedIdentityAzureFederated, err)
 	}
-	awsHandler, err := awsfederated.New(ctx, signingKeyManager)
+	awsHandler, err := awsfederated.New(ctx, jwtKeyManager)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize %s managed identity handler %v", models.ManagedIdentityAWSFederated, err)
 	}
-	tharsisHandler, err := tharsisfederated.New(ctx, signingKeyManager)
+	tharsisHandler, err := tharsisfederated.New(ctx, jwtKeyManager)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize %s managed identity handler %v", models.ManagedIdentityTharsisFederated, err)
 	}
-	kubernetesHandler, err := kubernetesfederated.New(ctx, signingKeyManager)
+	kubernetesHandler, err := kubernetesfederated.New(ctx, jwtKeyManager)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize %s managed identity handler %v", models.ManagedIdentityKubernetesFederated, err)
 	}

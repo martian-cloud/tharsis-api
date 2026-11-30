@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 )
@@ -47,10 +47,10 @@ func TestInternalTokenProvider_GetToken(t *testing.T) {
 			ctx := context.Background()
 
 			// Create mock identity provider
-			mockIDP := auth.NewMockSigningKeyManager(t)
+			mockIDP := sign.NewMockJWTKeyManager(t)
 
 			// Set up expectations for the mock
-			mockIDP.On("GenerateToken", ctx, mock.MatchedBy(func(input *auth.TokenInput) bool {
+			mockIDP.On("GenerateToken", ctx, mock.MatchedBy(func(input *sign.TokenInput) bool {
 				return input.Subject == tc.runnerName &&
 					input.Audience == internalRunnerJWTAudience &&
 					input.Claims["type"] == internalRunnerJWTType &&
@@ -93,10 +93,10 @@ func TestInternalTokenProvider_isTokenExpired(t *testing.T) {
 		runnerID := "runner-123"
 
 		// Create mock identity provider
-		mockIDP := auth.NewMockSigningKeyManager(t)
+		mockIDP := sign.NewMockJWTKeyManager(t)
 
 		// First token generation
-		mockIDP.On("GenerateToken", ctx, mock.MatchedBy(func(input *auth.TokenInput) bool {
+		mockIDP.On("GenerateToken", ctx, mock.MatchedBy(func(input *sign.TokenInput) bool {
 			return input.Subject == runnerName &&
 				input.Audience == internalRunnerJWTAudience &&
 				input.Claims["type"] == internalRunnerJWTType &&
@@ -105,7 +105,7 @@ func TestInternalTokenProvider_isTokenExpired(t *testing.T) {
 		})).Return([]byte("token-1"), nil).Once()
 
 		// Second token generation after expiration
-		mockIDP.On("GenerateToken", ctx, mock.MatchedBy(func(input *auth.TokenInput) bool {
+		mockIDP.On("GenerateToken", ctx, mock.MatchedBy(func(input *sign.TokenInput) bool {
 			return input.Subject == runnerName &&
 				input.Audience == internalRunnerJWTAudience &&
 				input.Claims["type"] == internalRunnerJWTType &&

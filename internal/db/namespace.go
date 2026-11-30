@@ -88,6 +88,21 @@ type Namespaces interface {
 	GetNamespace(ctx context.Context, path string) (*Namespace, error)
 	// GetNamespaces returns a paginated list of groups and workspaces sorted by path.
 	GetNamespaces(ctx context.Context, input *GetNamespacesInput) (*NamespacesResult, error)
+	// GetNamespaceLineage returns every namespace from the root group down to the one at path, inclusive, in one
+	// plain read. A namespace that doesn't exist is missing from the result, so the caller checks that the last
+	// entry is the namespace it asked for.
+	GetNamespaceLineage(ctx context.Context, path string) ([]NamespaceRef, error)
+}
+
+// NamespaceRef identifies a group or workspace by its namespace row, without loading the group or workspace itself.
+type NamespaceRef struct {
+	// GroupID is set when the namespace is a group.
+	GroupID *string
+	// WorkspaceID is set when the namespace is a workspace.
+	WorkspaceID *string
+	// ID is the namespaces row ID.
+	ID   string
+	Path string
 }
 
 type namespaces struct {
@@ -128,6 +143,54 @@ func (n *namespaces) GetNamespace(ctx context.Context, path string) (*Namespace,
 	}
 
 	return &namespace, nil
+}
+
+func (n *namespaces) GetNamespaceLineage(ctx context.Context, path string) ([]NamespaceRef, error) {
+	ctx, span := tracer.Start(ctx, "db.GetNamespaceLineage")
+	span.SetAttributes(attribute.String("path", path))
+	defer span.End()
+
+	// Every prefix of the path: "a/b/c" is "a", "a/b" and "a/b/c".
+	segments := strings.Split(path, "/")
+	prefixes := make([]string, len(segments))
+	for i := range segments {
+		prefixes[i] = strings.Join(segments[:i+1], "/")
+	}
+
+	prefixList, err := textArrayLiteral(prefixes)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to encode namespace paths", errors.WithSpan(span))
+	}
+
+	sql, args, err := toSQLWithTag("namespace.GetNamespaceLineage", dialect.From(goqu.T("namespaces")).
+		Prepared(true).
+		Select("id", "path", "group_id", "workspace_id").
+		Where(goqu.L("path = ANY(?::text::varchar[])", prefixList)).
+		Order(goqu.L("length(path)").Asc()))
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to generate SQL", errors.WithSpan(span))
+	}
+
+	rows, err := n.dbClient.getConnection(ctx).Query(ctx, sql, args...)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to execute query", errors.WithSpan(span))
+	}
+	defer rows.Close()
+
+	lineage := []NamespaceRef{}
+	for rows.Next() {
+		var ref NamespaceRef
+		if err = rows.Scan(&ref.ID, &ref.Path, &ref.GroupID, &ref.WorkspaceID); err != nil {
+			return nil, errors.Wrap(err, "failed to scan namespace row", errors.WithSpan(span))
+		}
+		lineage = append(lineage, ref)
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, errors.Wrap(err, "failed to iterate rows", errors.WithSpan(span))
+	}
+
+	return lineage, nil
 }
 
 func (n *namespaces) GetNamespaces(ctx context.Context, input *GetNamespacesInput) (*NamespacesResult, error) {

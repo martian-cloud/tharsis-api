@@ -16,6 +16,7 @@ import (
 	"github.com/doug-martin/goqu/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	te "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
 )
@@ -110,6 +111,45 @@ func newTestClient(ctx context.Context, t *testing.T) *testClient {
 // close closes the test client but does not terminate the local server
 func (tc *testClient) close(ctx context.Context) {
 	tc.client.Close(ctx)
+}
+
+// inTx runs fn in a transaction, which it commits when fn succeeds and rolls back otherwise, and returns fn's error.
+func (tc *testClient) inTx(ctx context.Context, t *testing.T, fn func(txContext context.Context) error) error {
+	txContext, err := tc.client.Transactions.BeginTx(ctx)
+	require.NoError(t, err)
+
+	if err = fn(txContext); err != nil {
+		require.NoError(t, tc.client.Transactions.RollbackTx(txContext))
+		return err
+	}
+
+	require.NoError(t, tc.client.Transactions.CommitTx(txContext))
+	return nil
+}
+
+func TestRequireTx(t *testing.T) {
+	ctx := t.Context()
+	testClient := newTestClient(ctx, t)
+	defer testClient.close(ctx)
+
+	assert.Equal(t, te.EInternal, te.ErrorCode(requireTx(ctx)), "outside a transaction")
+
+	require.NoError(t, testClient.inTx(ctx, t, func(txContext context.Context) error {
+		return requireTx(txContext)
+	}))
+}
+
+func TestRequireNoTx(t *testing.T) {
+	ctx := t.Context()
+	testClient := newTestClient(ctx, t)
+	defer testClient.close(ctx)
+
+	require.NoError(t, requireNoTx(ctx))
+
+	err := testClient.inTx(ctx, t, func(txContext context.Context) error {
+		return requireNoTx(txContext)
+	})
+	assert.Equal(t, te.EInternal, te.ErrorCode(err), "inside a transaction")
 }
 
 func (tc *testClient) wipeAllTables(ctx context.Context) error {

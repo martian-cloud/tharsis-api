@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 )
@@ -66,5 +67,5 @@ func TestWithUserAgent(t *testing.T) {
 	// With user-agent metadata, context is enriched.
 	ctx = metadata.NewIncomingContext(t.Context(), metadata.Pairs("user-agent", "test/1.0"))
 	result = withUserAgent(ctx)
-	assert.NotEqual(t, ctx, result)
+	assert.Equal(t, "test/1.0", auth.GetUserAgent(result))
 }

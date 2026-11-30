@@ -21,6 +21,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
@@ -176,7 +177,7 @@ type tokenResponse struct {
 type oidcController struct {
 	logger             logger.Logger
 	respWriter         response.Writer
-	signingKeyManager  auth.SigningKeyManager
+	jwtKeyManager      sign.JWTKeyManager
 	frontendHost       string
 	frontendScheme     string
 	userSessionManager auth.UserSessionManager
@@ -192,7 +193,7 @@ func NewOIDCController(
 	ctx context.Context,
 	logger logger.Logger,
 	respWriter response.Writer,
-	signingKeyManager auth.SigningKeyManager,
+	jwtKeyManager sign.JWTKeyManager,
 	userSessionManager auth.UserSessionManager,
 	openIDConfigFetcher auth.OpenIDConfigFetcher,
 	cliLoginIDP *config.IdpConfig,
@@ -232,7 +233,7 @@ func NewOIDCController(
 	return &oidcController{
 		logger:             logger,
 		respWriter:         respWriter,
-		signingKeyManager:  signingKeyManager,
+		jwtKeyManager:      jwtKeyManager,
 		frontendHost:       parsedURL.Host,
 		frontendScheme:     parsedURL.Scheme,
 		userSessionManager: userSessionManager,
@@ -603,7 +604,7 @@ func (c *oidcController) GetOpenIDConfig(w http.ResponseWriter, r *http.Request)
 func (c *oidcController) GetKeys(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	keys, err := c.signingKeyManager.GetKeys(ctx)
+	keys, err := c.jwtKeyManager.GetKeys(ctx)
 	if err != nil {
 		c.respWriter.RespondWithError(ctx, w, err)
 		return

@@ -50,12 +50,12 @@ func TestLoadOauthConfigFromEnvironment_InvalidAllowAdminBootstrap(t *testing.T)
 
 func TestConfigValidate_UserCredentialLogin(t *testing.T) {
 	valid := Config{
-		ServerPort:            "8000",
-		GRPCServerPort:        "50051",
-		ObjectStorePluginType: "aws_s3",
-		TharsisAPIURL:         "https://api.example.com",
-		TharsisUIURL:          "https://example.com",
-		JWSProviderPluginType: "memory",
+		ServerPort:                   "8000",
+		GRPCServerPort:               "50051",
+		ObjectStorePluginType:        "aws_s3",
+		TharsisAPIURL:                "https://api.example.com",
+		TharsisUIURL:                 "https://example.com",
+		SigningKeyProviderPluginType: "memory",
 	}
 	idp := []IdpConfig{{IssuerURL: "https://idp.example.com"}}
 
@@ -89,13 +89,13 @@ func TestConfigValidate_UserCredentialLogin(t *testing.T) {
 
 func TestConfigValidate_PrometheusServerPort(t *testing.T) {
 	valid := Config{
-		ServerPort:                 "8000",
-		GRPCServerPort:             "50051",
-		ObjectStorePluginType:      "aws_s3",
-		TharsisAPIURL:              "https://api.example.com",
-		TharsisUIURL:               "https://example.com",
-		JWSProviderPluginType:      "memory",
-		UserCredentialLoginEnabled: true,
+		ServerPort:                   "8000",
+		GRPCServerPort:               "50051",
+		ObjectStorePluginType:        "aws_s3",
+		TharsisAPIURL:                "https://api.example.com",
+		TharsisUIURL:                 "https://example.com",
+		SigningKeyProviderPluginType: "memory",
+		UserCredentialLoginEnabled:   true,
 	}
 
 	tests := []struct {
@@ -122,4 +122,28 @@ func TestConfigValidate_PrometheusServerPort(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestCheckRenamedEnvSettings(t *testing.T) {
+	t.Run("old provider type", func(t *testing.T) {
+		t.Setenv("THARSIS_JWS_PROVIDER_PLUGIN_TYPE", "awskms")
+		assert.ErrorContains(t, checkRenamedEnvSettings(), "THARSIS_SIGNING_KEY_PROVIDER_PLUGIN_TYPE")
+	})
+
+	t.Run("old provider data prefix", func(t *testing.T) {
+		t.Setenv("THARSIS_JWS_PROVIDER_PLUGIN_DATA_REGION", "us-east-1")
+		assert.ErrorContains(t, checkRenamedEnvSettings(), "THARSIS_SIGNING_KEY_PROVIDER_PLUGIN_DATA_REGION")
+	})
+
+	t.Run("new names only", func(t *testing.T) {
+		t.Setenv("THARSIS_SIGNING_KEY_PROVIDER_PLUGIN_TYPE", "awskms")
+		t.Setenv("THARSIS_SIGNING_KEY_PROVIDER_PLUGIN_DATA_REGION", "us-east-1")
+		assert.NoError(t, checkRenamedEnvSettings())
+	})
+}
+
+func TestCheckRenamedYAMLSettings(t *testing.T) {
+	assert.ErrorContains(t, checkRenamedYAMLSettings([]byte("jws_provider_plugin_type: awskms\n")), "signing_key_provider_plugin_type")
+	assert.ErrorContains(t, checkRenamedYAMLSettings([]byte("jws_provider_plugin_data:\n  region: us-east-1\n")), "signing_key_provider_plugin_data")
+	assert.NoError(t, checkRenamedYAMLSettings([]byte("signing_key_provider_plugin_type: awskms\n")))
 }

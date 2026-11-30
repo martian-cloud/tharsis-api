@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<9ef5352ebfa05810718a2fc07bc5dd52>>
+ * @generated SignedSource<<92ee1ceae887d14c6d2cd2cf1244b1b7>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 // @ts-nocheck
 
 import { ReaderFragment } from 'relay-runtime';
-export type ActorType = "JOB" | "SCIM" | "SERVICE_ACCOUNT" | "SYSTEM" | "USER" | "VCS_PROVIDER" | "%future added value";
+export type ActorType = "FEDERATED_REGISTRY" | "JOB" | "SCIM" | "SERVICE_ACCOUNT" | "SYSTEM" | "USER" | "VCS_PROVIDER" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type ActorDisplayFragment_actor$data = {
   readonly principalId: string | null | undefined;

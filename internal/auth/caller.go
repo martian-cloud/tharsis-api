@@ -34,6 +34,15 @@ var contextKeyCallerAuthError = contextKey("caller error")
 // contextKeySubject accesses the subject string.
 var contextKeySubject = contextKey("subject")
 
+// contextKeyClientIP accesses the requester's IP address.
+var contextKeyClientIP = contextKey("client ip")
+
+// contextKeyRequestID accesses the request's ID.
+var contextKeyRequestID = contextKey("request id")
+
+// contextKeyUserAgent accesses the requester's user agent.
+var contextKeyUserAgent = contextKey("user agent")
+
 func (c contextKey) String() string {
 	return "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth " + string(c)
 }
@@ -45,6 +54,42 @@ func GetCaller(ctx context.Context) Caller {
 		return nil
 	}
 	return caller
+}
+
+// WithClientIP returns a context carrying the requester's IP address.
+func WithClientIP(ctx context.Context, ip string) context.Context {
+	return context.WithValue(ctx, contextKeyClientIP, ip)
+}
+
+// GetClientIP returns the requester's IP address added by WithClientIP, or an empty string when the context
+// doesn't come from a request.
+func GetClientIP(ctx context.Context) string {
+	ip, _ := ctx.Value(contextKeyClientIP).(string)
+	return ip
+}
+
+// WithRequestID returns a context carrying the request's ID.
+func WithRequestID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, contextKeyRequestID, id)
+}
+
+// GetRequestID returns the request ID added by WithRequestID, or an empty string when the context
+// doesn't come from a request.
+func GetRequestID(ctx context.Context) string {
+	id, _ := ctx.Value(contextKeyRequestID).(string)
+	return id
+}
+
+// WithUserAgent returns a context carrying the requester's user agent.
+func WithUserAgent(ctx context.Context, userAgent string) context.Context {
+	return context.WithValue(ctx, contextKeyUserAgent, userAgent)
+}
+
+// GetUserAgent returns the user agent added by WithUserAgent, or an empty string when the context
+// doesn't come from a request or the requester didn't send one.
+func GetUserAgent(ctx context.Context) string {
+	userAgent, _ := ctx.Value(contextKeyUserAgent).(string)
+	return userAgent
 }
 
 // GetSubject returns a context's subject.  Return nil if no subject was found on the context.

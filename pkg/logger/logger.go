@@ -84,8 +84,17 @@ func New() Logger {
 
 	config := zap.NewProductionConfig()
 	config.Level = level
-	logger, _ := config.Build()
-	return NewWithZap(logger)
+	return NewWithZap(zap.Must(config.Build()))
+}
+
+// NewUndroppable creates a logger named name for entries that must never be dropped, such as audit events. It
+// uses the default configuration with two changes: its level is fixed at INFO, so raising LOG_LEVEL to cut noise
+// doesn't silence it, and it never samples, where the default drops repeats of a message beyond 100 a second.
+func NewUndroppable(name string) Logger {
+	config := zap.NewProductionConfig()
+	config.Level = zap.NewAtomicLevelAt(zap.InfoLevel)
+	config.Sampling = nil
+	return NewWithZap(zap.Must(config.Build()).Named(name))
 }
 
 // NewWithZap creates a new logger using the pre-configured zap logger.

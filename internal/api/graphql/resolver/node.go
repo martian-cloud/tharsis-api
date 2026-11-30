@@ -44,6 +44,29 @@ func (r *NodeResolver) ToSCIMToken() (*SCIMTokenResolver, bool) {
 	}
 }
 
+// ToAuditEvent resolver
+func (r *NodeResolver) ToAuditEvent() (*AuditEventResolver, bool) {
+	switch res := r.result.(type) {
+	case *AuditEventResolver:
+		// node parses an event's stored bytes into its resolver, so a parse failure is an error, not a miss.
+		return res, true
+	default:
+		return nil, false
+	}
+}
+
+// ToAuditLog resolver
+func (r *NodeResolver) ToAuditLog() (*AuditLogResolver, bool) {
+	switch res := r.result.(type) {
+	case *AuditLogResolver:
+		return res, true
+	case *models.AuditLog:
+		return &AuditLogResolver{log: res}, true
+	default:
+		return nil, false
+	}
+}
+
 // ToAgentSession resolver
 func (r *NodeResolver) ToAgentSession() (*AgentSessionResolver, bool) {
 	switch res := r.result.(type) {
@@ -627,6 +650,15 @@ func node(ctx context.Context, value string) (*NodeResolver, error) {
 			return nil, nil
 		}
 		return nil, err
+	}
+
+	// An audit event's resolver reads its stored bytes, so they're parsed here, where a failure can be returned.
+	if event, ok := model.(*models.AuditEvent); ok {
+		resolver, err := newAuditEventResolver(event)
+		if err != nil {
+			return nil, err
+		}
+		return &NodeResolver{result: resolver}, nil
 	}
 
 	return &NodeResolver{result: model}, nil

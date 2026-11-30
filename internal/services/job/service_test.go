@@ -14,6 +14,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/commands"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/events"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -106,7 +107,7 @@ func TestClaimJob(t *testing.T) {
 			mockCaller := auth.NewMockCaller(t)
 			mockWorkspaces := db.NewMockWorkspaces(t)
 			mockTransactions := db.NewMockTransactions(t)
-			mockSigningKeyManager := auth.NewMockSigningKeyManager(t)
+			mockJWTKeyManager := sign.NewMockJWTKeyManager(t)
 
 			mockRunners.On("GetRunnerByID", mock.Anything, runnerID).
 				Return(test.existingRunner, nil)
@@ -136,7 +137,7 @@ func TestClaimJob(t *testing.T) {
 
 				mockCaller.On("GetSubject").Return("testSubject").Maybe()
 
-				mockSigningKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte(token), nil)
+				mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte(token), nil)
 			}
 
 			dbClient := &db.Client{
@@ -148,10 +149,10 @@ func TestClaimJob(t *testing.T) {
 
 			logger, _ := logger.NewForTest()
 			service := &service{
-				dbClient:          dbClient,
-				logger:            logger,
-				signingKeyManager: mockSigningKeyManager,
-				eventManager:      events.NewEventManager(dbClient, logger),
+				dbClient:      dbClient,
+				logger:        logger,
+				jwtKeyManager: mockJWTKeyManager,
+				eventManager:  events.NewEventManager(dbClient, logger),
 			}
 
 			actualResponse, err := service.ClaimJob(auth.WithCaller(ctx, mockCaller), runnerID)

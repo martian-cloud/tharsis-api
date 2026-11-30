@@ -18,6 +18,7 @@ import AdminAreaSystemSettings from "./systemsettings/AdminAreaSystemSettings";
 import AdminAreaConfigurationPage from "./systemsettings/AdminAreaConfigurationPage";
 import AdminAreaResourceLimitsPage from "./systemsettings/AdminAreaResourceLimitsPage";
 import AdminAreaLogs from "./logs/AdminAreaLogs";
+import AdminAreaAuditEvents from "./auditevents/AdminAreaAuditEvents";
 import { PageLayoutProvider } from '../layout/PageLayoutContext';
 
 const query = graphql`
@@ -95,6 +96,7 @@ function AdminArea({ queryRef }: Props) {
                         <Route path={`configuration`} element={<AdminAreaConfigurationPage />} />
                         <Route path={`resource_limits`} element={<AdminAreaResourceLimitsPage />} />
                         <Route path={`logs`} element={<AdminAreaLogs />} />
+                        <Route path={`audit_events`} element={<AdminAreaAuditEvents />} />
                     </Routes>
                 </PageLayoutProvider>
             </Suspense>

@@ -90,6 +90,10 @@ const (
 	ActorTypeSystem ActorType = "system"
 	// ActorTypeSCIM is a SCIM provisioning action. It has no backing record.
 	ActorTypeSCIM ActorType = "scim"
+	// ActorTypeFederatedRegistry is a federated registry acting with a token from a trusted issuer. It has no
+	// backing record. Only audit events record it so far; FederatedRegistryCaller still reports an untyped actor
+	// for the created_by columns.
+	ActorTypeFederatedRegistry ActorType = "federated_registry"
 )
 
 // UnmappedActorID is the ID of an actor recorded before typed actors were
@@ -110,11 +114,21 @@ var actorTypeModelTypes = map[ActorType]types.ModelType{
 	ActorTypeVCSProvider:    types.VCSProviderModelType,
 }
 
+// ActorModelTypes returns the model types of the records actors reference, one per actor type that has a record.
+func ActorModelTypes() []types.ModelType {
+	modelTypes := make([]types.ModelType, 0, len(actorTypeModelTypes))
+	for _, modelType := range actorTypeModelTypes {
+		modelTypes = append(modelTypes, modelType)
+	}
+	return modelTypes
+}
+
 // actorTypesWithoutID holds the ActorTypes that identify a principal with no
 // backing record. Their ID is always empty.
 var actorTypesWithoutID = map[ActorType]struct{}{
-	ActorTypeSystem: {},
-	ActorTypeSCIM:   {},
+	ActorTypeSystem:            {},
+	ActorTypeSCIM:              {},
+	ActorTypeFederatedRegistry: {},
 }
 
 // actorTypesWithTRN holds the ActorTypes that may carry a TRN. They are the
@@ -174,6 +188,11 @@ func SystemActor() Actor {
 // fixed "scim" value the SCIM caller reports.
 func SCIMActor() Actor {
 	return Actor{Type: ActorTypeSCIM, Subject: "scim"}
+}
+
+// FederatedRegistryActor returns the Actor for a federated registry.
+func FederatedRegistryActor() Actor {
+	return Actor{Type: ActorTypeFederatedRegistry}
 }
 
 // WithSubject returns a copy of the actor with Subject set, so a constructor call can

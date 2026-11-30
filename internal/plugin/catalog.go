@@ -23,9 +23,6 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin/secret"
 	secretawskms "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin/secret/awskms"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/jws"
-	jwsawskms "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/jws/awskms"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/jws/memory"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger/logstore"
 	logstorememory "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger/logstore/memory"
@@ -34,12 +31,15 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/objectstore"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/objectstore/aws"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/objectstore/filesystem"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/signingkey"
+	signingkeyawskms "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/signingkey/awskms"
+	signingkeymemory "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/signingkey/memory"
 )
 
 // Catalog contains the available plugins
 type Catalog struct {
 	ObjectStore           objectstore.ObjectStore
-	JWSProvider           jws.Provider
+	SigningKeyProvider    signingkey.Provider
 	GraphqlRateLimitStore ratelimitstore.Store
 	HTTPRateLimitStore    ratelimitstore.Store
 	SecretManager         secret.Manager
@@ -55,9 +55,9 @@ func NewCatalog(ctx context.Context, logger logger.Logger, cfg *config.Config) (
 		return nil, fmt.Errorf("failed to initialize object store plugin: %v", err)
 	}
 
-	jwsProvider, err := newJWSProviderPlugin(ctx, logger, cfg)
+	signingKeyProvider, err := newSigningKeyProviderPlugin(ctx, logger, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("failed to initialize JWS provider plugin: %v", err)
+		return nil, fmt.Errorf("failed to initialize signing key provider plugin: %v", err)
 	}
 
 	graphqlRateLimitStore, err := newRateLimitStore(ctx, logger,
@@ -95,7 +95,7 @@ func NewCatalog(ctx context.Context, logger logger.Logger, cfg *config.Config) (
 
 	return &Catalog{
 		ObjectStore:           objectStore,
-		JWSProvider:           jwsProvider,
+		SigningKeyProvider:    signingKeyProvider,
 		GraphqlRateLimitStore: graphqlRateLimitStore,
 		HTTPRateLimitStore:    httpRateLimitStore,
 		SecretManager:         secretManager,
@@ -179,20 +179,20 @@ func newObjectStorePlugin(ctx context.Context, logger logger.Logger, cfg *config
 	return store, err
 }
 
-func newJWSProviderPlugin(ctx context.Context, logger logger.Logger, cfg *config.Config) (jws.Provider, error) {
+func newSigningKeyProviderPlugin(ctx context.Context, logger logger.Logger, cfg *config.Config) (signingkey.Provider, error) {
 	var (
-		plugin jws.Provider
+		plugin signingkey.Provider
 		err    error
 	)
 
-	switch cfg.JWSProviderPluginType {
+	switch cfg.SigningKeyProviderPluginType {
 	case "memory":
-		plugin, err = memory.New(cfg.JWSProviderPluginData)
+		plugin, err = signingkeymemory.New(cfg.SigningKeyProviderPluginData)
 	case "awskms":
-		plugin, err = jwsawskms.New(ctx, logger, cfg.JWSProviderPluginData)
+		plugin, err = signingkeyawskms.New(ctx, logger, cfg.SigningKeyProviderPluginData)
 	default:
 		err = errors.New(
-			"The specified JWS Provider plugin %q is not currently supported", cfg.JWSProviderPluginType,
+			"The specified signing key provider plugin %q is not currently supported", cfg.SigningKeyProviderPluginType,
 		)
 	}
 
@@ -212,7 +212,7 @@ func newSecretManagerPlugin(ctx context.Context, _ logger.Logger, cfg *config.Co
 		plugin, err = &secret.NoopManager{}, nil
 	default:
 		err = errors.New(
-			"The specified secret manager plugin %q is not currently supported", cfg.JWSProviderPluginType,
+			"The specified secret manager plugin %q is not currently supported", cfg.SecretManagerPluginType,
 		)
 	}
 

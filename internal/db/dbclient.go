@@ -27,6 +27,16 @@ import (
 
 const initialResourceVersion int = 1
 
+// dbTxStartUTC is the database clock at the start of the transaction (now()) as a UTC TIMESTAMP (WITHOUT TIME
+// ZONE), matching how timestamps are stored. Times compared across instances, such as lease expiry, are measured
+// on it rather than on API instance clocks so instances with skewed clocks agree.
+const dbTxStartUTC = "(now() AT TIME ZONE 'UTC')"
+
+// dbClockNowUTC is like dbTxStartUTC, but it reads the clock when the expression is evaluated (clock_timestamp())
+// rather than at the start of the transaction (now()). Use it where a timestamp must be ordered against
+// other transactions' reads, such as audit log sequencing.
+const dbClockNowUTC = "(clock_timestamp() AT TIME ZONE 'UTC')"
+
 // Key type is used for attaching state to the context
 type key string
 
@@ -124,6 +134,12 @@ type Client struct {
 	WorkspaceVCSProviderLinks        WorkspaceVCSProviderLinks
 	WorkspaceAssessments             WorkspaceAssessments
 	ActivityEvents                   ActivityEvents
+	AuditLogs                        AuditLogs
+	AuditEventOutbox                 AuditEventOutbox
+	AuditEvents                      AuditEvents
+	AuditPartitions                  AuditPartitions
+	AuditPIIKeys                     AuditPIIKeys
+	IntermediateDataKeys             IntermediateDataKeys
 	VCSEvents                        VCSEvents
 	Roles                            Roles
 	Runners                          Runners
@@ -259,6 +275,12 @@ func NewClient(
 	dbClient.WorkspaceVCSProviderLinks = NewWorkspaceVCSProviderLinks(dbClient)
 	dbClient.WorkspaceAssessments = NewWorkspaceAssessments(dbClient)
 	dbClient.ActivityEvents = NewActivityEvents(dbClient)
+	dbClient.AuditLogs = NewAuditLogs(dbClient)
+	dbClient.AuditEventOutbox = NewAuditEventOutbox(dbClient)
+	dbClient.AuditEvents = NewAuditEvents(dbClient)
+	dbClient.AuditPartitions = NewAuditPartitions(dbClient)
+	dbClient.AuditPIIKeys = NewAuditPIIKeys(dbClient)
+	dbClient.IntermediateDataKeys = NewIntermediateDataKeys(dbClient)
 	dbClient.VCSEvents = NewVCSEvents(dbClient)
 	dbClient.Roles = NewRoles(dbClient)
 	dbClient.Runners = NewRunners(dbClient)
@@ -303,6 +325,23 @@ func (db *Client) getConnection(ctx context.Context) connection {
 	}
 	// Return transaction if it exists on the context
 	return trx
+}
+
+// requireTx fails a method that is only correct inside the caller's transaction, rather than letting its
+// statements commit one at a time.
+func requireTx(ctx context.Context) error {
+	if _, ok := ctx.Value(txKey).(pgx.Tx); !ok {
+		return te.New("must run in a transaction", te.WithErrorCode(te.EInternal))
+	}
+	return nil
+}
+
+// requireNoTx fails a method whose locks must be released when its statement ends, not held until a commit.
+func requireNoTx(ctx context.Context) error {
+	if _, ok := ctx.Value(txKey).(pgx.Tx); ok {
+		return te.New("must not run in a transaction", te.WithErrorCode(te.EInternal))
+	}
+	return nil
 }
 
 // sqlGenerator is implemented by all goqu dataset types (Select/Insert/Update/Delete).

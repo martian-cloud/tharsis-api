@@ -1,0 +1,382 @@
+"""
+AuditEvent is one sequenced event of a verifiable audit log. Its fields are read from the event's stored
+canonical bytes, which canonicalJson returns exactly, so a copy can be verified against the log.
+"""
+type AuditEvent implements Node {
+  id: ID!
+  metadata: ResourceMetadata!
+  """
+  The log the event is in. Null when the caller can't view the log: a root group's open log is viewable by members
+  of the root group itself, and closed logs and the system log by system admins in admin mode.
+  """
+  auditLog: AuditLog
+  "The event's position in its log."
+  logIndex: Int64!
+  """
+  When the action happened. Events are listed in the order they were sequenced, so these times are not strictly
+  descending.
+  """
+  occurredAt: Time!
+  sequencedAt: Time!
+  "The catalog action, category.verb, for example namespace_membership.update."
+  action: String!
+  "The acting principal, resolved by its opaque ID. Its type is the actor type the event recorded."
+  actor: Actor!
+  "How the actor authenticated."
+  authMethod: AuditEventAuthMethod!
+  "True when a user acted with admin mode active."
+  adminMode: Boolean!
+  targets: [AuditEventTarget!]!
+  outcome: AuditEventOutcome!
+  """
+  The path of the group, or of the workspace when the event happened in one, at the time of the event. It is
+  kept after renames and deletions.
+  """
+  namespacePathSnapshot: String
+  """
+  The current path of the event's group or workspace. Null when it has been deleted or the caller is not
+  permitted to view it.
+  """
+  currentNamespacePath: String
+  "The request the action was made in. Null for actions made outside a request, such as background work."
+  request: AuditEventRequest
+  "The name of the event catalog's details schema the event's details were written with, for example membership.update."
+  detailsSchema: String
+  """
+  The action's details, as the type of the details schema they were written with. Null for a schema with no
+  fields, or one this API doesn't know; canonicalJson always has the recorded details.
+  """
+  details: AuditEventDetails
+  "The event's stored canonical bytes, exactly the bytes that are hashed into the log."
+  canonicalJson: String!
+  "SHA-256 of canonicalJson, hex encoded."
+  eventHash: String!
+}
+
+"""
+VerifyAuditEventInput names the event to verify. Verifying needs read access to the event's log, which is stricter
+than viewing the event: the root group's members, and system admins in admin mode for the system log and closed
+logs.
+"""
+input VerifyAuditEventInput {
+  clientMutationId: String
+  "The event's global ID or TRN."
+  id: String!
+}
+
+"""
+VerifyAuditEventPayload is the server's check of an event against its log's latest signed checkpoint: the
+checkpoint's signature verifies, the log's published tree matches it, and the event's stored bytes are at the
+event's position in it. The result rests on the server's word; clients that need independent proof verify the gRPC
+AuditLogs proofs themselves. The mutation changes nothing.
+"""
+type VerifyAuditEventPayload {
+  clientMutationId: String
+  "The result. Null until a checkpoint covers the event, and when there are problems."
+  verification: AuditEventVerification
+  problems: [Problem!]!
+}
+
+"AuditEventVerification is the server's check of an event against its log's latest signed checkpoint."
+type AuditEventVerification {
+  "True when the event is in the checkpoint and the checkpoint's signature verifies."
+  verified: Boolean!
+  "Why the event doesn't verify, a possible sign of tampering. Null when it verifies."
+  failure: String
+  "The checkpoint's tree size."
+  treeSize: Int64!
+  "The checkpoint's timestamp. Null when the event doesn't verify."
+  signedAt: Time
+}
+
+"""
+AuditLog is one verifiable audit log: a root group's log, past or present, or the system log. A root group's open
+log is readable by anyone who can view the root; closed logs and the system log only by system admins in admin
+mode.
+"""
+type AuditLog implements Node {
+  id: ID!
+  metadata: ResourceMetadata!
+  """
+  The root group the log belongs to. Null for the system log, and when the group has been deleted or the caller
+  is not permitted to view it.
+  """
+  rootGroup: Group
+  "True for the system log, which records actions outside any root group."
+  systemLog: Boolean!
+  "The number of sequenced events, which is also the index the next event gets."
+  size: Int64!
+  "When the newest event was sequenced. Null while the log is empty."
+  lastSequencedAt: Time
+  """
+  The size of the log's latest signed checkpoint. The events at positions below it are in the checkpoint, so
+  their inclusion can be proven; the ones at or above it are waiting for the next checkpoint. Zero until the
+  first checkpoint.
+  """
+  publishedSize: Int64!
+  "The timestamp of the log's latest signed checkpoint. Null until the first checkpoint."
+  publishedAt: Time
+  "When the log was closed, as its root was demoted or deleted. Null while it is open."
+  closedAt: Time
+}
+
+"""
+AuditEventDetails is an event's details, with one type per details schema in the event catalog. References to
+other resources are global IDs, and resolve to the resource while it exists and the caller can view it.
+
+Every field is nullable, so the types can evolve with the catalog: an event written before a field was added
+doesn't have it, one written after a field was retired doesn't either, and a failed or denied event carries only
+the details known before the action stopped. A change a type can't absorb gets a new type, for example
+AuditEventMembershipUpdateDetailsV2, and the old type stays for the events written with it.
+"""
+union AuditEventDetails =
+    AuditEventAdminModeDetails
+  | AuditEventAuditLogRecoveredDetails
+  | AuditEventMembershipUpdateDetails
+  | AuditEventServiceAccountLoginDetails
+  | AuditEventUserAuditPIIEraseDetails
+
+"The details of a system admin activating admin mode (details schema admin_mode)."
+type AuditEventAdminModeDetails {
+  "When admin mode ends unless it is deactivated first."
+  expiresAt: Time
+}
+
+"""
+The details of a system admin recovering an audit log after a database restore (details schema
+audit_log.recovered). The restore lost the events at positions lostStart up to lostEnd, which had already been
+published; this event is at lostEnd.
+"""
+type AuditEventAuditLogRecoveredDetails {
+  "The first lost position, inclusive."
+  lostStart: Int64
+  "The end of the lost positions, exclusive: this event's own position."
+  lostEnd: Int64
+}
+
+"The details of a change to the role a namespace membership grants (details schema membership.update)."
+type AuditEventMembershipUpdateDetails {
+  "The kind of principal the membership is for."
+  memberType: AuditEventMemberType
+  "The global ID of the user, service account or team the membership is for, kept after it's deleted."
+  memberId: ID
+  "The member. Null when it has been deleted or the caller is not permitted to view it."
+  member: Member
+  "The global ID of the role the membership granted before the change."
+  previousRoleId: ID
+  "The previous role. Null when it has been deleted or the caller is not permitted to view it."
+  previousRole: Role
+  "The global ID of the role the membership grants after the change."
+  roleId: ID
+  "The new role. Null when it has been deleted or the caller is not permitted to view it."
+  role: Role
+}
+
+"The details of a service account login that issued a token (details schema service_account.login)."
+type AuditEventServiceAccountLoginDetails {
+  "How the service account logged in."
+  method: AuditEventServiceAccountLoginMethod
+  "The issuer of the trust policy the OIDC token satisfied. Null for a client credentials login."
+  issuer: String
+  "When the issued token expires."
+  expiresAt: Time
+}
+
+"""
+The details of a system admin erasing a user's personal data (details schema user.audit_pii_erase). The event names the
+destroyed key, never the person.
+"""
+type AuditEventUserAuditPIIEraseDetails {
+  "The destroyed audit PII key, whose encrypted personal data can no longer be read."
+  keyId: String
+  "The approved erasure request."
+  erasureRef: String
+}
+
+"How a service account logged in."
+enum AuditEventServiceAccountLoginMethod {
+  OIDC_FEDERATED
+  CLIENT_CREDENTIALS
+}
+
+"The kind of principal a namespace membership is for."
+enum AuditEventMemberType {
+  USER
+  SERVICE_ACCOUNT
+  TEAM
+}
+
+"""
+AuditEventTarget is a resource an audited action affected, as the event recorded it. It is a snapshot, not the
+resource: its name is the one the resource had at the time of the event.
+"""
+type AuditEventTarget {
+  "The target's resource type."
+  type: AuditEventTargetType!
+  "The global ID of the target resource, kept after the resource is deleted."
+  resourceId: ID!
+  "The target's tenant-chosen name at the time of the event, for resources that have one."
+  name: String
+  """
+  The full path of the group the target is in at the time of the event, for resources that belong to a group, such
+  as a service account.
+  """
+  groupPath: String
+}
+
+type AuditEventOutcome {
+  result: AuditEventOutcomeResult!
+  "Why the action failed or was denied."
+  reason: AuditEventOutcomeReason
+}
+
+"""
+DecryptAuditEventActorPIIInput decrypts the personal data recorded with an event's user actor. Only system admins
+with admin mode activated can decrypt it.
+"""
+input DecryptAuditEventActorPIIInput {
+  clientMutationId: String
+  "The event's global ID or TRN."
+  id: String!
+}
+
+"""
+DecryptAuditEventActorPIIPayload is the personal data recorded with an event's user actor, decrypted. Events never
+return it themselves, so reading it is an explicit action for one event. The mutation changes nothing.
+"""
+type DecryptAuditEventActorPIIPayload {
+  clientMutationId: String
+  """
+  The decrypted data. Null when the event recorded none, as for a machine actor, when the user's key has been
+  erased, and when there are problems. A user who still exists is better shown from the event's actor, with their
+  current identity.
+  """
+  actorPii: AuditEventActorPII
+  problems: [Problem!]!
+}
+
+"""
+AuditEventActorPII is a user actor's personal data, recorded with the event encrypted under the user's own key so
+that erasing the user makes it unreadable.
+"""
+type AuditEventActorPII {
+  "The user's username when the action happened."
+  username: String
+  "The user's email when the action happened."
+  email: String
+  "The client IP of the request the action was made in, the right-most X-Forwarded-For entry."
+  ip: String
+  "The user agent of the request the action was made in."
+  userAgent: String
+}
+
+"""
+AuditEventRequest is the request an audited action was made in. Its IP and user agent are recorded only for
+machine actors: for a user they are personal data, kept out of the event's plaintext and returned only by
+decryptAuditEventActorPii.
+"""
+type AuditEventRequest {
+  "Correlates the event with traces and API logs."
+  id: String
+  "The client IP, the right-most X-Forwarded-For entry. Null for a user actor."
+  ip: String
+  "Null for a user actor."
+  userAgent: String
+}
+
+"""
+AuditEventConnection is newest first. It has no totalCount, since counting a large subtree means reading every
+row; pageInfo.hasNextPage is enough to load more.
+"""
+type AuditEventConnection {
+  pageInfo: PageInfo!
+  edges: [AuditEventEdge]
+}
+
+type AuditEventEdge {
+  cursor: String!
+  node: AuditEvent
+}
+
+"""
+How the actor of an audited action authenticated. A service account login, which runs before the service account
+has a token, is authenticated by the credential it presented: OIDC_TOKEN or CLIENT_SECRET.
+"""
+enum AuditEventAuthMethod {
+  USER_SESSION
+  IDP_TOKEN
+  SERVICE_ACCOUNT_TOKEN
+  JOB_TOKEN
+  SCIM_TOKEN
+  VCS_LINK_TOKEN
+  FEDERATED_REGISTRY_TOKEN
+  INTERNAL
+  OIDC_TOKEN
+  CLIENT_SECRET
+}
+
+"The resource type of an audit event target."
+enum AuditEventTargetType {
+  ANNOUNCEMENT
+  ASYM_SIGNING_KEY
+  AUDIT_LOG
+  CLEANUP_POLICY
+  CONFIGURATION_VERSION
+  EMAIL_SUPPRESSION
+  FEDERATED_REGISTRY
+  GPG_KEY
+  GROUP
+  JOB
+  MAINTENANCE_MODE
+  MANAGED_IDENTITY
+  MANAGED_IDENTITY_ACCESS_RULE
+  NAMESPACE_MEMBERSHIP
+  PACKAGE
+  PACKAGE_VERSION
+  POLICY
+  RESOURCE_LIMIT
+  ROLE
+  RUN
+  RUN_GATE
+  RUNNER
+  RUNNER_SESSION
+  SERVICE_ACCOUNT
+  STATE_VERSION
+  TEAM
+  TERRAFORM_MODULE
+  TERRAFORM_MODULE_ATTESTATION
+  TERRAFORM_MODULE_VERSION
+  TERRAFORM_PROVIDER
+  TERRAFORM_PROVIDER_PLATFORM
+  TERRAFORM_PROVIDER_PLATFORM_MIRROR
+  TERRAFORM_PROVIDER_VERSION
+  TERRAFORM_PROVIDER_VERSION_MIRROR
+  USER
+  USER_SESSION
+  VARIABLE
+  VCS_PROVIDER
+  WORKSPACE
+  WORKSPACE_ROLE_BINDING
+  WORKSPACE_VCS_PROVIDER_LINK
+}
+
+"Whether an audited action happened."
+enum AuditEventOutcomeResult {
+  SUCCESS
+  FAILURE
+  DENIED
+}
+
+"Why an audited action failed or was denied."
+enum AuditEventOutcomeReason {
+  UNAUTHENTICATED
+  FORBIDDEN
+  INVALID_INPUT
+  NOT_FOUND
+  CONFLICT
+  LIMIT_EXCEEDED
+  INVALID_CREDENTIALS
+  EXPIRED_CREDENTIALS
+  TRUST_POLICY_MISMATCH
+  INTERNAL
+}

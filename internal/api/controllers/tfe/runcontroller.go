@@ -18,6 +18,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	runvariables "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/variables"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/job"
@@ -29,7 +30,7 @@ import (
 type runController struct {
 	respWriter        response.Writer
 	jwtAuthMiddleware middleware.Handler
-	signingKeyManager auth.SigningKeyManager
+	jwtKeyManager     sign.JWTKeyManager
 	logger            logger.Logger
 	runService        run.Service
 	jobService        job.Service
@@ -41,7 +42,7 @@ func NewRunController(
 	logger logger.Logger,
 	respWriter response.Writer,
 	jwtAuthMiddleware middleware.Handler,
-	signingKeyManager auth.SigningKeyManager,
+	jwtKeyManager sign.JWTKeyManager,
 	runService run.Service,
 	jobService job.Service,
 	tharsisAPIURL string,
@@ -49,7 +50,7 @@ func NewRunController(
 	return &runController{
 		respWriter,
 		jwtAuthMiddleware,
-		signingKeyManager,
+		jwtKeyManager,
 		logger,
 		runService,
 		jobService,
@@ -766,7 +767,7 @@ func canReadRunLogs(ctx context.Context, run *models.Run) bool {
 // The subject is the run ID so the log endpoint can verify the token before resolving the
 // run, without needing the node's job, which may not exist yet when the token is issued.
 func (c *runController) createRunLogToken(ctx context.Context, runID string) ([]byte, error) {
-	return c.signingKeyManager.GenerateToken(ctx, &auth.TokenInput{
+	return c.jwtKeyManager.GenerateToken(ctx, &sign.TokenInput{
 		Subject:    runID,
 		Expiration: ptr.Time(time.Now().Add(5 * time.Minute)),
 	})

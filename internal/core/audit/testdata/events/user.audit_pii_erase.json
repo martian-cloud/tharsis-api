@@ -1,0 +1,16 @@
+{
+  "action": "user.audit_pii_erase",
+  "actor": {
+    "auth": { "admin_mode": true, "method": "user_session", "token_id": "6a1e3c52-9f0d-4b8e-a7c1-2d4f5e6a7b8c" },
+    "id": "1f6b9a20-3c4d-4e5f-8a9b-0c1d2e3f4a5b",
+    "type": "user"
+  },
+  "details": { "erasure_ref": "DSR-2026-0042", "kid": "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d" },
+  "details_schema": "user.audit_pii_erase",
+  "event_id": "019a9b20-4c00-7d2a-9b1c-4e5f6a7b8cb0",
+  "occurred_at": "2026-11-18T10:00:00.000000Z",
+  "outcome": { "result": "success" },
+  "request_id": "req-5",
+  "schema_version": 1,
+  "targets": []
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	db "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -19,14 +20,14 @@ import (
 func TestNewFederatedRegistryToken(t *testing.T) {
 	testCases := []struct {
 		name               string
-		setupMocks         func(*auth.MockSigningKeyManager)
+		setupMocks         func(*sign.MockJWTKeyManager)
 		input              *FederatedRegistryTokenInput
 		expectErrorMessage string
 	}{
 		{
 			name: "successful token generation",
-			setupMocks: func(mockSigningKeyManager *auth.MockSigningKeyManager) {
-				mockSigningKeyManager.On("GenerateToken", mock.Anything, mock.MatchedBy(func(input *auth.TokenInput) bool {
+			setupMocks: func(mockJWTKeyManager *sign.MockJWTKeyManager) {
+				mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.MatchedBy(func(input *sign.TokenInput) bool {
 					return input.Subject == gid.ToGlobalID(mtypes.FederatedRegistryModelType, "registry-id") &&
 						input.Audience == "test-audience" &&
 						input.Claims["type"] == auth.FederatedRegistryTokenType
@@ -41,8 +42,8 @@ func TestNewFederatedRegistryToken(t *testing.T) {
 		},
 		{
 			name: "token generation error",
-			setupMocks: func(mockSigningKeyManager *auth.MockSigningKeyManager) {
-				mockSigningKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return(nil, errors.New("token generation error"))
+			setupMocks: func(mockJWTKeyManager *sign.MockJWTKeyManager) {
+				mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return(nil, errors.New("token generation error"))
 			},
 			input: &FederatedRegistryTokenInput{
 				FederatedRegistry: &models.FederatedRegistry{
@@ -57,13 +58,13 @@ func TestNewFederatedRegistryToken(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			// Create mocks
-			mockSigningKeyManager := auth.NewMockSigningKeyManager(t)
+			mockJWTKeyManager := sign.NewMockJWTKeyManager(t)
 
 			// Setup mocks
-			tc.setupMocks(mockSigningKeyManager)
+			tc.setupMocks(mockJWTKeyManager)
 
 			// Set identity provider in input
-			tc.input.IdentityProvider = mockSigningKeyManager
+			tc.input.IdentityProvider = mockJWTKeyManager
 
 			// Call the function
 			token, err := NewFederatedRegistryToken(context.Background(), tc.input)

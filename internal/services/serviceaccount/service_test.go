@@ -24,6 +24,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
@@ -46,7 +47,7 @@ type serviceAccountMocks struct {
 	namespaceMemberships *db.MockNamespaceMemberships
 	transactions         *db.MockTransactions
 	limitChecker         *limits.MockLimitChecker
-	signingKeyMgr        *auth.MockSigningKeyManager
+	signingKeyMgr        *sign.MockJWTKeyManager
 	configFetcher        *auth.MockOpenIDConfigFetcher
 	tokenVerifier        *auth.MockOIDCTokenVerifier
 }
@@ -58,7 +59,7 @@ func newServiceAccountMocks(t *testing.T) *serviceAccountMocks {
 		namespaceMemberships: db.NewMockNamespaceMemberships(t),
 		transactions:         db.NewMockTransactions(t),
 		limitChecker:         limits.NewMockLimitChecker(t),
-		signingKeyMgr:        auth.NewMockSigningKeyManager(t),
+		signingKeyMgr:        sign.NewMockJWTKeyManager(t),
 		configFetcher:        auth.NewMockOpenIDConfigFetcher(t),
 		tokenVerifier:        auth.NewMockOIDCTokenVerifier(t),
 	}
@@ -1036,9 +1037,9 @@ func TestCreateOIDCToken(t *testing.T) {
 				}
 			}
 
-			mockSigningKeyManager := auth.NewMockSigningKeyManager(t)
+			mockJWTKeyManager := sign.NewMockJWTKeyManager(t)
 
-			mockSigningKeyManager.On("GenerateToken", mock.Anything, mock.MatchedBy(func(input *auth.TokenInput) bool {
+			mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.MatchedBy(func(input *sign.TokenInput) bool {
 
 				if input.Subject != sa.GetResourcePath() {
 					return false
@@ -1051,10 +1052,18 @@ func TestCreateOIDCToken(t *testing.T) {
 			})).Return([]byte("signedtoken"), nil).Maybe()
 
 			mockResourceLimits := db.NewMockResourceLimits(t)
+			mockNamespaces := db.NewMockNamespaces(t)
+			mockAuditOutbox := db.NewMockAuditEventOutbox(t)
+
+			if test.expectErr == nil {
+				expectLoginAuditEvent(t, mockNamespaces, mockAuditOutbox, serviceAccountID, "groupA", "oidc_token")
+			}
 
 			dbClient := db.Client{
-				ServiceAccounts: mockServiceAccounts,
-				ResourceLimits:  mockResourceLimits,
+				ServiceAccounts:  mockServiceAccounts,
+				ResourceLimits:   mockResourceLimits,
+				Namespaces:       mockNamespaces,
+				AuditEventOutbox: mockAuditOutbox,
 			}
 
 			mockConfigFetcher := auth.NewMockOpenIDConfigFetcher(t)
@@ -1087,7 +1096,7 @@ func TestCreateOIDCToken(t *testing.T) {
 				logger:              testLogger,
 				dbClient:            &dbClient,
 				limitChecker:        limits.NewLimitChecker(&dbClient),
-				signingKeyManager:   mockSigningKeyManager,
+				jwtKeyManager:       mockJWTKeyManager,
 				openIDConfigFetcher: mockConfigFetcher,
 				buildOIDCTokenVerifier: func(_ context.Context, _ []string, _ auth.OpenIDConfigFetcher) auth.OIDCTokenVerifier {
 					return mockTokenVerifier
@@ -1216,7 +1225,7 @@ func TestCreateClientCredentialsToken(t *testing.T) {
 			ctx := t.Context()
 
 			mockServiceAccounts := db.NewMockServiceAccounts(t)
-			mockSigningKeyManager := auth.NewMockSigningKeyManager(t)
+			mockJWTKeyManager := sign.NewMockJWTKeyManager(t)
 
 			if test.input.ClientID != "" && test.input.ClientSecret != "" {
 				if test.useTRN {
@@ -1229,17 +1238,28 @@ func TestCreateClientCredentialsToken(t *testing.T) {
 			}
 
 			if test.expectErrCode == "" {
-				mockSigningKeyManager.On("GenerateToken", mock.Anything, mock.Anything).
+				mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.Anything).
 					Return([]byte("test-token"), nil)
 			}
 
+			mockNamespaces := db.NewMockNamespaces(t)
+			mockAuditOutbox := db.NewMockAuditEventOutbox(t)
+
+			if test.expectErrCode == "" {
+				expectLoginAuditEvent(t, mockNamespaces, mockAuditOutbox, serviceAccountID, "group-123", "client_secret")
+			}
+
 			testLogger, _ := logger.NewForTest()
-			dbClient := &db.Client{ServiceAccounts: mockServiceAccounts}
+			dbClient := &db.Client{
+				ServiceAccounts:  mockServiceAccounts,
+				Namespaces:       mockNamespaces,
+				AuditEventOutbox: mockAuditOutbox,
+			}
 
 			service := &service{
-				logger:            testLogger,
-				dbClient:          dbClient,
-				signingKeyManager: mockSigningKeyManager,
+				logger:        testLogger,
+				dbClient:      dbClient,
+				jwtKeyManager: mockJWTKeyManager,
 			}
 
 			response, err := service.CreateClientCredentialsToken(ctx, test.input)
@@ -1254,6 +1274,81 @@ func TestCreateClientCredentialsToken(t *testing.T) {
 			assert.Equal(t, int32(serviceAccountLoginDuration.Seconds()), response.ExpiresIn)
 		})
 	}
+}
+
+func TestCreateClientCredentialsTokenFailsWhenLoginIsNotAudited(t *testing.T) {
+	serviceAccount := &models.ServiceAccount{
+		Metadata: models.ResourceMetadata{ID: "12345678-1234-1234-1234-123456789012", TRN: trn.TypeServiceAccount.Build("group-123/test-sa")},
+		Name:     "test-sa",
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("test-secret"), bcrypt.MinCost)
+	require.NoError(t, err)
+	serviceAccount.ClientSecretHash = ptr.String(string(hash))
+
+	mockServiceAccounts := db.NewMockServiceAccounts(t)
+	mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccount.Metadata.ID).Return(serviceAccount, nil)
+
+	mockJWTKeyManager := sign.NewMockJWTKeyManager(t)
+	mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte("test-token"), nil)
+
+	// The audit write fails, so no token is returned.
+	mockNamespaces := db.NewMockNamespaces(t)
+	mockNamespaces.On("GetNamespaceLineage", mock.Anything, "group-123").Return(nil, errors.New("db down"))
+
+	testLogger, _ := logger.NewForTest()
+	service := &service{
+		logger: testLogger,
+		dbClient: &db.Client{
+			ServiceAccounts: mockServiceAccounts,
+			Namespaces:      mockNamespaces,
+		},
+		jwtKeyManager: mockJWTKeyManager,
+	}
+
+	response, err := service.CreateClientCredentialsToken(t.Context(), &CreateClientCredentialsTokenInput{
+		ClientID:     gid.ToGlobalID(types.ServiceAccountModelType, serviceAccount.Metadata.ID),
+		ClientSecret: "test-secret",
+	})
+	require.Error(t, err)
+	assert.Nil(t, response)
+}
+
+// expectLoginAuditEvent expects a login to record its service_account.login audit event in the group's log, with
+// the service account as the actor authenticated by authMethod.
+func expectLoginAuditEvent(
+	t *testing.T,
+	mockNamespaces *db.MockNamespaces,
+	mockAuditOutbox *db.MockAuditEventOutbox,
+	serviceAccountID string,
+	groupPath string,
+	authMethod string,
+) {
+	t.Helper()
+
+	groupID := "8c1f6a2e-3b4d-4e5f-9a6b-7c8d9e0f1a2b"
+
+	mockNamespaces.On("GetNamespaceLineage", mock.Anything, groupPath).
+		Return([]db.NamespaceRef{{ID: "namespace-1", Path: groupPath, GroupID: &groupID}}, nil)
+
+	mockAuditOutbox.On("CreateOutboxEvent", mock.Anything, mock.MatchedBy(func(event *db.AuditOutboxEvent) bool {
+		var payload struct {
+			Action string `json:"action"`
+			Actor  struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+				Auth struct {
+					Method string `json:"method"`
+				} `json:"auth"`
+			} `json:"actor"`
+		}
+		if err := json.Unmarshal(event.Payload, &payload); err != nil {
+			return false
+		}
+		return payload.Action == "service_account.login" &&
+			event.RootGroupID != nil && *event.RootGroupID == groupID &&
+			payload.Actor.Type == "service_account" && payload.Actor.ID == serviceAccountID &&
+			payload.Actor.Auth.Method == authMethod
+	})).Return(&db.AuditOutboxEvent{}, nil)
 }
 
 func TestResetClientCredentials(t *testing.T) {
