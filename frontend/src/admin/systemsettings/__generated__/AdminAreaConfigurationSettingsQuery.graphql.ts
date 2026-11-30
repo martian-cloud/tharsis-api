@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<ab73713e7daf6b73c8949f0054b85ad4>>
+ * @generated SignedSource<<f736ba04c3e709a78bd22379598c75ff>>
  * @lightSyntaxTransform
  */
 
@@ -18,8 +18,6 @@ export type AdminAreaConfigurationSettingsQuery$data = {
     readonly adminLogTailStorePluginType: string;
     readonly adminUserEmail: string;
     readonly aiEnabled: boolean;
-    readonly asymmetricSigningKeyDecommissionPeriodDays: number;
-    readonly asymmetricSigningKeyRotationPeriodDays: number;
     readonly asyncTaskTimeout: number;
     readonly cliLoginOIDCClientID: string | null | undefined;
     readonly corsAllowedOrigins: string;
@@ -52,12 +50,9 @@ export type AdminAreaConfigurationSettingsQuery$data = {
       readonly jobDispatcherType: string;
       readonly name: string;
     }>;
-    readonly jwsProviderPluginData: ReadonlyArray<{
-      readonly key: string;
-      readonly value: string;
-    }>;
-    readonly jwsProviderPluginType: string;
     readonly jwtIssuerUrl: string;
+    readonly jwtSigningKeyDecommissionPeriodDays: number;
+    readonly jwtSigningKeyRotationPeriodDays: number;
     readonly maxGraphQlComplexity: number;
     readonly mcpServerConfig: {
       readonly enabledTools: ReadonlyArray<string>;
@@ -98,6 +93,11 @@ export type AdminAreaConfigurationSettingsQuery$data = {
     readonly serverPort: string;
     readonly serviceAccountClientSecretMaxExpirationDays: number;
     readonly serviceDiscoveryHost: string;
+    readonly signingKeyProviderPluginData: ReadonlyArray<{
+      readonly key: string;
+      readonly value: string;
+    }>;
+    readonly signingKeyProviderPluginType: string;
     readonly terraformCliVersionConstraint: string;
     readonly tharsisApiUrl: string;
     readonly tharsisSupportUrl: string;
@@ -364,14 +364,14 @@ v2 = [
         "alias": null,
         "args": null,
         "kind": "ScalarField",
-        "name": "asymmetricSigningKeyRotationPeriodDays",
+        "name": "jwtSigningKeyRotationPeriodDays",
         "storageKey": null
       },
       {
         "alias": null,
         "args": null,
         "kind": "ScalarField",
-        "name": "asymmetricSigningKeyDecommissionPeriodDays",
+        "name": "jwtSigningKeyDecommissionPeriodDays",
         "storageKey": null
       },
       {
@@ -420,7 +420,7 @@ v2 = [
         "alias": null,
         "args": null,
         "kind": "ScalarField",
-        "name": "jwsProviderPluginType",
+        "name": "signingKeyProviderPluginType",
         "storageKey": null
       },
       {
@@ -469,7 +469,7 @@ v2 = [
         "args": null,
         "concreteType": "KeyValueEntry",
         "kind": "LinkedField",
-        "name": "jwsProviderPluginData",
+        "name": "signingKeyProviderPluginData",
         "plural": true,
         "selections": (v1/*:: as any*/),
         "storageKey": null
@@ -731,16 +731,16 @@ return {
     "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "026693d29d381afa5c08fda46cb47d6d",
+    "cacheID": "272a67cbd70cc6c26bb735d96ce5b562",
     "id": null,
     "metadata": {},
     "name": "AdminAreaConfigurationSettingsQuery",
     "operationKind": "query",
-    "text": "query AdminAreaConfigurationSettingsQuery {\n  config {\n    serverPort\n    tharsisApiUrl\n    tharsisUiUrl\n    tharsisSupportUrl\n    serviceDiscoveryHost\n    corsAllowedOrigins\n    tlsEnabled\n    httpRateLimit\n    jwtIssuerUrl\n    oidcInternalIdentityProviderClientID\n    cliLoginOIDCClientID\n    oauthProviders {\n      issuerUrl\n      clientId\n      usernameClaim\n      scope\n      externalIdClaim\n      emailLinking\n      allowAdminBootstrap\n    }\n    userSessionAccessTokenExpirationMinutes\n    userSessionRefreshTokenExpirationMinutes\n    userSessionMaxSessionsPerUser\n    maxGraphQlComplexity\n    moduleRegistryMaxUploadSize\n    asyncTaskTimeout\n    vcsRepositorySizeLimit\n    serviceAccountClientSecretMaxExpirationDays\n    terraformCliVersionConstraint\n    workspaceAssessmentIntervalHours\n    workspaceAssessmentRunLimit\n    asymmetricSigningKeyRotationPeriodDays\n    asymmetricSigningKeyDecommissionPeriodDays\n    aiEnabled\n    disableSensitiveVariableFeature\n    emailFooter\n    emailEphemeralRetentionDays\n    objectStorePluginType\n    rateLimitStorePluginType\n    jwsProviderPluginType\n    secretManagerPluginType\n    emailClientPluginType\n    adminLogTailStorePluginType\n    objectStorePluginData {\n      key\n      value\n    }\n    rateLimitStorePluginData {\n      key\n      value\n    }\n    jwsProviderPluginData {\n      key\n      value\n    }\n    secretManagerPluginData {\n      key\n      value\n    }\n    emailClientPluginData {\n      key\n      value\n    }\n    adminLogTailStorePluginData {\n      key\n      value\n    }\n    dbHost\n    dbName\n    dbSslMode\n    dbPort\n    dbMaxConnections\n    dbAutoMigrateEnabled\n    tlsCertFile\n    tlsKeyFile\n    adminUserEmail\n    userCredentialLoginEnabled\n    otelTraceEnabled\n    otelTraceType\n    otelTraceCollectorHost\n    otelTraceCollectorPort\n    federatedRegistryTrustPolicies {\n      issuerUrl\n      subject\n      audience\n      groupGlobPatterns\n    }\n    internalRunners {\n      name\n      jobDispatcherType\n      jobDispatcherData {\n        key\n        value\n      }\n    }\n    mcpServerConfig {\n      enabledToolsets\n      enabledTools\n      readOnly\n    }\n    sensitiveFields\n  }\n}\n"
+    "text": "query AdminAreaConfigurationSettingsQuery {\n  config {\n    serverPort\n    tharsisApiUrl\n    tharsisUiUrl\n    tharsisSupportUrl\n    serviceDiscoveryHost\n    corsAllowedOrigins\n    tlsEnabled\n    httpRateLimit\n    jwtIssuerUrl\n    oidcInternalIdentityProviderClientID\n    cliLoginOIDCClientID\n    oauthProviders {\n      issuerUrl\n      clientId\n      usernameClaim\n      scope\n      externalIdClaim\n      emailLinking\n      allowAdminBootstrap\n    }\n    userSessionAccessTokenExpirationMinutes\n    userSessionRefreshTokenExpirationMinutes\n    userSessionMaxSessionsPerUser\n    maxGraphQlComplexity\n    moduleRegistryMaxUploadSize\n    asyncTaskTimeout\n    vcsRepositorySizeLimit\n    serviceAccountClientSecretMaxExpirationDays\n    terraformCliVersionConstraint\n    workspaceAssessmentIntervalHours\n    workspaceAssessmentRunLimit\n    jwtSigningKeyRotationPeriodDays\n    jwtSigningKeyDecommissionPeriodDays\n    aiEnabled\n    disableSensitiveVariableFeature\n    emailFooter\n    emailEphemeralRetentionDays\n    objectStorePluginType\n    rateLimitStorePluginType\n    signingKeyProviderPluginType\n    secretManagerPluginType\n    emailClientPluginType\n    adminLogTailStorePluginType\n    objectStorePluginData {\n      key\n      value\n    }\n    rateLimitStorePluginData {\n      key\n      value\n    }\n    signingKeyProviderPluginData {\n      key\n      value\n    }\n    secretManagerPluginData {\n      key\n      value\n    }\n    emailClientPluginData {\n      key\n      value\n    }\n    adminLogTailStorePluginData {\n      key\n      value\n    }\n    dbHost\n    dbName\n    dbSslMode\n    dbPort\n    dbMaxConnections\n    dbAutoMigrateEnabled\n    tlsCertFile\n    tlsKeyFile\n    adminUserEmail\n    userCredentialLoginEnabled\n    otelTraceEnabled\n    otelTraceType\n    otelTraceCollectorHost\n    otelTraceCollectorPort\n    federatedRegistryTrustPolicies {\n      issuerUrl\n      subject\n      audience\n      groupGlobPatterns\n    }\n    internalRunners {\n      name\n      jobDispatcherType\n      jobDispatcherData {\n        key\n        value\n      }\n    }\n    mcpServerConfig {\n      enabledToolsets\n      enabledTools\n      readOnly\n    }\n    sensitiveFields\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "2d6faf5b809b25179575325df0595329";
+(node as any).hash = "9cda92c3d1c07ecd86082b41fb57d6e0";
 
 export default node;

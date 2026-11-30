@@ -305,6 +305,7 @@ func TestCreateTopLevelGroup(t *testing.T) {
 			mockTransactions := db.NewMockTransactions(t)
 			mockActivityEventsDB := db.NewMockActivityEvents(t)
 			mockUsers := db.NewMockUsers(t)
+			mockAuditLogs := db.NewMockAuditLogs(t)
 
 			// IsAdminModeActivated fetches the latest user from the DB.
 			mockUsers.On("GetUserByID", mock.Anything, test.user.Metadata.ID).Return(test.user, nil).Maybe()
@@ -314,6 +315,7 @@ func TestCreateTopLevelGroup(t *testing.T) {
 				Transactions:   mockTransactions,
 				ActivityEvents: mockActivityEventsDB,
 				Users:          mockUsers,
+				AuditLogs:      mockAuditLogs,
 			}
 
 			caller := auth.NewUserCaller(test.user, nil, dbClient, nil, nil)
@@ -327,6 +329,9 @@ func TestCreateTopLevelGroup(t *testing.T) {
 
 			if test.expectErrorCode == "" {
 				mockGroups.On("CreateGroup", mock.Anything, &test.input).Return(&test.input, nil)
+
+				// A root group gets its audit log in its creation transaction.
+				mockAuditLogs.On("CreateAuditLog", mock.Anything, test.input.Metadata.ID).Return(&models.AuditLog{}, nil)
 
 				mockNamespaceMemberships.On("CreateNamespaceMembership", mock.Anything, createNamespaceMembershipInput).Return(nil, nil)
 
@@ -1139,6 +1144,13 @@ func TestMigrateGroup(t *testing.T) {
 		FullPath: testGroupOldPath,
 	}
 
+	// The same group as a root, which owns an open audit log.
+	testRootGroup := models.Group{
+		Metadata: models.ResourceMetadata{ID: testGroupID},
+		Name:     testGroupName,
+		FullPath: testGroupName,
+	}
+
 	newParentID := "new-parent-id"
 	newParentName := "new-parent-name"
 	newParentPath := "new-grandparent-name/" + newParentName
@@ -1175,14 +1187,21 @@ func TestMigrateGroup(t *testing.T) {
 		isGroupOwner             bool
 		isCallerDeployerOfParent bool
 		isCallerOwnerOfParent    bool
+		// expectAuditLogChange is the change the move makes to the group's audit logs, in the migration's
+		// transaction: auditLogOpened for a subgroup that becomes a root, auditLogClosed for a root moved under a
+		// group. Any other move, and any move that fails before its transaction, must not touch a log.
+		expectAuditLogChange auditLogChange
+		// auditLogErr fails the audit log change, which must fail the move.
+		auditLogErr error
 	}{
 		{
-			name:             "successful move to root",
-			inputGroup:       testGroup,
-			newParentID:      nil,
-			isUserAdmin:      true,
-			isGroupOwner:     true,
-			injectChildDepth: 4,
+			name:                 "successful move to root",
+			inputGroup:           testGroup,
+			newParentID:          nil,
+			isUserAdmin:          true,
+			isGroupOwner:         true,
+			injectChildDepth:     4,
+			expectAuditLogChange: auditLogOpened,
 			expectGroup: &models.Group{
 				Metadata: models.ResourceMetadata{ID: testGroupID},
 				Name:     testGroupName,
@@ -1200,12 +1219,76 @@ func TestMigrateGroup(t *testing.T) {
 			limit:                    5,
 			newParentChildren:        5,
 			injectChildDepth:         2, // new grandparent, new parent, nomad, two levels of descendants
+			// A subgroup moved under another group, in its tenant or another, keeps every log as it is.
 			expectGroup: &models.Group{
 				Metadata: models.ResourceMetadata{ID: testGroupID},
 				Name:     testGroupName,
 				ParentID: newParentID,
 				FullPath: newParentPath + "/" + testGroupName,
 			},
+		},
+		{
+			name:                     "successful move of a root under a group",
+			inputGroup:               testRootGroup,
+			newParentID:              &newParentID,
+			isGroupOwner:             true,
+			isCallerDeployerOfParent: true,
+			isCallerOwnerOfParent:    true,
+			limit:                    5,
+			newParentChildren:        5,
+			injectChildDepth:         2,
+			expectAuditLogChange:     auditLogClosed,
+			expectGroup: &models.Group{
+				Metadata: models.ResourceMetadata{ID: testGroupID},
+				Name:     testGroupName,
+				ParentID: newParentID,
+				FullPath: newParentPath + "/" + testGroupName,
+			},
+		},
+		{
+			// The log is closed before the limit checks, so the move stops before they run.
+			name:                     "a failure to close the root's audit log fails the move",
+			inputGroup:               testRootGroup,
+			newParentID:              &newParentID,
+			isGroupOwner:             true,
+			isCallerDeployerOfParent: true,
+			isCallerOwnerOfParent:    true,
+			injectChildDepth:         2,
+			expectAuditLogChange:     auditLogClosed,
+			auditLogErr:              errors.New("database unavailable", errors.WithErrorCode(errors.EInternal)),
+			expectGroup: &models.Group{
+				Metadata: models.ResourceMetadata{ID: testGroupID},
+				Name:     testGroupName,
+				ParentID: newParentID,
+				FullPath: newParentPath + "/" + testGroupName,
+			},
+			expectErrorCode: errors.EInternal,
+		},
+		{
+			name:                 "a failure to open the new root's audit log fails the move",
+			inputGroup:           testGroup,
+			newParentID:          nil,
+			isUserAdmin:          true,
+			isGroupOwner:         true,
+			injectChildDepth:     4,
+			expectAuditLogChange: auditLogOpened,
+			auditLogErr:          errors.New("database unavailable", errors.WithErrorCode(errors.EInternal)),
+			expectGroup: &models.Group{
+				Metadata: models.ResourceMetadata{ID: testGroupID},
+				Name:     testGroupName,
+				ParentID: "",
+				FullPath: testGroupName,
+			},
+			expectErrorCode: errors.EInternal,
+		},
+		{
+			name:             "a root can't be moved to the top level",
+			inputGroup:       testRootGroup,
+			newParentID:      nil,
+			isUserAdmin:      true,
+			isGroupOwner:     true,
+			injectChildDepth: -1,
+			expectErrorCode:  errors.EInvalid,
 		},
 		{
 			name:             "caller is not owner of group to be moved",
@@ -1429,12 +1512,27 @@ func TestMigrateGroup(t *testing.T) {
 
 			mockUsers.On("GetUserByID", mock.Anything, callerUser.Metadata.ID).Return(callerUser, nil).Maybe()
 
+			// A subgroup moved to the top level gets a new audit log; a root moved under a group closes its log.
+			// The mock fails the test on any call that isn't expected, and on an expected one that isn't made.
+			mockAuditLogs := db.NewMockAuditLogs(t)
+			switch test.expectAuditLogChange {
+			case auditLogOpened:
+				var created *models.AuditLog
+				if test.auditLogErr == nil {
+					created = &models.AuditLog{}
+				}
+				mockAuditLogs.On("CreateAuditLog", mock.Anything, test.inputGroup.Metadata.ID).Return(created, test.auditLogErr).Once()
+			case auditLogClosed:
+				mockAuditLogs.On("CloseAuditLog", mock.Anything, test.inputGroup.Metadata.ID).Return(test.auditLogErr).Once()
+			}
+
 			dbClient := db.Client{
 				Groups:         &mockGroups,
 				Transactions:   &mockTransactions,
 				ResourceLimits: mockResourceLimits,
 				Users:          mockUsers,
 				ActivityEvents: mockActivityEventsDB,
+				AuditLogs:      mockAuditLogs,
 			}
 
 			limiter := limits.NewLimitChecker(&dbClient)
@@ -1456,6 +1554,9 @@ func TestMigrateGroup(t *testing.T) {
 				test.inputGroup.Metadata.ID, test.newParentID)
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				if test.auditLogErr != nil {
+					mockTransactions.AssertNotCalled(t, "CommitTx", mock.Anything)
+				}
 			} else if err != nil {
 				t.Fatal(err)
 			} else {
@@ -1464,6 +1565,15 @@ func TestMigrateGroup(t *testing.T) {
 		})
 	}
 }
+
+// auditLogChange is a change a group migration makes to the group's audit logs.
+type auditLogChange int
+
+const (
+	auditLogUnchanged auditLogChange = iota
+	auditLogOpened
+	auditLogClosed
+)
 
 func TestGetDriftDetectionEnabledSetting(t *testing.T) {
 	group := models.Group{
@@ -1604,12 +1714,15 @@ func TestDeleteGroup(t *testing.T) {
 
 			mockTransactions := db.NewMockTransactions(t)
 			mockGroups := db.NewMockGroups(t)
+			mockAuditLogs := db.NewMockAuditLogs(t)
 
 			if test.authError == nil {
 				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockGroups.On("DeleteGroup", mock.Anything, group).Return(nil)
+				// Deleting a root closes its audit log in the same transaction.
+				mockAuditLogs.On("CloseAuditLog", mock.Anything, group.Metadata.ID).Return(nil)
 			}
 
 			logger, _ := logger.NewForTest()
@@ -1617,6 +1730,7 @@ func TestDeleteGroup(t *testing.T) {
 				dbClient: &db.Client{
 					Transactions: mockTransactions,
 					Groups:       mockGroups,
+					AuditLogs:    mockAuditLogs,
 				},
 				logger: logger,
 			}

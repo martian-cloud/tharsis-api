@@ -27,6 +27,7 @@ import GPGKeys from './keys/GPGKeys';
 import CleanupPolicies from '../namespace/cleanuppolicy/CleanupPolicies';
 import ProviderMirrors from '../namespace/providermirror/ProviderMirrors';
 import NamespaceActivity from '../namespace/activity/NamespaceActivity';
+import NamespaceAuditEvents from '../namespace/audit/NamespaceAuditEvents';
 import GroupNotificationPreference from '../notifications/GroupNotificationPreference';
 import TerraformModules from './terraformmodule/TerraformModules';
 import GroupPackages from './package/GroupPackages';
@@ -67,6 +68,7 @@ function GroupDetails(props: Props) {
             ...ProviderMirrorsFragment_namespace
             ...CleanupPoliciesFragment_namespace
             ...NamespaceActivityFragment_activity
+            ...NamespaceAuditEventsFragment_namespace
             ...GroupSettingsFragment_group
         }
     `, props.fragmentRef)
@@ -100,6 +102,7 @@ function GroupDetails(props: Props) {
                         <Routes>
                             <Route path={`${groupPath}/*`} element={<GroupDetailsIndex fragmentRef={data} />} />
                             <Route path={`${groupPath}/-/activity/*`} element={<NamespaceActivity fragmentRef={data} />} />
+                            <Route path={`${groupPath}/-/audit_events/*`} element={<NamespaceAuditEvents fragmentRef={data} />} />
                             <Route path={`${groupPath}/-/runs/*`} element={<GroupRuns fragmentRef={data} />} />
                             <Route path={`${groupPath}/-/managed_identities/*`} element={<ManagedIdentities fragmentRef={data} />} />
                             <Route path={`${groupPath}/-/runners/*`} element={<GroupRunners fragmentRef={data} />} />

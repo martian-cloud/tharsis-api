@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	log "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"google.golang.org/grpc"
 )
@@ -28,5 +29,7 @@ func RequestIDStream() grpc.StreamServerInterceptor {
 }
 
 func withRequestID(ctx context.Context) context.Context {
-	return log.WithRequestID(ctx, uuid.NewString())
+	requestID := uuid.NewString()
+	ctx = auth.WithRequestID(ctx, requestID)
+	return log.WithRequestID(ctx, requestID)
 }

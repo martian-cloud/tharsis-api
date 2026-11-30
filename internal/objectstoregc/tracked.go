@@ -29,7 +29,7 @@ func New(raw pkgobjectstore.ObjectStore, refs db.ObjectStoreRefs) pkgobjectstore
 	return &store{ObjectStore: raw, refs: refs}
 }
 
-func (t *store) UploadObject(ctx context.Context, key string, body io.Reader) error {
+func (t *store) UploadObject(ctx context.Context, key string, body io.Reader, opts ...pkgobjectstore.UploadOption) error {
 	availAt := time.Now().UTC().Add(pendingRefGracePeriod)
 	if err := t.refs.CreateRef(ctx, &db.CreateObjectStoreRefInput{
 		ObjectKey:   key,
@@ -38,5 +38,5 @@ func (t *store) UploadObject(ctx context.Context, key string, body io.Reader) er
 		return err
 	}
 
-	return t.ObjectStore.UploadObject(ctx, key, body)
+	return t.ObjectStore.UploadObject(ctx, key, body, opts...)
 }

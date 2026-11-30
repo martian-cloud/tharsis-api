@@ -12,7 +12,9 @@ import (
 type SigningKeyDecommissionEmail struct {
 	KeyID                    string
 	DecommissioningStartedAt time.Time
-	DeletionTime             time.Time
+	// DeletionTime is when the key is retired: its private key is deleted and tokens it signed stop verifying.
+	// The field keeps its name so queued emails still decode.
+	DeletionTime time.Time
 }
 
 // Type returns the type of email builder

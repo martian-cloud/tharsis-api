@@ -43,6 +43,36 @@ func (_m *MockNamespaces) GetNamespace(ctx context.Context, path string) (*Names
 	return r0, r1
 }
 
+// GetNamespaceLineage provides a mock function with given fields: ctx, path
+func (_m *MockNamespaces) GetNamespaceLineage(ctx context.Context, path string) ([]NamespaceRef, error) {
+	ret := _m.Called(ctx, path)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetNamespaceLineage")
+	}
+
+	var r0 []NamespaceRef
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, string) ([]NamespaceRef, error)); ok {
+		return rf(ctx, path)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, string) []NamespaceRef); ok {
+		r0 = rf(ctx, path)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]NamespaceRef)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = rf(ctx, path)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // GetNamespaces provides a mock function with given fields: ctx, input
 func (_m *MockNamespaces) GetNamespaces(ctx context.Context, input *GetNamespacesInput) (*NamespacesResult, error) {
 	ret := _m.Called(ctx, input)

@@ -27,6 +27,8 @@ var tharsisErrorToStatusCode = map[errors.CodeType]string{
 	errors.EServiceUnavailable: "SERVICE_UNAVAILABLE",
 	// Reported as an internal error so clients see no new code; the message says what was lost.
 	errors.EDataLoss: "INTERNAL_SERVER_ERROR",
+	// Reported as a bad request so clients see no new code.
+	errors.EOutOfRange: "BAD_REQUEST",
 }
 
 func getErrExtensions(queryError *grapherrors.QueryError) map[string]interface{} {

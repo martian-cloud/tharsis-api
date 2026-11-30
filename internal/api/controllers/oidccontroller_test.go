@@ -22,6 +22,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
@@ -41,7 +42,7 @@ const (
 
 func newTestOIDCController(
 	t *testing.T,
-	signingKeyManager auth.SigningKeyManager,
+	jwtKeyManager sign.JWTKeyManager,
 	userSessionManager auth.UserSessionManager,
 	oidcLoginClient OIDCLoginClient,
 ) *oidcController {
@@ -50,7 +51,7 @@ func newTestOIDCController(
 		context.Background(),
 		testLogger,
 		response.NewWriter(testLogger),
-		signingKeyManager,
+		jwtKeyManager,
 		userSessionManager,
 		auth.NewMockOpenIDConfigFetcher(t),
 		nil,
@@ -72,7 +73,7 @@ func TestNewOIDCController_CLILoginIDP(t *testing.T) {
 
 	newController := func(fetcher auth.OpenIDConfigFetcher, cliLoginIDP *config.IdpConfig) (Controller, error) {
 		return NewOIDCController(context.Background(), testLogger, response.NewWriter(testLogger),
-			auth.NewMockSigningKeyManager(t), auth.NewMockUserSessionManager(t), fetcher, cliLoginIDP,
+			sign.NewMockJWTKeyManager(t), auth.NewMockUserSessionManager(t), fetcher, cliLoginIDP,
 			testAPIURL, testUIURL, testClientID)
 	}
 
@@ -124,7 +125,7 @@ func cliAuthorizeQuery() url.Values {
 }
 
 func TestOIDCController_GetOpenIDConfig(t *testing.T) {
-	controller := newTestOIDCController(t, auth.NewMockSigningKeyManager(t), auth.NewMockUserSessionManager(t), nil)
+	controller := newTestOIDCController(t, sign.NewMockJWTKeyManager(t), auth.NewMockUserSessionManager(t), nil)
 
 	recorder := httptest.NewRecorder()
 	controller.GetOpenIDConfig(recorder, httptest.NewRequest(http.MethodGet, "/.well-known/openid-configuration", nil))
@@ -162,7 +163,7 @@ func TestOIDCController_Authorize_ExternalLogin(t *testing.T) {
 		Return("https://idp.example.com/authorize?client_id=idp")
 
 	// The login state needs no signing key: nothing is signed.
-	controller := newTestOIDCController(t, auth.NewMockSigningKeyManager(t), userSessionManager, oidcLoginClient)
+	controller := newTestOIDCController(t, sign.NewMockJWTKeyManager(t), userSessionManager, oidcLoginClient)
 
 	recorder := httptest.NewRecorder()
 	controller.Authorize(recorder, httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+cliAuthorizeQuery().Encode(), nil))
@@ -238,7 +239,7 @@ func TestOIDCController_Authorize_RejectsInvalidParameters(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			// Rejected before any cookie is set or the identity provider is involved.
-			controller := newTestOIDCController(t, auth.NewMockSigningKeyManager(t), auth.NewMockUserSessionManager(t), NewMockOIDCLoginClient(t))
+			controller := newTestOIDCController(t, sign.NewMockJWTKeyManager(t), auth.NewMockUserSessionManager(t), NewMockOIDCLoginClient(t))
 
 			query := cliAuthorizeQuery()
 			query.Set(test.param, test.value)
@@ -273,7 +274,7 @@ func TestOIDCController_FormEndpoints_IgnoreQueryParameters(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			// No credentials are checked: the request is rejected for missing body parameters.
 			router := chi.NewRouter()
-			newTestOIDCController(t, auth.NewMockSigningKeyManager(t), auth.NewMockUserSessionManager(t), nil).RegisterRoutes(router)
+			newTestOIDCController(t, sign.NewMockJWTKeyManager(t), auth.NewMockUserSessionManager(t), nil).RegisterRoutes(router)
 
 			req := httptest.NewRequest(http.MethodPost, test.path+"?"+test.query, strings.NewReader(test.body))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -290,7 +291,7 @@ func TestOIDCController_Authorize_NoExternalIDPRedirectsToUILogin(t *testing.T) 
 	userSessionManager.On("GetCurrentSession", mock.Anything).Return(nil, nil)
 	userSessionManager.On("GetUserSessionRefreshTokenCookieName").Return("tharsis_refresh_token")
 
-	controller := newTestOIDCController(t, auth.NewMockSigningKeyManager(t), userSessionManager, nil)
+	controller := newTestOIDCController(t, sign.NewMockJWTKeyManager(t), userSessionManager, nil)
 
 	recorder := httptest.NewRecorder()
 	controller.Authorize(recorder, httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+cliAuthorizeQuery().Encode(), nil))
@@ -303,7 +304,7 @@ func TestOIDCController_Authorize_NoExternalIDPRedirectsToUILogin(t *testing.T) 
 }
 
 func TestOIDCController_Callback_NoExternalIDP(t *testing.T) {
-	controller := newTestOIDCController(t, auth.NewMockSigningKeyManager(t), auth.NewMockUserSessionManager(t), nil)
+	controller := newTestOIDCController(t, sign.NewMockJWTKeyManager(t), auth.NewMockUserSessionManager(t), nil)
 
 	recorder := httptest.NewRecorder()
 	controller.Callback(recorder, httptest.NewRequest(http.MethodGet, oauthCallbackPath+"?state=s&code=c", nil))
@@ -616,7 +617,7 @@ func TestOIDCController_Callback(t *testing.T) {
 				}
 			}
 
-			controller := newTestOIDCController(t, auth.NewMockSigningKeyManager(t), userSessionManager, oidcLoginClient)
+			controller := newTestOIDCController(t, sign.NewMockJWTKeyManager(t), userSessionManager, oidcLoginClient)
 
 			reqCookieName := test.cookieName
 			if reqCookieName == "" {

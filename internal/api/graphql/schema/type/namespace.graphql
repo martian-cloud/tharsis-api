@@ -66,6 +66,41 @@ interface Namespace {
     targetTypes: [ActivityEventTargetType!]
     sort: ActivityEventSort
   ): ActivityEventConnection!
+  """
+  Audit events for this namespace and everything under it, newest first, from its root group's current audit log.
+  """
+  auditEvents(
+    first: Int
+    after: String
+    """
+    When the events occurred: [timeRangeStart, timeRangeEnd). The end defaults to now and the start to the
+    longest range before the end: 90 days for a group or workspace, and 30 days for every log. A longer range is
+    rejected, but any range in the past can be searched.
+    """
+    timeRangeStart: Time
+    timeRangeEnd: Time
+    "Values within each list are ORed, and the filters are ANDed."
+    actions: [String!]
+    "The acting principal: a user, service account, job or VCS provider, by its global ID, as an actor's principalId, or its TRN. A bare UUID is refused."
+    actorId: String
+    actorTypes: [ActorType!]
+    "Events whose action is on one of these resource types: its category, such as VARIABLE for variable.update."
+    resourceTypes: [AuditEventTargetType!]
+    results: [AuditEventOutcomeResult!]
+    "Only events made in admin mode."
+    adminModeOnly: Boolean
+    "Events with this resource as any of their targets, by its global ID, as a target's resourceId, or its TRN. A bare UUID is refused."
+    targetId: ID
+    "Events made in this request, by a request's id."
+    requestId: String
+    """
+    Events whose actor's client IP is this address or in this CIDR range, such as 203.0.113.0/24. Only system
+    admins with admin mode activated can use it. Events are never returned with their IP.
+    """
+    actorIp: String
+    "False for only the namespace's own events, without its descendants'. Null means true."
+    includeDescendants: Boolean
+  ): AuditEventConnection!
   terraformProviderMirrors(
     after: String
     before: String

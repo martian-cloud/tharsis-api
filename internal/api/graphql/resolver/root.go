@@ -1318,6 +1318,38 @@ func (r RootResolver) ActivityEvents(ctx context.Context,
 	return activityEventsQuery(ctx, args)
 }
 
+/* AuditEvents queries */
+
+// AuditEvents query returns a namespace's audit events, or every log's events for system admins
+func (r RootResolver) AuditEvents(ctx context.Context, args *AuditEventsQueryArgs) (*AuditEventConnectionResolver, error) {
+	return auditEventsQuery(ctx, args)
+}
+
+// AuditEventActions query returns every action in the audit event catalog
+func (r RootResolver) AuditEventActions() []string {
+	return auditEventActionsQuery()
+}
+
+// VerifyAuditEvent mutation checks on the server that an event is in its log's latest signed checkpoint
+func (r RootResolver) VerifyAuditEvent(ctx context.Context, args *struct{ Input VerifyAuditEventInput }) (*VerifyAuditEventPayloadResolver, error) {
+	response, err := verifyAuditEventMutation(ctx, &args.Input)
+	if err != nil {
+		return handleVerifyAuditEventMutationProblem(err, args.Input.ClientMutationID)
+	}
+	return response, nil
+}
+
+// DecryptAuditEventActorPii mutation decrypts the personal data recorded with an event's user actor
+func (r RootResolver) DecryptAuditEventActorPii(ctx context.Context, args *struct {
+	Input DecryptAuditEventActorPIIInput
+}) (*DecryptAuditEventActorPIIPayloadResolver, error) {
+	response, err := decryptAuditEventActorPIIMutation(ctx, &args.Input)
+	if err != nil {
+		return handleDecryptAuditEventActorPIIMutationProblem(err, args.Input.ClientMutationID)
+	}
+	return response, nil
+}
+
 /* VCSProvider queries and mutations */
 
 // ResetVCSProviderOAuthToken returns a new OAuth authorization code URL that can

@@ -15,6 +15,8 @@ import (
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
@@ -186,7 +188,7 @@ type service struct {
 	logger                  logger.Logger
 	dbClient                *db.Client
 	limitChecker            limits.LimitChecker
-	signingKeyManager       auth.SigningKeyManager
+	jwtKeyManager           sign.JWTKeyManager
 	openIDConfigFetcher     auth.OpenIDConfigFetcher
 	buildOIDCTokenVerifier  func(ctx context.Context, issuers []string, oidcConfigFetcher auth.OpenIDConfigFetcher) auth.OIDCTokenVerifier
 	secretMaxExpirationDays int
@@ -197,7 +199,7 @@ func NewService(
 	logger logger.Logger,
 	dbClient *db.Client,
 	limitChecker limits.LimitChecker,
-	signingKeyManager auth.SigningKeyManager,
+	jwtKeyManager sign.JWTKeyManager,
 	openIDConfigFetcher auth.OpenIDConfigFetcher,
 	secretMaxExpirationDays int,
 ) Service {
@@ -205,7 +207,7 @@ func NewService(
 		logger,
 		dbClient,
 		limitChecker,
-		signingKeyManager,
+		jwtKeyManager,
 		openIDConfigFetcher,
 		buildOIDCTokenVerifier,
 		secretMaxExpirationDays,
@@ -216,7 +218,7 @@ func newService(
 	logger logger.Logger,
 	dbClient *db.Client,
 	limitChecker limits.LimitChecker,
-	signingKeyManager auth.SigningKeyManager,
+	jwtKeyManager sign.JWTKeyManager,
 	openIDConfigFetcher auth.OpenIDConfigFetcher,
 	buildOIDCTokenVerifier func(ctx context.Context, issuers []string, oidcConfigFetcher auth.OpenIDConfigFetcher) auth.OIDCTokenVerifier,
 	secretMaxExpirationDays int,
@@ -225,7 +227,7 @@ func newService(
 		logger:                  logger,
 		dbClient:                dbClient,
 		limitChecker:            limitChecker,
-		signingKeyManager:       signingKeyManager,
+		jwtKeyManager:           jwtKeyManager,
 		openIDConfigFetcher:     openIDConfigFetcher,
 		buildOIDCTokenVerifier:  buildOIDCTokenVerifier,
 		secretMaxExpirationDays: secretMaxExpirationDays,
@@ -758,7 +760,7 @@ func (s *service) CreateOIDCToken(ctx context.Context, input *CreateOIDCTokenInp
 			mismatchesFound = append(mismatchesFound, err.Error())
 		} else {
 			// The input token satisfied this trust policy, so the service account token creation succeeded.
-			return s.generateToken(ctx, serviceAccount, GrantTypeOIDCRelyingParty)
+			return s.generateToken(ctx, serviceAccount, GrantTypeOIDCRelyingParty, trustPolicy.Issuer)
 		}
 	}
 
@@ -805,7 +807,7 @@ func (s *service) CreateClientCredentialsToken(ctx context.Context, input *Creat
 		return nil, errFailedCreateClientCredentialsToken
 	}
 
-	return s.generateToken(ctx, serviceAccount, GrantTypeClientCredentials)
+	return s.generateToken(ctx, serviceAccount, GrantTypeClientCredentials, "")
 }
 
 func (s *service) ResetClientCredentials(ctx context.Context, input *ResetClientCredentialsInput) (*Response, error) {
@@ -858,10 +860,22 @@ func (s *service) ResetClientCredentials(ctx context.Context, input *ResetClient
 	}, nil
 }
 
-// generateToken creates a service account token for the given service account
-func (s *service) generateToken(ctx context.Context, serviceAccount *models.ServiceAccount, grantType string) (*CreateTokenResponse, error) {
+// loginMethods maps a grant type to the login method its audit event records.
+var loginMethods = map[string]audit.ServiceAccountLoginMethod{
+	GrantTypeOIDCRelyingParty:  audit.ServiceAccountLoginMethodOIDCFederated,
+	GrantTypeClientCredentials: audit.ServiceAccountLoginMethodClientCredentials,
+}
+
+// generateToken creates a service account token for the given service account and records the login in the
+// audit log. issuer is the matched trust policy's issuer for an OIDC login, and empty for client credentials.
+// The token is returned only once the audit event is committed, so a login that can't be audited fails. A login
+// changes no state, so the event's single insert needs no transaction.
+func (s *service) generateToken(ctx context.Context, serviceAccount *models.ServiceAccount, grantType string, issuer string) (*CreateTokenResponse, error) {
+	ctx, span := tracer.Start(ctx, "svc.generateToken")
+	defer span.End()
+
 	expiration := time.Now().Add(serviceAccountLoginDuration)
-	token, err := s.signingKeyManager.GenerateToken(ctx, &auth.TokenInput{
+	token, err := s.jwtKeyManager.GenerateToken(ctx, &sign.TokenInput{
 		Expiration: &expiration,
 		Subject:    serviceAccount.GetResourcePath(),
 		Claims: map[string]string{
@@ -874,6 +888,12 @@ func (s *service) generateToken(ctx context.Context, serviceAccount *models.Serv
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	if err = audit.CreateAuditEvent(ctx, s.dbClient,
+		audit.ServiceAccountLogin(serviceAccount, loginMethods[grantType], issuer, expiration),
+	); err != nil {
+		return nil, errors.Wrap(err, "failed to record service account login", errors.WithSpan(span))
 	}
 
 	return &CreateTokenResponse{

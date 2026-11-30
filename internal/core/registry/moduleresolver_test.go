@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	db "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -613,31 +613,31 @@ func TestFederatedTharsisRegistrySource_ResolveSemanticVersion(t *testing.T) {
 	testCases := []struct {
 		name                     string
 		wantVersion              *string
-		tokenGeneratorSetup      func(*auth.MockSigningKeyManager)
+		tokenGeneratorSetup      func(*sign.MockJWTKeyManager)
 		expectedVersion          string
 		expectErrorMessage       string
 		includeModulePrereleases bool
 	}{
 		{
 			name: "get latest version",
-			tokenGeneratorSetup: func(mockSigningKeyManager *auth.MockSigningKeyManager) {
-				mockSigningKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte("test-token"), nil)
+			tokenGeneratorSetup: func(mockJWTKeyManager *sign.MockJWTKeyManager) {
+				mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte("test-token"), nil)
 			},
 			expectedVersion: "1.0.0",
 		},
 		{
 			name:        "get specific version",
 			wantVersion: ptr.String("0.9.0"),
-			tokenGeneratorSetup: func(mockSigningKeyManager *auth.MockSigningKeyManager) {
-				mockSigningKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte("test-token"), nil)
+			tokenGeneratorSetup: func(mockJWTKeyManager *sign.MockJWTKeyManager) {
+				mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte("test-token"), nil)
 			},
 			expectedVersion: "0.9.0",
 		},
 		{
 			name:        "token generation error",
 			wantVersion: nil,
-			tokenGeneratorSetup: func(mockSigningKeyManager *auth.MockSigningKeyManager) {
-				mockSigningKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return(nil, errors.New("token generation error"))
+			tokenGeneratorSetup: func(mockJWTKeyManager *sign.MockJWTKeyManager) {
+				mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return(nil, errors.New("token generation error"))
 			},
 			expectedVersion:    "",
 			expectErrorMessage: "token generation error",
@@ -647,10 +647,10 @@ func TestFederatedTharsisRegistrySource_ResolveSemanticVersion(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			// Create mock identity provider
-			mockSigningKeyManager := auth.NewMockSigningKeyManager(t)
+			mockJWTKeyManager := sign.NewMockJWTKeyManager(t)
 
 			// Setup mocks
-			tc.tokenGeneratorSetup(mockSigningKeyManager)
+			tc.tokenGeneratorSetup(mockJWTKeyManager)
 
 			// Create the federatedTharsisRegistrySource
 			source := &federatedTharsisRegistrySource{
@@ -666,7 +666,7 @@ func TestFederatedTharsisRegistrySource_ResolveSemanticVersion(t *testing.T) {
 				federatedRegistry: &models.FederatedRegistry{
 					Hostname: "registry.example.com",
 				},
-				identityProvider: mockSigningKeyManager,
+				identityProvider: mockJWTKeyManager,
 			}
 
 			// Call the method

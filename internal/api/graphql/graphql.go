@@ -102,6 +102,7 @@ func NewGraphQL(
 
 	loaderCollection := loader.NewCollection()
 	resolver.RegisterGroupLoader(loaderCollection)
+	resolver.RegisterAuditLogLoader(loaderCollection)
 	resolver.RegisterWorkspaceLoader(loaderCollection)
 	resolver.RegisterWorkspaceAssessmentLoader(loaderCollection)
 	resolver.RegisterWorkspaceRoleBindingByWorkspaceIDLoader(loaderCollection)

@@ -1,4 +1,4 @@
-import { Environment, Network, Observable, RecordSource, RequestParameters, Store, Variables } from 'relay-runtime';
+import { Environment, Network, Observable, RecordSource, RelayFieldLogger, RequestParameters, Store, Variables } from 'relay-runtime';
 import { createClient } from 'graphql-ws';
 import AuthenticationService from './auth/AuthenticationService';
 import cfg from './common/config';
@@ -11,6 +11,15 @@ const RETRY_JITTER_MS = 1000; // random jitter added to each delay to avoid thun
 // Keep the socket open for a while after the last subscription ends, so navigating
 // away from a run and back reuses the connection instead of reconnecting.
 const LAZY_CLOSE_TIMEOUT_MS = 60 * 1000;
+
+// relayFieldLogger reports, in development, each field Relay couldn't read as its query asked. The usual case is
+// missing data: a component read a record or field that isn't in the store, which Relay renders as undefined even
+// where the generated type says the field can't be. The event names the fragment or query and the path of the field.
+const relayFieldLogger: RelayFieldLogger = event => {
+    if (process.env.NODE_ENV === 'development') {
+        console.warn(`Relay: ${event.kind} in ${event.owner} at ${event.fieldPath}`, event);
+    }
+};
 
 const environment = (fetchGraphQL: (query: string, variables?: object) => Promise<any>, authService: AuthenticationService) => {
     let pongTimer: ReturnType<typeof setTimeout> | undefined;
@@ -86,6 +95,7 @@ const environment = (fetchGraphQL: (query: string, variables?: object) => Promis
             },
             subscribe),
         store: new Store(new RecordSource()),
+        relayFieldLogger,
         UNSTABLE_defaultRenderPolicy: 'full',
     });
 }

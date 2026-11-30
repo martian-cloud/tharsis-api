@@ -45,6 +45,7 @@ var tharsisErrorToStatusCode = map[te.CodeType]int{
 	te.ETooLarge:           http.StatusRequestEntityTooLarge,
 	te.EServiceUnavailable: http.StatusServiceUnavailable,
 	te.EDataLoss:           http.StatusInternalServerError,
+	te.EOutOfRange:         http.StatusBadRequest,
 }
 
 // NewWriter creates an instance of Writer

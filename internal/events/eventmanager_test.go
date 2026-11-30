@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -263,4 +264,56 @@ func containsEvent(events []db.Event, event db.Event) bool {
 		}
 	}
 	return false
+}
+
+func TestFullSubscriberDoesNotBlockOthers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	eventChan := make(chan db.Event)
+	errorChan := make(chan error)
+
+	client := db.Client{
+		Events: createMockEvents(eventChan, errorChan),
+	}
+
+	testLogger, _ := logger.NewForTest()
+	manager := NewEventManager(&client, testLogger)
+	manager.Start(ctx)
+
+	// The slow subscriber never reads until its buffer has overflowed.
+	slow := manager.Subscribe([]Subscription{{Type: JobSubscription}})
+	other := manager.Subscribe([]Subscription{{Type: RunSubscription}})
+
+	for i := 0; i < subscriberBufferSize+10; i++ {
+		eventChan <- db.Event{Table: "jobs", Action: "UPDATE", ID: fmt.Sprint(i)}
+	}
+
+	// The dispatcher must still deliver to the other subscriber.
+	eventChan <- db.Event{Table: "runs", Action: "UPDATE", ID: "run-1"}
+	event, err := other.GetEvent(ctx)
+	if err != nil {
+		t.Fatalf("Unexpected error %v", err)
+	}
+	assert.Equal(t, "run-1", event.ID)
+
+	// The slow subscriber gets every buffered event plus one lag error, and stays subscribed.
+	events, lagged := 0, 0
+	for events+lagged < subscriberBufferSize+1 {
+		_, err := slow.GetEvent(ctx)
+		switch {
+		case err == nil:
+			events++
+		case errors.Is(err, ErrSubscriberLagged):
+			lagged++
+		default:
+			t.Fatalf("Unexpected error %v", err)
+		}
+	}
+	assert.Equal(t, subscriberBufferSize, events)
+	assert.Equal(t, 1, lagged)
+
+	manager.lock.RLock()
+	assert.Len(t, manager.subscribers, 2)
+	manager.lock.RUnlock()
 }

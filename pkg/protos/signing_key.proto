@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package martiancloud.tharsis.api.signing_key;
+
+option go_package = "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/protos/gen";
+
+import "metadata.proto";
+import "google/protobuf/timestamp.proto";
+
+// SigningKeys service handles the API's asymmetric signing keys.
+service SigningKeys {
+  // RotateSigningKey replaces the active key of a usage with a new key at once and returns the new key. The old
+  // key is retired, and its private key deleted, once the decommission period passes. Only admins with admin mode
+  // activated can call it.
+  rpc RotateSigningKey(RotateSigningKeyRequest) returns (SigningKey) {};
+}
+
+// SigningKeyUsage is what a signing key signs.
+enum SigningKeyUsage {
+  SIGNING_KEY_USAGE_UNSPECIFIED = 0;
+  // SIGNING_KEY_USAGE_JWS keys sign the API's JWTs. Tokens the old key signed keep verifying until it is retired;
+  // tokens that outlive that, such as SCIM tokens, must then be reissued.
+  SIGNING_KEY_USAGE_JWS = 1;
+  // SIGNING_KEY_USAGE_AUDIT_CHECKPOINT keys sign audit log checkpoints.
+  SIGNING_KEY_USAGE_AUDIT_CHECKPOINT = 2;
+}
+
+// SigningKeyStatus is where a signing key is in its lifecycle.
+enum SigningKeyStatus {
+  SIGNING_KEY_STATUS_UNSPECIFIED     = 0;
+  SIGNING_KEY_STATUS_CREATING        = 1;
+  SIGNING_KEY_STATUS_ACTIVE          = 2;
+  SIGNING_KEY_STATUS_DECOMMISSIONING = 3;
+  SIGNING_KEY_STATUS_DECOMMISSIONED  = 4;
+}
+
+// RotateSigningKeyRequest is the request for rotating a signing key.
+message RotateSigningKeyRequest {
+  SigningKeyUsage key_usage = 1;
+}
+
+// SigningKey is an asymmetric signing key.
+message SigningKey {
+  metadata.ResourceMetadata metadata     = 1;
+  SigningKeyUsage           key_usage    = 2;
+  SigningKeyStatus          status       = 3;
+  google.protobuf.Timestamp activated_at = 4;
+}

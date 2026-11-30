@@ -13,6 +13,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/middleware"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/job"
@@ -26,7 +27,7 @@ const defaultLogReadLimit = 1024 * 1024 // 1 MiB
 type jobController struct {
 	respWriter        response.Writer
 	jwtAuthMiddleware middleware.Handler
-	signingKeyManager auth.SigningKeyManager
+	jwtKeyManager     sign.JWTKeyManager
 	logger            logger.Logger
 	jobService        job.Service
 	runService        run.Service
@@ -37,11 +38,11 @@ func NewJobController(
 	logger logger.Logger,
 	respWriter response.Writer,
 	jwtAuthMiddleware middleware.Handler,
-	signingKeyManager auth.SigningKeyManager,
+	jwtKeyManager sign.JWTKeyManager,
 	jobService job.Service,
 	runService run.Service,
 ) Controller {
-	return &jobController{respWriter, jwtAuthMiddleware, signingKeyManager, logger, jobService, runService}
+	return &jobController{respWriter, jwtAuthMiddleware, jwtKeyManager, logger, jobService, runService}
 }
 
 // RegisterRoutes adds health routes to the router
@@ -142,7 +143,7 @@ func (c *jobController) writeJobLogs(w http.ResponseWriter, r *http.Request, job
 }
 
 func (c *jobController) verifyLogToken(ctx context.Context, token string, subject string) error {
-	if _, err := c.signingKeyManager.VerifyToken(ctx, token, jwt.WithSubject(subject)); err != nil {
+	if _, err := c.jwtKeyManager.VerifyToken(ctx, token, jwt.WithSubject(subject)); err != nil {
 		return fmt.Errorf("log token is invalid: %w", err)
 	}
 

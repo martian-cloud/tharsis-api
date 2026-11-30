@@ -136,6 +136,17 @@ func (r *NamespaceResolver) ActivityEvents(ctx context.Context,
 	return nil, r.invalidNamespaceType()
 }
 
+// AuditEvents resolver
+func (r *NamespaceResolver) AuditEvents(ctx context.Context, args *AuditEventConnectionQueryArgs) (*AuditEventConnectionResolver, error) {
+	switch v := r.result.(type) {
+	case *GroupResolver:
+		return v.AuditEvents(ctx, args)
+	case *WorkspaceResolver:
+		return v.AuditEvents(ctx, args)
+	}
+	return nil, r.invalidNamespaceType()
+}
+
 // TerraformProviderMirrors resolver
 func (r *NamespaceResolver) TerraformProviderMirrors(ctx context.Context,
 	args *TerraformProviderVersionMirrorConnectionQueryArgs,

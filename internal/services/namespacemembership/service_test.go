@@ -2,6 +2,7 @@ package namespacemembership
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/aws/smithy-go/ptr"
@@ -332,7 +333,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 		{
 			name: "update namespace membership by reducing role from owner to deployer",
 			input: &models.NamespaceMembership{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"},
 				Namespace: models.MembershipNamespace{
 					Path: "ns1",
 				},
@@ -340,7 +341,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 				UserID: ptr.String("user1"),
 			},
 			current: &models.NamespaceMembership{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"},
 				Namespace: models.MembershipNamespace{
 					Path: "ns1",
 				},
@@ -348,7 +349,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 				UserID: ptr.String("user1"),
 			},
 			namespaceMemberships: []models.NamespaceMembership{
-				{Metadata: models.ResourceMetadata{ID: "1"}, RoleID: models.OwnerRoleID.String()},
+				{Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"}, RoleID: models.OwnerRoleID.String()},
 				{Metadata: models.ResourceMetadata{ID: "2"}, RoleID: models.OwnerRoleID.String()},
 			},
 			hasOwnerRole: true,
@@ -356,7 +357,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 		{
 			name: "update namespace membership by reducing role from owner to deployer in nested group",
 			input: &models.NamespaceMembership{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"},
 				Namespace: models.MembershipNamespace{
 					Path: "ns1/ns11",
 				},
@@ -364,7 +365,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 				UserID: ptr.String("user1"),
 			},
 			current: &models.NamespaceMembership{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"},
 				Namespace: models.MembershipNamespace{
 					Path: "ns1/ns11",
 				},
@@ -376,7 +377,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 		{
 			name: "should not be able to update namespace membership because only one owner exists",
 			input: &models.NamespaceMembership{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"},
 				Namespace: models.MembershipNamespace{
 					Path: "ns1",
 				},
@@ -384,7 +385,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 				UserID: ptr.String("user1"),
 			},
 			current: &models.NamespaceMembership{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"},
 				Namespace: models.MembershipNamespace{
 					Path: "ns1",
 				},
@@ -392,7 +393,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 				UserID: ptr.String("user1"),
 			},
 			namespaceMemberships: []models.NamespaceMembership{
-				{Metadata: models.ResourceMetadata{ID: "1"}, RoleID: models.OwnerRoleID.String()},
+				{Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"}, RoleID: models.OwnerRoleID.String()},
 			},
 			hasOwnerRole:    true,
 			expectErrorCode: errors.EInvalid,
@@ -400,7 +401,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 		{
 			name: "current namespace membership not found",
 			input: &models.NamespaceMembership{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"},
 				Namespace: models.MembershipNamespace{
 					Path: "ns1",
 				},
@@ -413,7 +414,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 		{
 			name: "should not be able to update namespace membership because caller doesn't have owner role",
 			input: &models.NamespaceMembership{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"},
 				Namespace: models.MembershipNamespace{
 					Path: "ns1",
 				},
@@ -476,13 +477,36 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 			mockTransactions.Test(t)
 			// The mocks are enabled by the above function.
 
+			mockNamespaces := db.NewMockNamespaces(t)
+			mockAuditOutbox := db.NewMockAuditEventOutbox(t)
+
 			dbClient := db.Client{
 				NamespaceMemberships: &mockNamespaceMemberships,
 				Transactions:         &mockTransactions,
 				Roles:                &mockRoles,
+				Namespaces:           mockNamespaces,
+				AuditEventOutbox:     mockAuditOutbox,
 			}
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+			if test.expectErrorCode == "" {
+				// The audit event is written in the transaction, stamped with the namespace's root group.
+				lineage := []db.NamespaceRef{{ID: "ns-root", Path: "ns1", GroupID: ptr.String("0193a1b2-0000-7000-8000-000000000001")}}
+				if test.input.Namespace.Path == "ns1/ns11" {
+					lineage = append(lineage, db.NamespaceRef{ID: "ns-sub", Path: "ns1/ns11", GroupID: ptr.String("0193a1b2-0000-7000-8000-000000000011")})
+				}
+				mockNamespaces.On("GetNamespaceLineage", mock.Anything, test.input.Namespace.Path).Return(lineage, nil)
+
+				mockAuditOutbox.On("CreateOutboxEvent", mock.Anything, mock.MatchedBy(func(event *db.AuditOutboxEvent) bool {
+					return strings.Contains(string(event.Payload), `"action":"namespace_membership.update"`) &&
+						event.RootGroupID != nil && *event.RootGroupID == "0193a1b2-0000-7000-8000-000000000001" &&
+						strings.Contains(string(event.Payload), `"previous_role_id":"`+test.current.RoleID+`"`) &&
+						strings.Contains(string(event.Payload), `"role_id":"`+test.input.RoleID+`"`)
+				})).Return(&db.AuditOutboxEvent{}, nil)
+			}
+
+			// The transaction's caller is a concrete type the audit log can record. A system caller writes no
+			// activity event, as the mock caller didn't before.
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 

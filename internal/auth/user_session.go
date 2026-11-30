@@ -19,6 +19,7 @@ import (
 	"github.com/aws/smithy-go/ptr"
 	"github.com/google/uuid"
 	"github.com/lestrrat-go/jwx/v2/jwt"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -132,7 +133,7 @@ type UserSessionManager interface {
 // userSessionManager implements the UserSessionManager interface
 type userSessionManager struct {
 	dbClient                      *db.Client
-	signingKeyManager             SigningKeyManager
+	jwtKeyManager                 sign.JWTKeyManager
 	authenticator                 Authenticator
 	logger                        logger.Logger
 	accessTokenExpirationMinutes  time.Duration
@@ -146,7 +147,7 @@ type userSessionManager struct {
 // NewUserSessionManager creates a new UserSessionManager instance
 func NewUserSessionManager(
 	dbClient *db.Client,
-	signingKeyManager SigningKeyManager,
+	jwtKeyManager sign.JWTKeyManager,
 	authenticator Authenticator,
 	logger logger.Logger,
 	accessTokenExpirationMinutes int,
@@ -163,7 +164,7 @@ func NewUserSessionManager(
 
 	return &userSessionManager{
 		dbClient:                      dbClient,
-		signingKeyManager:             signingKeyManager,
+		jwtKeyManager:                 jwtKeyManager,
 		authenticator:                 authenticator,
 		logger:                        logger,
 		accessTokenExpirationMinutes:  time.Duration(accessTokenExpirationMinutes) * time.Minute,
@@ -469,7 +470,7 @@ func (u *userSessionManager) CreateSession(ctx context.Context, input *CreateSes
 // RefreshSession validates a refresh token and returns new tokens
 func (u *userSessionManager) RefreshSession(ctx context.Context, refreshToken string) (*RefreshSessionResponse, error) {
 	// Decode and validate the jwt refresh token
-	verifyOutput, err := u.signingKeyManager.VerifyToken(ctx, refreshToken)
+	verifyOutput, err := u.jwtKeyManager.VerifyToken(ctx, refreshToken)
 	if err != nil {
 		return nil, errors.Wrap(err, "refresh token is invalid", errors.WithErrorCode(errors.EUnauthorized))
 	}
@@ -542,7 +543,7 @@ func (u *userSessionManager) InvalidateSession(ctx context.Context, accessToken,
 
 	// Check refresh token first if it's provided
 	if refreshToken != "" {
-		verifyOutput, err := u.signingKeyManager.VerifyToken(ctx, refreshToken)
+		verifyOutput, err := u.jwtKeyManager.VerifyToken(ctx, refreshToken)
 		if err != nil {
 			// Check if the returned error is because the token is expired
 			if goerrors.Is(err, jwt.ErrTokenExpired()) {
@@ -560,7 +561,7 @@ func (u *userSessionManager) InvalidateSession(ctx context.Context, accessToken,
 		sessionID = verifyOutput.PrivateClaims[SessionIDClaim]
 	} else if accessToken != "" {
 		// Decode and validate the jwt access token
-		verifyOutput, err := u.signingKeyManager.VerifyToken(ctx, accessToken)
+		verifyOutput, err := u.jwtKeyManager.VerifyToken(ctx, accessToken)
 		if err != nil {
 			return errors.New("failed to verify access token", errors.WithErrorCode(errors.EUnauthorized))
 		}
@@ -604,7 +605,7 @@ func (u *userSessionManager) InvalidateSession(ctx context.Context, accessToken,
 // VerifyCSRFToken verifies that the CSRF token is valid and matches the specified session ID
 func (u *userSessionManager) VerifyCSRFToken(ctx context.Context, requestSessionID string, csrfToken string) error {
 	// Decode and validate the jwt access token
-	verifyOutput, err := u.signingKeyManager.VerifyToken(ctx, csrfToken)
+	verifyOutput, err := u.jwtKeyManager.VerifyToken(ctx, csrfToken)
 	if err != nil {
 		return errors.New("csrf token is invalid %v", err, errors.WithErrorCode(errors.EUnauthorized))
 	}
@@ -744,7 +745,7 @@ func (u *userSessionManager) cleanupOldSessions(ctx context.Context, userID stri
 
 // generateCSRFToken creates a CSRF token
 func (u *userSessionManager) generateCSRFToken(ctx context.Context, session *models.UserSession) (string, error) {
-	token, err := u.signingKeyManager.GenerateToken(ctx, &TokenInput{
+	token, err := u.jwtKeyManager.GenerateToken(ctx, &sign.TokenInput{
 		Expiration: &session.Expiration,
 		Subject:    gid.ToGlobalID(types.UserModelType, session.UserID),
 		Audience:   tokenAudience,
@@ -768,7 +769,7 @@ func (u *userSessionManager) generateAccessToken(ctx context.Context, session *m
 	if session.Expiration.Before(expiration) {
 		expiration = session.Expiration.UTC()
 	}
-	token, err := u.signingKeyManager.GenerateToken(ctx, &TokenInput{
+	token, err := u.jwtKeyManager.GenerateToken(ctx, &sign.TokenInput{
 		Expiration: &expiration,
 		Subject:    gid.ToGlobalID(types.UserModelType, session.UserID),
 		Audience:   tokenAudience,
@@ -792,7 +793,7 @@ func expiresIn(expiration time.Time) int {
 
 // generateRefreshToken creates a long-lived refresh token
 func (u *userSessionManager) generateRefreshToken(ctx context.Context, session *models.UserSession) (string, error) {
-	token, err := u.signingKeyManager.GenerateToken(ctx, &TokenInput{
+	token, err := u.jwtKeyManager.GenerateToken(ctx, &sign.TokenInput{
 		Expiration: &session.Expiration,
 		JwtID:      session.RefreshTokenID,
 		Subject:    gid.ToGlobalID(types.UserModelType, session.UserID),

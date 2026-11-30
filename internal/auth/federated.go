@@ -9,6 +9,7 @@ import (
 	"github.com/lestrrat-go/jwx/v2/jwt"
 	"github.com/ryanuber/go-glob"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
@@ -50,7 +51,7 @@ func NewFederatedRegistryAuth(
 
 // Use checks if the token is a federated registry token and if the issuer is trusted
 func (f *FederatedRegistryAuth) Use(token jwt.Token) bool {
-	if tokenTypeClaim, ok := getPrivateClaim("type", token); ok && tokenTypeClaim == FederatedRegistryTokenType {
+	if tokenTypeClaim, ok := sign.GetPrivateClaim("type", token); ok && tokenTypeClaim == FederatedRegistryTokenType {
 		// Check issuer
 		issuer := token.Issuer()
 		for _, policy := range f.trustPolicies {

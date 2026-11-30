@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<5d71d91c0391f503c3c6fd02922d43d7>>
+ * @generated SignedSource<<037ec72031dd5c650c17cbfca51b51da>>
  * @lightSyntaxTransform
  */
 
@@ -17,7 +17,7 @@ export type WorkspaceDetailsFragment_workspace$data = {
   readonly workspaceVcsProviderLink: {
     readonly id: string;
   } | null | undefined;
-  readonly " $fragmentSpreads": FragmentRefs<"AssignedManagedIdentityListFragment_workspace" | "AssignedPolicyListFragment_workspace" | "CleanupPoliciesFragment_namespace" | "ConfigurationVersionDetailsFragment_workspace" | "NamespaceActivityFragment_activity" | "NamespaceMembershipsFragment_memberships" | "ProviderMirrorsFragment_namespace" | "RunsFragment_runs" | "StateVersionsFragment_stateVersions" | "VCSEventsFragment_vcsEvents" | "VariablesFragment_variables" | "WorkspaceDetailsIndexFragment_workspace" | "WorkspaceRoleBindingFragment_workspace" | "WorkspaceSettingsFragment_workspace">;
+  readonly " $fragmentSpreads": FragmentRefs<"AssignedManagedIdentityListFragment_workspace" | "AssignedPolicyListFragment_workspace" | "CleanupPoliciesFragment_namespace" | "ConfigurationVersionDetailsFragment_workspace" | "NamespaceActivityFragment_activity" | "NamespaceAuditEventsFragment_namespace" | "NamespaceMembershipsFragment_memberships" | "ProviderMirrorsFragment_namespace" | "RunsFragment_runs" | "StateVersionsFragment_stateVersions" | "VCSEventsFragment_vcsEvents" | "VariablesFragment_variables" | "WorkspaceDetailsIndexFragment_workspace" | "WorkspaceRoleBindingFragment_workspace" | "WorkspaceSettingsFragment_workspace">;
   readonly " $fragmentType": "WorkspaceDetailsFragment_workspace";
 };
 export type WorkspaceDetailsFragment_workspace$key = {
@@ -131,6 +131,11 @@ return {
     {
       "args": null,
       "kind": "FragmentSpread",
+      "name": "NamespaceAuditEventsFragment_namespace"
+    },
+    {
+      "args": null,
+      "kind": "FragmentSpread",
       "name": "ProviderMirrorsFragment_namespace"
     },
     {
@@ -149,6 +154,6 @@ return {
 };
 })();
 
-(node as any).hash = "647e283335154b8da266514b5ee1719a";
+(node as any).hash = "af3873d835182b6be4f6df744d004ac3";
 
 export default node;

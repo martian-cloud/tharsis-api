@@ -78,7 +78,8 @@ type asymSigningKeys struct {
 	dbClient *Client
 }
 
-var asymSigningKeysFieldList = append(metadataFieldList, "public_key", "pub_key_id", "plugin_data", "plugin_type", "status")
+var asymSigningKeysFieldList = append(metadataFieldList, "public_key", "pub_key_id", "plugin_data", "plugin_type", "status",
+	"key_usage", "activated_at", "decommissioning_at", "decommissioned_at")
 
 // NewAsymSigningKeys returns an instance of the AsymSigningKeys interface
 func NewAsymSigningKeys(dbClient *Client) AsymSigningKeys {
@@ -176,6 +177,10 @@ func (a *asymSigningKeys) CreateAsymSigningKey(ctx context.Context, asymSigningK
 	ctx, span := tracer.Start(ctx, "db.CreateAsymSigningKey")
 	defer span.End()
 
+	if asymSigningKey.KeyUsage == "" {
+		return nil, errors.New("signing key usage is required", errors.WithErrorCode(errors.EInvalid), errors.WithSpan(span))
+	}
+
 	timestamp := currentTime()
 
 	sql, args, err := toSQLWithTag("asymsigningkey.CreateAsymSigningKey", dialect.From("asym_signing_keys").
@@ -183,15 +188,19 @@ func (a *asymSigningKeys) CreateAsymSigningKey(ctx context.Context, asymSigningK
 		With("asym_signing_keys",
 			dialect.Insert("asym_signing_keys").Rows(
 				goqu.Record{
-					"id":          newResourceID(),
-					"version":     initialResourceVersion,
-					"created_at":  timestamp,
-					"updated_at":  timestamp,
-					"public_key":  asymSigningKey.PublicKey,
-					"pub_key_id":  asymSigningKey.PubKeyID,
-					"plugin_data": asymSigningKey.PluginData,
-					"plugin_type": asymSigningKey.PluginType,
-					"status":      asymSigningKey.Status,
+					"id":                 newResourceID(),
+					"version":            initialResourceVersion,
+					"created_at":         timestamp,
+					"updated_at":         timestamp,
+					"public_key":         asymSigningKey.PublicKey,
+					"pub_key_id":         asymSigningKey.PubKeyID,
+					"plugin_data":        asymSigningKey.PluginData,
+					"plugin_type":        asymSigningKey.PluginType,
+					"status":             asymSigningKey.Status,
+					"key_usage":          asymSigningKey.KeyUsage,
+					"activated_at":       asymSigningKey.ActivatedAt,
+					"decommissioning_at": asymSigningKey.DecommissioningAt,
+					"decommissioned_at":  asymSigningKey.DecommissionedAt,
 				}).Returning("*"),
 		).Select(a.getSelectFields()...))
 	if err != nil {
@@ -200,6 +209,12 @@ func (a *asymSigningKeys) CreateAsymSigningKey(ctx context.Context, asymSigningK
 
 	createdAsymSigningKey, err := scanAsymSigningKey(a.dbClient.getConnection(ctx).QueryRow(ctx, sql, args...))
 	if err != nil {
+		// Only one key per usage may be creating (or active) at a time, so a unique violation means another
+		// instance is already creating this usage's key. Callers wait for it to become active.
+		if pgErr := asPgError(err); pgErr != nil && isUniqueViolation(pgErr) {
+			return nil, errors.New("a %s key with status %s already exists", asymSigningKey.KeyUsage, asymSigningKey.Status,
+				errors.WithErrorCode(errors.EOptimisticLock), errors.WithSpan(span))
+		}
 		return nil, errors.Wrap(err, "failed to execute query", errors.WithSpan(span))
 	}
 
@@ -217,13 +232,16 @@ func (a *asymSigningKeys) UpdateAsymSigningKey(ctx context.Context, asymSigningK
 		With("asym_signing_keys",
 			dialect.Update("asym_signing_keys").
 				Set(goqu.Record{
-					"version":     goqu.L("? + ?", goqu.C("version"), 1),
-					"updated_at":  timestamp,
-					"public_key":  asymSigningKey.PublicKey,
-					"pub_key_id":  asymSigningKey.PubKeyID,
-					"plugin_data": asymSigningKey.PluginData,
-					"plugin_type": asymSigningKey.PluginType,
-					"status":      asymSigningKey.Status,
+					"version":            goqu.L("? + ?", goqu.C("version"), 1),
+					"updated_at":         timestamp,
+					"public_key":         asymSigningKey.PublicKey,
+					"pub_key_id":         asymSigningKey.PubKeyID,
+					"plugin_data":        asymSigningKey.PluginData,
+					"plugin_type":        asymSigningKey.PluginType,
+					"status":             asymSigningKey.Status,
+					"activated_at":       asymSigningKey.ActivatedAt,
+					"decommissioning_at": asymSigningKey.DecommissioningAt,
+					"decommissioned_at":  asymSigningKey.DecommissionedAt,
 				}).Where(goqu.Ex{"id": asymSigningKey.Metadata.ID, "version": asymSigningKey.Metadata.Version}).
 				Returning("*"),
 		).Select(a.getSelectFields()...))
@@ -322,6 +340,10 @@ func scanAsymSigningKey(row scanner) (*models.AsymSigningKey, error) {
 		&asymSigningKey.PluginData,
 		&asymSigningKey.PluginType,
 		&asymSigningKey.Status,
+		&asymSigningKey.KeyUsage,
+		&asymSigningKey.ActivatedAt,
+		&asymSigningKey.DecommissioningAt,
+		&asymSigningKey.DecommissionedAt,
 	}
 
 	err := row.Scan(fields...)

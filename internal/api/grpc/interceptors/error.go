@@ -24,6 +24,7 @@ var errorToStatusCode = map[errors.CodeType]codes.Code{
 	errors.EUnauthorized:       codes.Unauthenticated,
 	errors.EServiceUnavailable: codes.Unavailable,
 	errors.EDataLoss:           codes.DataLoss,
+	errors.EOutOfRange:         codes.OutOfRange,
 }
 
 // ErrorHandlerUnary handles any errors that occur by returning the correct grpc error code

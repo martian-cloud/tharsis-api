@@ -32,6 +32,9 @@ const (
 	ETooLarge           CodeType = "request too large"
 	EServiceUnavailable CodeType = "service unavailable"
 	EDataLoss           CodeType = "data loss"
+	// EOutOfRange is a request for a position or size beyond what currently exists, such as a tree size above
+	// the latest published checkpoint. Unlike EInvalid, the same request may succeed later.
+	EOutOfRange CodeType = "out of range"
 )
 
 // serverFaultCodes are error codes representing a fault in the service itself, as opposed to an

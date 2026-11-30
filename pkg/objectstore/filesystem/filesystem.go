@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -96,7 +97,9 @@ func New(logger logger.Logger, apiURL string, pluginData map[string]string, subj
 // never truncates the destination in place. Compaction reads a stream's chunks and rewrites them
 // into the same consolidated key; an in-place O_TRUNC there would zero the object before the
 // streaming reader finished consuming it, corrupting the log.
-func (f *ObjectStore) UploadObject(ctx context.Context, key string, body io.Reader) error {
+func (f *ObjectStore) UploadObject(ctx context.Context, key string, body io.Reader, opts ...objectstore.UploadOption) error {
+	options := objectstore.BuildUploadOptions(opts...)
+
 	fullPath, err := f.sanitizeKey(key)
 	if err != nil {
 		return err
@@ -140,6 +143,20 @@ func (f *ObjectStore) UploadObject(ctx context.Context, key string, body io.Read
 	if err := os.Chmod(tmpName, 0640); err != nil {
 		f.logger.WithContextFields(ctx).Errorf("failed to chmod temp file for key %s: %v", key, err)
 		return err
+	}
+
+	if options.IfAbsent {
+		// A hard link fails if the target exists, so the check and the write are one atomic step and of several
+		// concurrent uploads exactly one wins. The temp file is removed by the deferred cleanup either way; the
+		// link keeps the data.
+		if err := os.Link(tmpName, fullPath); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return objectstore.ErrObjectExists
+			}
+			f.logger.WithContextFields(ctx).Errorf("failed to commit file for key %s: %v", key, err)
+			return err
+		}
+		return nil
 	}
 
 	if err := os.Rename(tmpName, fullPath); err != nil {

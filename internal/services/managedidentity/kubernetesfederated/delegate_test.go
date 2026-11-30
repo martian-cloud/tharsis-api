@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 )
 
@@ -49,7 +49,7 @@ func TestValidateManagedIdentityData(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			delegate, err := New(ctx, auth.NewMockSigningKeyManager(t))
+			delegate, err := New(ctx, sign.NewMockJWTKeyManager(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,7 +90,7 @@ func TestCreateCredentials(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	mockIDP := auth.NewMockSigningKeyManager(t)
+	mockIDP := sign.NewMockJWTKeyManager(t)
 	mockIDP.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte("signedtokenforkubenetes"), nil)
 
 	delegate, err := New(ctx, mockIDP)

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
@@ -93,7 +94,7 @@ func TestNewAuthenticator(t *testing.T) {
 	t.Run("creates authenticator with correct token authenticators", func(t *testing.T) {
 		mockUserAuth := &UserAuth{}
 		mockFederatedRegistryAuth := &FederatedRegistryAuth{}
-		mockIDP := NewMockSigningKeyManager(t)
+		mockIDP := sign.NewMockJWTKeyManager(t)
 		mockDBClient := &db.Client{}
 		mockMaintenanceMonitor := maintenance.NewMockMonitor(t)
 		issuerURL := "https://test-issuer.com"
@@ -173,13 +174,13 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 	}
 
 	// jobTokenMocks sets up a valid job token whose job lookup returns job.
-	jobTokenMocks := func(job *models.Job) func(*MockSigningKeyManager, *db.Client) {
-		return func(mockIDP *MockSigningKeyManager, mockDBClient *db.Client) {
+	jobTokenMocks := func(job *models.Job) func(*sign.MockJWTKeyManager, *db.Client) {
+		return func(mockIDP *sign.MockJWTKeyManager, mockDBClient *db.Client) {
 			mockJobs := db.NewMockJobs(t)
 			mockJobs.On("GetJobByID", mock.Anything, jobID).Return(job, nil)
 			mockDBClient.Jobs = mockJobs
 
-			mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&VerifyTokenOutput{
+			mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&sign.VerifyTokenOutput{
 				Token: jwt.New(),
 				PrivateClaims: map[string]string{
 					"type":         JobTokenType,
@@ -202,12 +203,12 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 
 	// userSessionTokenMocks sets up a valid user session access token whose session and user lookups
 	// return session and user.
-	userSessionTokenMocks := func(session *models.UserSession, user *models.User) func(*MockSigningKeyManager, *db.Client) {
-		return func(mockIDP *MockSigningKeyManager, mockDBClient *db.Client) {
+	userSessionTokenMocks := func(session *models.UserSession, user *models.User) func(*sign.MockJWTKeyManager, *db.Client) {
+		return func(mockIDP *sign.MockJWTKeyManager, mockDBClient *db.Client) {
 			token := jwt.New()
 			require.NoError(t, token.Set(jwt.SubjectKey, gid.ToGlobalID(types.UserModelType, userID)))
 
-			mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&VerifyTokenOutput{
+			mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&sign.VerifyTokenOutput{
 				Token: token,
 				PrivateClaims: map[string]string{
 					"type":         UserSessionAccessTokenType,
@@ -237,14 +238,14 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 	tests := []struct {
 		name               string
 		tokenString        string
-		setupMocks         func(*MockSigningKeyManager, *db.Client)
+		setupMocks         func(*sign.MockJWTKeyManager, *db.Client)
 		expectCaller       Caller
 		expectErrorMessage string
 	}{
 		{
 			name:        "token verification fails",
 			tokenString: "test-token",
-			setupMocks: func(mockIDP *MockSigningKeyManager, _ *db.Client) {
+			setupMocks: func(mockIDP *sign.MockJWTKeyManager, _ *db.Client) {
 				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(nil, errors.New("exp not satisfied"))
 			},
 			expectErrorMessage: errExpired,
@@ -252,8 +253,8 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 		{
 			name:        "token missing type claim",
 			tokenString: "test-token",
-			setupMocks: func(mockIDP *MockSigningKeyManager, _ *db.Client) {
-				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&VerifyTokenOutput{
+			setupMocks: func(mockIDP *sign.MockJWTKeyManager, _ *db.Client) {
+				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{},
 				}, nil)
 			},
@@ -262,8 +263,8 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 		{
 			name:        "unsupported token type",
 			tokenString: "test-token",
-			setupMocks: func(mockIDP *MockSigningKeyManager, _ *db.Client) {
-				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&VerifyTokenOutput{
+			setupMocks: func(mockIDP *sign.MockJWTKeyManager, _ *db.Client) {
+				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type": "unsupported",
 					},
@@ -315,8 +316,8 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 		{
 			name:        "service account token type",
 			tokenString: "test-token",
-			setupMocks: func(mockIDP *MockSigningKeyManager, _ *db.Client) {
-				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&VerifyTokenOutput{
+			setupMocks: func(mockIDP *sign.MockJWTKeyManager, _ *db.Client) {
+				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&sign.VerifyTokenOutput{
 					PrivateClaims: map[string]string{
 						"type":                 ServiceAccountTokenType,
 						"service_account_id":   gid.ToGlobalID(types.ServiceAccountModelType, uuid.NewString()),
@@ -329,7 +330,7 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 		{
 			name:        "job token type",
 			tokenString: "test-token",
-			setupMocks: func(mockIDP *MockSigningKeyManager, mockDBClient *db.Client) {
+			setupMocks: func(mockIDP *sign.MockJWTKeyManager, mockDBClient *db.Client) {
 				mockJobs := db.NewMockJobs(t)
 				mockJobs.On("GetJobByID", mock.Anything, jobID).Return(activeJob(models.JobRunning), nil)
 				mockDBClient.Jobs = mockJobs
@@ -339,7 +340,7 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 				err := token.Set(jwt.SubjectKey, jobTRN)
 				require.NoError(t, err)
 
-				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&VerifyTokenOutput{
+				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&sign.VerifyTokenOutput{
 					Token: token,
 					PrivateClaims: map[string]string{
 						"type":         JobTokenType,
@@ -395,9 +396,9 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 		{
 			name:        "vcs token type missing link_id claim",
 			tokenString: "test-token",
-			setupMocks: func(mockIDP *MockSigningKeyManager, _ *db.Client) {
+			setupMocks: func(mockIDP *sign.MockJWTKeyManager, _ *db.Client) {
 				token := jwt.New()
-				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&VerifyTokenOutput{
+				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&sign.VerifyTokenOutput{
 					Token: token,
 					PrivateClaims: map[string]string{
 						"type": VCSWorkspaceLinkTokenType,
@@ -409,12 +410,12 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 		{
 			name:        "vcs token type with valid link",
 			tokenString: "test-token",
-			setupMocks: func(mockIDP *MockSigningKeyManager, mockDBClient *db.Client) {
+			setupMocks: func(mockIDP *sign.MockJWTKeyManager, mockDBClient *db.Client) {
 				token := jwt.New()
 				err := token.Set(jwt.JwtIDKey, "test-jti")
 				require.NoError(t, err)
 
-				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&VerifyTokenOutput{
+				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&sign.VerifyTokenOutput{
 					Token: token,
 					PrivateClaims: map[string]string{
 						"type":    VCSWorkspaceLinkTokenType,
@@ -439,12 +440,12 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 		{
 			name:        "vcs token type with invalid jti claim",
 			tokenString: "test-token",
-			setupMocks: func(mockIDP *MockSigningKeyManager, mockDBClient *db.Client) {
+			setupMocks: func(mockIDP *sign.MockJWTKeyManager, mockDBClient *db.Client) {
 				token := jwt.New()
 				err := token.Set(jwt.JwtIDKey, "test-jti")
 				require.NoError(t, err)
 
-				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&VerifyTokenOutput{
+				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&sign.VerifyTokenOutput{
 					Token: token,
 					PrivateClaims: map[string]string{
 						"type":    VCSWorkspaceLinkTokenType,
@@ -465,12 +466,12 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 		{
 			name:        "vcs token type for a link that was reset to an API key",
 			tokenString: "test-token",
-			setupMocks: func(mockIDP *MockSigningKeyManager, mockDBClient *db.Client) {
+			setupMocks: func(mockIDP *sign.MockJWTKeyManager, mockDBClient *db.Client) {
 				token := jwt.New()
 				err := token.Set(jwt.JwtIDKey, "test-jti")
 				require.NoError(t, err)
 
-				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&VerifyTokenOutput{
+				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&sign.VerifyTokenOutput{
 					Token: token,
 					PrivateClaims: map[string]string{
 						"type":    VCSWorkspaceLinkTokenType,
@@ -491,12 +492,12 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 		{
 			name:        "vcs token type with missing provider",
 			tokenString: "test-token",
-			setupMocks: func(mockIDP *MockSigningKeyManager, mockDBClient *db.Client) {
+			setupMocks: func(mockIDP *sign.MockJWTKeyManager, mockDBClient *db.Client) {
 				token := jwt.New()
 				err := token.Set(jwt.JwtIDKey, "test-jti")
 				require.NoError(t, err)
 
-				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&VerifyTokenOutput{
+				mockIDP.On("VerifyToken", mock.Anything, "test-token").Return(&sign.VerifyTokenOutput{
 					Token: token,
 					PrivateClaims: map[string]string{
 						"type":    VCSWorkspaceLinkTokenType,
@@ -522,7 +523,7 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			mockIDP := NewMockSigningKeyManager(t)
+			mockIDP := sign.NewMockJWTKeyManager(t)
 			mockDBClient := &db.Client{}
 			mockMaintenanceMonitor := maintenance.NewMockMonitor(t)
 
@@ -532,7 +533,7 @@ func TestTharsisIDPTokenAuthenticator_Authenticate(t *testing.T) {
 
 			authenticator := &tharsisIDPTokenAuthenticator{
 				issuerURL:          "https://test-issuer.com",
-				signingKeyManager:  mockIDP,
+				jwtKeyManager:      mockIDP,
 				dbClient:           mockDBClient,
 				maintenanceMonitor: mockMaintenanceMonitor,
 			}

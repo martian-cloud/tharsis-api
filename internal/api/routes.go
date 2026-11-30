@@ -19,6 +19,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/mcp"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
@@ -48,7 +49,8 @@ func BuildRouter(
 	serviceCatalog *services.Catalog,
 	searchManager universalsearch.Manager,
 	userSessionManager auth.UserSessionManager,
-	signingKeyManager auth.SigningKeyManager,
+	jwtKeyManager sign.JWTKeyManager,
+	checkpointKeyManager sign.CheckpointKeyManager,
 	outboundHTTPClient *http.Client,
 	apiVersion string,
 ) (chi.Router, error) {
@@ -153,7 +155,7 @@ func BuildRouter(
 		ctx,
 		logger,
 		respWriter,
-		signingKeyManager,
+		jwtKeyManager,
 		userSessionManager,
 		openIDConfigFetcher,
 		cliLoginIDP,
@@ -166,6 +168,9 @@ func BuildRouter(
 	}
 
 	AddRoutes(router, oidcController)
+
+	// Audit log checkpoint keys, served like a JWKS for verifiers.
+	AddRoutes(router, controllers.NewAuditLogKeysController(respWriter, checkpointKeyManager))
 
 	AddRoutes(router, discoveryController)
 
@@ -231,7 +236,7 @@ func BuildRouter(
 		logger,
 		respWriter,
 		requireAuthenticatedCallerMiddleware,
-		signingKeyManager,
+		jwtKeyManager,
 		serviceCatalog.RunService,
 		serviceCatalog.JobService,
 		cfg.TharsisAPIURL,
@@ -250,7 +255,7 @@ func BuildRouter(
 		serviceCatalog.WorkspaceService,
 		serviceCatalog.GroupService,
 		serviceCatalog.ManagedIdentityService,
-		signingKeyManager,
+		jwtKeyManager,
 		serviceCatalog.VariableService,
 		cfg.TharsisAPIURL,
 		tfeBasePath+tfeVersionPath,
@@ -301,7 +306,7 @@ func BuildRouter(
 			logger,
 			respWriter,
 			requireAuthenticatedCallerMiddleware,
-			signingKeyManager,
+			jwtKeyManager,
 			serviceCatalog.JobService,
 			serviceCatalog.RunService,
 		))

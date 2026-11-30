@@ -42,11 +42,6 @@ type LogStreamChunks interface {
 var logStreamChunkFieldList = append(metadataFieldList, "log_stream_id", "chunk_index", "start_offset", "size", "object_store_key", "sealed",
 	"lease_expires_at", "checksum")
 
-// dbNowUTC is the database clock as a UTC TIMESTAMP (WITHOUT TIME ZONE), matching how timestamps are
-// stored. Lease expiry is measured on it rather than on API instance clocks so instances with skewed
-// clocks agree on when a lease has expired.
-const dbNowUTC = "(now() AT TIME ZONE 'UTC')"
-
 type logStreamChunks struct {
 	dbClient *Client
 }
@@ -189,13 +184,13 @@ func (l *logStreamChunks) ClaimLogStreamChunkLease(ctx context.Context, chunk *m
 			goqu.Record{
 				"version":          goqu.L("? + ?", goqu.C("version"), 1),
 				"updated_at":       currentTime(),
-				"lease_expires_at": goqu.L(dbNowUTC+" + CAST(? AS DOUBLE PRECISION) * INTERVAL '1 millisecond'", float64(leaseDuration.Milliseconds())),
+				"lease_expires_at": goqu.L(dbTxStartUTC+" + CAST(? AS DOUBLE PRECISION) * INTERVAL '1 millisecond'", float64(leaseDuration.Milliseconds())),
 			},
 		).Where(
 		goqu.Ex{"id": chunk.Metadata.ID, "version": chunk.Metadata.Version},
 		goqu.Or(
 			goqu.C("lease_expires_at").IsNull(),
-			goqu.C("lease_expires_at").Lte(goqu.L(dbNowUTC)),
+			goqu.C("lease_expires_at").Lte(goqu.L(dbTxStartUTC)),
 		),
 	).
 		Returning(logStreamChunkFieldList...))

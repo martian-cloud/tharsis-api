@@ -215,11 +215,14 @@ type ActivityEvent struct {
 	UserID           *string
 	ServiceAccountID *string
 	NamespacePath    *string
-	Payload          []byte
-	TargetID         string
-	Action           ActivityEventAction
-	TargetType       ActivityEventTargetType
-	Metadata         ResourceMetadata
+	// NamespaceID is the namespaces row ID for NamespacePath. It is only read on create, where a caller that
+	// has already looked the namespace up (the audit emitter) sets it to skip a second lookup.
+	NamespaceID *string
+	Payload     []byte
+	TargetID    string
+	Action      ActivityEventAction
+	TargetType  ActivityEventTargetType
+	Metadata    ResourceMetadata
 }
 
 // GetID returns the Metadata ID.

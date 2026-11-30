@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -626,4 +629,68 @@ type errorReader struct{}
 
 func (e *errorReader) Read(_ []byte) (int, error) {
 	return 0, errors.New("read error")
+}
+
+func TestUploadObjectIfAbsent(t *testing.T) {
+	testLogger, _ := logger.NewForTest()
+	dir := t.TempDir()
+	store, err := New(testLogger, "http://localhost:8000", map[string]string{"directory": dir}, testGetSubject)
+	require.NoError(t, err)
+	ctx := t.Context()
+
+	require.NoError(t, store.UploadObject(ctx, "audit/tile/0/000", strings.NewReader("first"), objectstore.WithIfAbsent()))
+
+	// A second create-if-absent upload is refused and leaves the object unchanged.
+	err = store.UploadObject(ctx, "audit/tile/0/000", strings.NewReader("second"), objectstore.WithIfAbsent())
+	assert.ErrorIs(t, err, objectstore.ErrObjectExists)
+
+	data, err := os.ReadFile(filepath.Join(dir, "audit/tile/0/000"))
+	require.NoError(t, err)
+	assert.Equal(t, "first", string(data))
+
+	// No temp files are left behind by either upload.
+	entries, err := os.ReadDir(filepath.Join(dir, "audit/tile/0"))
+	require.NoError(t, err)
+	assert.Len(t, entries, 1)
+
+	// A plain upload still overwrites.
+	require.NoError(t, store.UploadObject(ctx, "audit/tile/0/000", strings.NewReader("third")))
+	data, err = os.ReadFile(filepath.Join(dir, "audit/tile/0/000"))
+	require.NoError(t, err)
+	assert.Equal(t, "third", string(data))
+}
+
+func TestUploadObjectIfAbsentConcurrent(t *testing.T) {
+	testLogger, _ := logger.NewForTest()
+	dir := t.TempDir()
+	store, err := New(testLogger, "http://localhost:8000", map[string]string{"directory": dir}, testGetSubject)
+	require.NoError(t, err)
+	ctx := t.Context()
+
+	const uploaders = 16
+	results := make([]error, uploaders)
+	var wg sync.WaitGroup
+	for i := range uploaders {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = store.UploadObject(ctx, "audit/key", strings.NewReader(fmt.Sprintf("writer-%d", i)), objectstore.WithIfAbsent())
+		}()
+	}
+	wg.Wait()
+
+	winner := -1
+	for i, err := range results {
+		if err == nil {
+			assert.Equal(t, -1, winner, "more than one upload succeeded")
+			winner = i
+			continue
+		}
+		assert.ErrorIs(t, err, objectstore.ErrObjectExists)
+	}
+	require.NotEqual(t, -1, winner, "no upload succeeded")
+
+	data, err := os.ReadFile(filepath.Join(dir, "audit/key"))
+	require.NoError(t, err)
+	assert.Equal(t, fmt.Sprintf("writer-%d", winner), string(data))
 }

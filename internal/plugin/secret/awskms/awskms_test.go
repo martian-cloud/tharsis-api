@@ -6,6 +6,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/stretchr/testify/assert"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin/secret"
 )
 
 func TestNewPlugin(t *testing.T) {
@@ -182,4 +183,53 @@ func TestGet(t *testing.T) {
 	}
 
 	assert.Equal(t, variableValue, decryptedValue)
+}
+
+func TestPurpose(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	kmsKeyID := "test-key"
+	purposeContext := map[string]string{
+		"app":     "tharsis",
+		"purpose": "audit_pii_intermediate_data_key",
+	}
+
+	c := newMockClient(t)
+
+	// The purpose replaces the variable name, so a variable named like the secret can't decrypt it.
+	c.On("Encrypt", ctx, &kms.EncryptInput{
+		KeyId:             &kmsKeyID,
+		Plaintext:         []byte("bar"),
+		EncryptionContext: purposeContext,
+	}).Return(&kms.EncryptOutput{CiphertextBlob: []byte("encrypted")}, nil)
+	c.On("Decrypt", ctx, &kms.DecryptInput{
+		KeyId:             &kmsKeyID,
+		CiphertextBlob:    []byte("encrypted"),
+		EncryptionContext: purposeContext,
+	}).Return(&kms.DecryptOutput{Plaintext: []byte("bar")}, nil)
+
+	plugin, err := newPlugin(
+		ctx,
+		map[string]string{
+			"region": "us-east-1",
+			"key_id": kmsKeyID,
+		},
+		func(_ context.Context, _ string) (client, error) { return c, nil },
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	secretData, err := plugin.Create(ctx, "audit_pii_intermediate_data_key", "bar", secret.WithPurpose("audit_pii_intermediate_data_key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, []byte("encrypted"), secretData)
+
+	value, err := plugin.Get(ctx, "audit_pii_intermediate_data_key", secretData, secret.WithPurpose("audit_pii_intermediate_data_key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, "bar", value)
 }

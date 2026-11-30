@@ -3,6 +3,7 @@ package interceptors
 import (
 	"context"
 
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
@@ -38,6 +39,7 @@ func withUserAgent(ctx context.Context) context.Context {
 	}
 
 	if userAgents := meta.Get(userAgentHeader); len(userAgents) > 0 {
+		ctx = auth.WithUserAgent(ctx, userAgents[0])
 		return logger.WithUserAgent(ctx, userAgents[0])
 	}
 

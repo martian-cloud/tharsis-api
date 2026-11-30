@@ -17,8 +17,8 @@ import (
 	"github.com/aws/smithy-go/ptr"
 	version "github.com/hashicorp/go-version"
 	tfaddrs "github.com/hashicorp/terraform-registry-address"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/registry/addrs"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	db "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/module"
@@ -199,7 +199,7 @@ type federatedTharsisRegistrySource struct {
 	commonRegistrySource
 	federatedRegistry       *models.FederatedRegistry
 	federatedRegistryClient FederatedRegistryClient
-	identityProvider        auth.SigningKeyManager
+	identityProvider        sign.JWTKeyManager
 }
 
 func (m *federatedTharsisRegistrySource) IsTharsisModule() bool {
@@ -412,7 +412,7 @@ type moduleResolver struct {
 	federatedRegistryClient FederatedRegistryClient
 	logger                  logger.Logger
 	tharsisAPIEndpoint      string
-	identityProvider        auth.SigningKeyManager
+	identityProvider        sign.JWTKeyManager
 	getRegistryEndpoint     func(client *http.Client, host string) (*url.URL, error)
 }
 
@@ -423,7 +423,7 @@ func NewModuleResolver(
 	federatedRegistryClient FederatedRegistryClient,
 	logger logger.Logger,
 	tharsiAPIEndpoint string,
-	identityProvider auth.SigningKeyManager,
+	identityProvider sign.JWTKeyManager,
 ) ModuleResolver {
 	return newModuleResolver(
 		dbClient,
@@ -442,7 +442,7 @@ func newModuleResolver(
 	federatedRegistryClient FederatedRegistryClient,
 	logger logger.Logger,
 	tharsiAPIEndpoint string,
-	identityProvider auth.SigningKeyManager,
+	identityProvider sign.JWTKeyManager,
 	getRegistryEndpoint func(client *http.Client, host string) (*url.URL, error),
 ) ModuleResolver {
 	return &moduleResolver{

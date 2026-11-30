@@ -6,7 +6,7 @@ import graphql from 'babel-plugin-relay/macro';
 import { useFragment } from 'react-relay/hooks';
 import Link from '../routes/Link';
 import Gravatar from './Gravatar';
-import { JobIcon, TharsisIcon, UnavailableResourceIcon, UserIcon, VCSProviderIcon } from './Icons';
+import { FederatedRegistryIcon, JobIcon, TharsisIcon, UnavailableResourceIcon, UserIcon, VCSProviderIcon } from './Icons';
 import { ActorDisplayFragment_actor$key } from './__generated__/ActorDisplayFragment_actor.graphql';
 
 // ActorFields are the values an actor is rendered from. They mirror the Actor GraphQL type: trn is the
@@ -19,7 +19,7 @@ export interface ActorFields {
     userEmail?: string | null;
 }
 
-export type ActorAvatarKind = 'gravatar' | 'initial' | 'job' | 'vcsProvider' | 'system' | 'scim' | 'deletedUser' | 'unknown';
+export type ActorAvatarKind = 'gravatar' | 'initial' | 'job' | 'vcsProvider' | 'system' | 'scim' | 'federatedRegistry' | 'deletedUser' | 'unknown';
 
 export interface ActorDescription {
     text: string;
@@ -93,6 +93,8 @@ export function describeActor(actor: ActorFields | null | undefined): ActorDescr
             return { text: 'System', avatar: 'system' };
         case 'SCIM':
             return { text: 'SCIM', avatar: 'scim' };
+        case 'FEDERATED_REGISTRY':
+            return { text: 'Federated registry', avatar: 'federatedRegistry' };
         default:
             return null;
     }
@@ -100,7 +102,7 @@ export function describeActor(actor: ActorFields | null | undefined): ActorDescr
 
 export type ActorDisplayVariant = 'avatar' | 'inline' | 'text';
 
-function ActorAvatar({ description, size }: { description: ActorDescription, size: number }) {
+export function ActorAvatar({ description, size }: { description: ActorDescription, size: number }) {
     const iconSx = { width: size, height: size, bgcolor: 'avatar.default', color: 'text.primary' };
     const iconFontSize = { fontSize: size * 0.7 };
 
@@ -129,6 +131,8 @@ function ActorAvatar({ description, size }: { description: ActorDescription, siz
             return <Avatar variant="rounded" sx={iconSx}><TharsisIcon sx={iconFontSize} /></Avatar>;
         case 'scim':
             return <Avatar sx={iconSx}><UserIcon sx={iconFontSize} /></Avatar>;
+        case 'federatedRegistry':
+            return <Avatar variant="rounded" sx={iconSx}><FederatedRegistryIcon sx={iconFontSize} /></Avatar>;
         case 'deletedUser':
             return <Avatar sx={{ ...iconSx, bgcolor: 'action.disabledBackground', color: 'text.disabled' }}><UserIcon sx={iconFontSize} /></Avatar>;
         default:

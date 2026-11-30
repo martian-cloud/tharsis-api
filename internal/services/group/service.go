@@ -7,6 +7,7 @@ import (
 	"github.com/aws/smithy-go/ptr"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -350,6 +351,14 @@ func (s *service) DeleteGroup(ctx context.Context, input *DeleteGroupInput) erro
 
 	// The foreign key with on cascade delete should remove activity events whose target ID is this group.
 
+	// A root's log outlives it: audit tables hold group IDs with no foreign key, so the delete can't cascade
+	// into the log or its queued events. The log is closed while the group still exists.
+	if input.Group.ParentID == "" {
+		if err = audit.CloseRootLog(txContext, s.dbClient, input.Group.Metadata.ID); err != nil {
+			return errors.Wrap(err, "failed to close the group's audit log", errors.WithSpan(span))
+		}
+	}
+
 	// This will return an error if the group has nested groups or workspaces
 	err = s.dbClient.Groups.DeleteGroup(txContext, input.Group)
 	if err != nil {
@@ -431,6 +440,13 @@ func (s *service) CreateGroup(ctx context.Context, input *models.Group) (*models
 	group, err := s.dbClient.Groups.CreateGroup(txContext, input)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to create a group", errors.WithSpan(span))
+	}
+
+	// Every root group has its own audit log, created with it.
+	if input.ParentID == "" {
+		if err = audit.OpenRootLog(txContext, s.dbClient, group.Metadata.ID); err != nil {
+			return nil, errors.Wrap(err, "failed to create the group's audit log", errors.WithSpan(span))
+		}
 	}
 
 	// If a nested group, check limits to see whether we just violated them.
@@ -671,6 +687,19 @@ func (s *service) MigrateGroup(ctx context.Context, groupID string, newParentID 
 	migratedGroup, err := s.dbClient.Groups.MigrateGroup(txContext, group, newParent)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to migrate a group", errors.WithSpan(span))
+	}
+
+	// A root moved under another group closes its log; its history stays there. A subgroup that becomes a root
+	// gets a new log, and its history before the move stays in its old tenant's log.
+	switch {
+	case group.ParentID == "" && newParentID != nil:
+		if err = audit.CloseRootLog(txContext, s.dbClient, group.Metadata.ID); err != nil {
+			return nil, errors.Wrap(err, "failed to close the group's audit log", errors.WithSpan(span))
+		}
+	case group.ParentID != "" && newParentID == nil:
+		if err = audit.OpenRootLog(txContext, s.dbClient, group.Metadata.ID); err != nil {
+			return nil, errors.Wrap(err, "failed to create the group's audit log", errors.WithSpan(span))
+		}
 	}
 
 	// If it will be a nested group, check limits to see whether we just committed a violation.

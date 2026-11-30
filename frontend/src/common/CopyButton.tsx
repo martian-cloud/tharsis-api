@@ -7,11 +7,15 @@ interface Props {
     data: string
     toolTip: string
     sxCopyIconStyles?: SxProps<Theme>
+    // size small is a compact button for dense rows, such as a value in a caption.
+    size?: 'small' | 'medium'
 }
 
-function CopyButton({ data, toolTip, sxCopyIconStyles = { width: 16, height: 16 } }: Props) {
+function CopyButton({ data, toolTip, sxCopyIconStyles, size = 'medium' }: Props) {
     const [showCopyText, setShowCopyText] = useState(false);
     const [tooltipTitle, setTooltipTitle] = useState(toolTip);
+    const small = size === 'small';
+    const iconStyles = sxCopyIconStyles ?? (small ? { width: 13, height: 13 } : { width: 16, height: 16 });
 
     const handleClickCopyIcon = () => {
         navigator.clipboard.writeText(data);
@@ -41,7 +45,11 @@ function CopyButton({ data, toolTip, sxCopyIconStyles = { width: 16, height: 16 
             leaveDelay={0}
         >
             <IconButton
+                size={size}
+                aria-label={toolTip}
                 sx={{
+                    flexShrink: 0,
+                    padding: small ? 0.375 : undefined,
                     opacity: '20%',
                     transition: 'ease',
                     transitionDuration: '300ms',
@@ -53,7 +61,7 @@ function CopyButton({ data, toolTip, sxCopyIconStyles = { width: 16, height: 16 
                 onMouseEnter={handleMouseEnter}
                 onMouseLeave={handleMouseLeave}
             >
-                <CopyIcon sx={{ ...sxCopyIconStyles }} />
+                <CopyIcon sx={{ ...iconStyles }} />
             </IconButton>
         </Tooltip>
     );

@@ -11,6 +11,8 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/adminlogtail"
 	agentsvc "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/agent"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/announcement"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/auditevent"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/auditproof"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/cleanuppolicy"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/cli"
 	emailsvc "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/email"
@@ -33,6 +35,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/runner"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/scim"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/serviceaccount"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/signingkey"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/team"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/user"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/variable"
@@ -52,6 +55,8 @@ type modelFetcherFunc func(ctx context.Context, value string) (models.Model, err
 type Catalog struct {
 	AgentService                     agentsvc.Service
 	ActivityEventService             activityevent.Service
+	AuditEventService                auditevent.Service
+	AuditProofService                auditproof.Service
 	AdminLogTailService              adminlogtail.Service
 	AnnouncementService              announcement.Service
 	CLIService                       cli.Service
@@ -73,6 +78,7 @@ type Catalog struct {
 	RunService                       run.Service
 	SCIMService                      scim.Service
 	ServiceAccountService            serviceaccount.Service
+	SigningKeyService                signingkey.Service
 	TeamService                      team.Service
 	TerraformModuleRegistryService   moduleregistry.Service
 	TerraformProviderMirrorService   providermirror.Service
@@ -161,6 +167,25 @@ func (c *Catalog) Init() {
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
 			return c.AnnouncementService.GetAnnouncementByTRN(ctx, value)
+		},
+	)
+
+	// Audit Event Service
+	c.addModelFetchers(types.AuditEventModelType,
+		func(ctx context.Context, value string) (models.Model, error) {
+			return c.AuditEventService.GetAuditEventByID(ctx, value)
+		},
+		func(ctx context.Context, value string) (models.Model, error) {
+			return c.AuditEventService.GetAuditEventByTRN(ctx, value)
+		},
+	)
+
+	c.addModelFetchers(types.AuditLogModelType,
+		func(ctx context.Context, value string) (models.Model, error) {
+			return c.AuditEventService.GetAuditLogByID(ctx, value)
+		},
+		func(ctx context.Context, value string) (models.Model, error) {
+			return c.AuditEventService.GetAuditLogByTRN(ctx, value)
 		},
 	)
 

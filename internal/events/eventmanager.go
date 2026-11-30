@@ -4,6 +4,7 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -15,11 +16,13 @@ import (
 )
 
 const (
-	// sendEventTimeout is the timeout for sending an event to a subscriber
-	sendEventTimeout = time.Minute * 5
 	// subscriberBufferSize is the buffer size for the subscriber channel
 	subscriberBufferSize = 500
 )
+
+// ErrSubscriberLagged is returned by GetEvent when the subscriber's buffer was full and at least one event
+// was dropped for it. The subscriber stays subscribed; a caller that needs every event must resync.
+var ErrSubscriberLagged = errors.New("subscriber fell behind and missed events")
 
 // SubscriptionType specifies the type of subscription
 type SubscriptionType string
@@ -38,6 +41,7 @@ const (
 	AgentSessionRunSubscription     SubscriptionType = "agent_session_runs"
 	WorkItemQueueSubscription       SubscriptionType = "work_items_queue"
 	EmailOutboxItemSubscription     SubscriptionType = "email_outbox_items"
+	AuditEventOutboxSubscription    SubscriptionType = "audit_event_outbox"
 )
 
 // SubscriptionAction type represents the available actions that can be subscribed type
@@ -191,20 +195,21 @@ func (e *EventManager) notifyEvent(ctx context.Context, event db.Event) {
 	}
 }
 
+// sendEventToSubscriber never blocks: a single dispatch goroutine serves every subscriber, so waiting on one
+// slow subscriber would stall event delivery for all of them.
 func (e *EventManager) sendEventToSubscriber(ctx context.Context, subscriber *Subscriber, event db.Event) {
-	// Add timeout to send event, this should never happen but just in case this will prevent the
-	// event manager from locking up
-	sendContext, cancel := context.WithTimeout(ctx, sendEventTimeout)
-	defer cancel()
-
-	// Send event to subscriber
 	select {
-	case <-sendContext.Done():
-		e.logger.WithContextFields(ctx).Error("event manager failed to send event to subscriber due to timeout")
-		// unsubscribe subscriber here to prevent further issues
-		e.Unsubscribe(subscriber)
 	case subscriber.events <- event:
-	case <-subscriber.done:
+		return
+	default:
+	}
+
+	// The buffer is full: drop the event and tell the subscriber it missed events. The error channel holds
+	// one value, so a lag that is still pending isn't reported again.
+	select {
+	case subscriber.errors <- ErrSubscriberLagged:
+		e.logger.WithContextFields(ctx).Warnf("event manager dropped a %s event for subscriber %s: its buffer is full", event.Table, subscriber.ID)
+	default:
 	}
 }
 

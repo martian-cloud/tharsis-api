@@ -21,8 +21,8 @@ type Config {
   userSessionRefreshTokenExpirationMinutes: Int!
   userSessionMaxSessionsPerUser: Int!
   corsAllowedOrigins: String!
-  asymmetricSigningKeyRotationPeriodDays: Int!
-  asymmetricSigningKeyDecommissionPeriodDays: Int!
+  jwtSigningKeyRotationPeriodDays: Int!
+  jwtSigningKeyDecommissionPeriodDays: Int!
   disableSensitiveVariableFeature: Boolean!
   serviceAccountClientSecretMaxExpirationDays: Int!
   """
@@ -35,7 +35,7 @@ type Config {
   emailEphemeralRetentionDays: Int!
   objectStorePluginType: String!
   rateLimitStorePluginType: String!
-  jwsProviderPluginType: String!
+  signingKeyProviderPluginType: String!
   secretManagerPluginType: String!
   emailClientPluginType: String!
   adminLogTailStorePluginType: String!
@@ -60,7 +60,7 @@ type Config {
   adminUserEmail: String!
   objectStorePluginData: [KeyValueEntry!]!
   rateLimitStorePluginData: [KeyValueEntry!]!
-  jwsProviderPluginData: [KeyValueEntry!]!
+  signingKeyProviderPluginData: [KeyValueEntry!]!
   secretManagerPluginData: [KeyValueEntry!]!
   emailClientPluginData: [KeyValueEntry!]!
   adminLogTailStorePluginData: [KeyValueEntry!]!

@@ -17,6 +17,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/commands"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/events"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
@@ -172,13 +173,13 @@ type Service interface {
 }
 
 type service struct {
-	logger            logger.Logger
-	dbClient          *db.Client
-	cmdProcessor      engine.CmdProcessor
-	cmdFactory        *commands.Factory
-	signingKeyManager auth.SigningKeyManager
-	logStreamManager  logstream.Manager
-	eventManager      *events.EventManager
+	logger           logger.Logger
+	dbClient         *db.Client
+	cmdProcessor     engine.CmdProcessor
+	cmdFactory       *commands.Factory
+	jwtKeyManager    sign.JWTKeyManager
+	logStreamManager logstream.Manager
+	eventManager     *events.EventManager
 }
 
 // NewService creates an instance of Service
@@ -187,11 +188,11 @@ func NewService(
 	dbClient *db.Client,
 	cmdProcessor engine.CmdProcessor,
 	cmdFactory *commands.Factory,
-	signingKeyManager auth.SigningKeyManager,
+	jwtKeyManager sign.JWTKeyManager,
 	logStreamManager logstream.Manager,
 	eventManager *events.EventManager,
 ) Service {
-	return &service{logger, dbClient, cmdProcessor, cmdFactory, signingKeyManager, logStreamManager, eventManager}
+	return &service{logger, dbClient, cmdProcessor, cmdFactory, jwtKeyManager, logStreamManager, eventManager}
 }
 
 func (s *service) GetJobByID(ctx context.Context, jobID string) (*models.Job, error) {
@@ -794,7 +795,7 @@ func (s *service) ClaimJob(ctx context.Context, runnerID string) (*ClaimJobRespo
 		if job != nil {
 			maxJobDuration := time.Duration(job.MaxJobDuration) * time.Minute
 			expiration := time.Now().Add(maxJobDuration + time.Hour)
-			token, err := s.signingKeyManager.GenerateToken(ctx, &auth.TokenInput{
+			token, err := s.jwtKeyManager.GenerateToken(ctx, &sign.TokenInput{
 				// Expiration is job timeout plus 1 hour to give the job time to gracefully exit
 				Expiration: &expiration,
 				Subject:    fmt.Sprintf("job-%s", job.Metadata.ID),

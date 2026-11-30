@@ -13,9 +13,16 @@ type MockManager struct {
 	mock.Mock
 }
 
-// Create provides a mock function with given fields: ctx, key, value
-func (_m *MockManager) Create(ctx context.Context, key string, value string) ([]byte, error) {
-	ret := _m.Called(ctx, key, value)
+// Create provides a mock function with given fields: ctx, key, value, opts
+func (_m *MockManager) Create(ctx context.Context, key string, value string, opts ...Option) ([]byte, error) {
+	_va := make([]interface{}, len(opts))
+	for _i := range opts {
+		_va[_i] = opts[_i]
+	}
+	var _ca []interface{}
+	_ca = append(_ca, ctx, key, value)
+	_ca = append(_ca, _va...)
+	ret := _m.Called(_ca...)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Create")
@@ -23,19 +30,19 @@ func (_m *MockManager) Create(ctx context.Context, key string, value string) ([]
 
 	var r0 []byte
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string, string) ([]byte, error)); ok {
-		return rf(ctx, key, value)
+	if rf, ok := ret.Get(0).(func(context.Context, string, string, ...Option) ([]byte, error)); ok {
+		return rf(ctx, key, value, opts...)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, string, string) []byte); ok {
-		r0 = rf(ctx, key, value)
+	if rf, ok := ret.Get(0).(func(context.Context, string, string, ...Option) []byte); ok {
+		r0 = rf(ctx, key, value, opts...)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]byte)
 		}
 	}
 
-	if rf, ok := ret.Get(1).(func(context.Context, string, string) error); ok {
-		r1 = rf(ctx, key, value)
+	if rf, ok := ret.Get(1).(func(context.Context, string, string, ...Option) error); ok {
+		r1 = rf(ctx, key, value, opts...)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -43,9 +50,16 @@ func (_m *MockManager) Create(ctx context.Context, key string, value string) ([]
 	return r0, r1
 }
 
-// Get provides a mock function with given fields: ctx, key, secretData
-func (_m *MockManager) Get(ctx context.Context, key string, secretData []byte) (string, error) {
-	ret := _m.Called(ctx, key, secretData)
+// Get provides a mock function with given fields: ctx, key, secretData, opts
+func (_m *MockManager) Get(ctx context.Context, key string, secretData []byte, opts ...Option) (string, error) {
+	_va := make([]interface{}, len(opts))
+	for _i := range opts {
+		_va[_i] = opts[_i]
+	}
+	var _ca []interface{}
+	_ca = append(_ca, ctx, key, secretData)
+	_ca = append(_ca, _va...)
+	ret := _m.Called(_ca...)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Get")
@@ -53,17 +67,17 @@ func (_m *MockManager) Get(ctx context.Context, key string, secretData []byte) (
 
 	var r0 string
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string, []byte) (string, error)); ok {
-		return rf(ctx, key, secretData)
+	if rf, ok := ret.Get(0).(func(context.Context, string, []byte, ...Option) (string, error)); ok {
+		return rf(ctx, key, secretData, opts...)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, string, []byte) string); ok {
-		r0 = rf(ctx, key, secretData)
+	if rf, ok := ret.Get(0).(func(context.Context, string, []byte, ...Option) string); ok {
+		r0 = rf(ctx, key, secretData, opts...)
 	} else {
 		r0 = ret.Get(0).(string)
 	}
 
-	if rf, ok := ret.Get(1).(func(context.Context, string, []byte) error); ok {
-		r1 = rf(ctx, key, secretData)
+	if rf, ok := ret.Get(1).(func(context.Context, string, []byte, ...Option) error); ok {
+		r1 = rf(ctx, key, secretData, opts...)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -71,9 +85,16 @@ func (_m *MockManager) Get(ctx context.Context, key string, secretData []byte) (
 	return r0, r1
 }
 
-// Update provides a mock function with given fields: ctx, key, secretData, newValue
-func (_m *MockManager) Update(ctx context.Context, key string, secretData []byte, newValue string) ([]byte, error) {
-	ret := _m.Called(ctx, key, secretData, newValue)
+// Update provides a mock function with given fields: ctx, key, secretData, newValue, opts
+func (_m *MockManager) Update(ctx context.Context, key string, secretData []byte, newValue string, opts ...Option) ([]byte, error) {
+	_va := make([]interface{}, len(opts))
+	for _i := range opts {
+		_va[_i] = opts[_i]
+	}
+	var _ca []interface{}
+	_ca = append(_ca, ctx, key, secretData, newValue)
+	_ca = append(_ca, _va...)
+	ret := _m.Called(_ca...)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Update")
@@ -81,19 +102,19 @@ func (_m *MockManager) Update(ctx context.Context, key string, secretData []byte
 
 	var r0 []byte
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string, []byte, string) ([]byte, error)); ok {
-		return rf(ctx, key, secretData, newValue)
+	if rf, ok := ret.Get(0).(func(context.Context, string, []byte, string, ...Option) ([]byte, error)); ok {
+		return rf(ctx, key, secretData, newValue, opts...)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, string, []byte, string) []byte); ok {
-		r0 = rf(ctx, key, secretData, newValue)
+	if rf, ok := ret.Get(0).(func(context.Context, string, []byte, string, ...Option) []byte); ok {
+		r0 = rf(ctx, key, secretData, newValue, opts...)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]byte)
 		}
 	}
 
-	if rf, ok := ret.Get(1).(func(context.Context, string, []byte, string) error); ok {
-		r1 = rf(ctx, key, secretData, newValue)
+	if rf, ok := ret.Get(1).(func(context.Context, string, []byte, string, ...Option) error); ok {
+		r1 = rf(ctx, key, secretData, newValue, opts...)
 	} else {
 		r1 = ret.Error(1)
 	}

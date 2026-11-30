@@ -15,10 +15,13 @@ import (
 // The function will assign the user or service account caller.
 type CreateActivityEventInput struct {
 	NamespacePath *string
-	Payload       any
-	Action        models.ActivityEventAction
-	TargetType    models.ActivityEventTargetType
-	TargetID      string
+	// NamespaceID, when set, is the namespaces row ID for NamespacePath, which saves the write a lookup. The
+	// audit emitter sets it from its own namespace read.
+	NamespaceID *string
+	Payload     any
+	Action      models.ActivityEventAction
+	TargetType  models.ActivityEventTargetType
+	TargetID    string
 }
 
 // CreateActivityEvent records an activity event attributed to the caller on the
@@ -56,6 +59,7 @@ func CreateActivityEvent(ctx context.Context, dbClient *db.Client, input *Create
 		UserID:           userID,
 		ServiceAccountID: serviceAccountID,
 		NamespacePath:    input.NamespacePath,
+		NamespaceID:      input.NamespaceID,
 		Action:           input.Action,
 		TargetType:       input.TargetType,
 		TargetID:         input.TargetID,

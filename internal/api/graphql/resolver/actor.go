@@ -85,6 +85,14 @@ func (r *ActorResolver) ToSCIMActor() (*SCIMActorResolver, bool) {
 	return &SCIMActorResolver{r.actorFields}, true
 }
 
+// ToFederatedRegistryActor resolves federated registry actors
+func (r *ActorResolver) ToFederatedRegistryActor() (*FederatedRegistryActorResolver, bool) {
+	if r.actor.Type != models.ActorTypeFederatedRegistry {
+		return nil, false
+	}
+	return &FederatedRegistryActorResolver{r.actorFields}, true
+}
+
 // actorFields resolves the fields every Actor type shares.
 type actorFields struct {
 	actor models.Actor
@@ -213,5 +221,10 @@ type SystemActorResolver struct {
 
 // SCIMActorResolver resolves the SCIMActor type.
 type SCIMActorResolver struct {
+	actorFields
+}
+
+// FederatedRegistryActorResolver resolves the FederatedRegistryActor type.
+type FederatedRegistryActorResolver struct {
 	actorFields
 }

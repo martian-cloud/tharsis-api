@@ -1,6 +1,8 @@
 package models
 
 import (
+	"time"
+
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 )
@@ -10,28 +12,41 @@ var _ Model = (*AsymSigningKey)(nil)
 // AsymSigningKeyStatus represents the various states for a asymmetric signing key resource
 type AsymSigningKeyStatus string
 
-// AsymSigningKey status types
+// AsymSigningKey status types. A key moves creating → active → decommissioning → decommissioned. Only the active
+// key of a usage signs; decommissioned is terminal: the private key has been deleted, but the row and its public
+// key are kept forever so that everything the key signed stays verifiable.
 const (
 	AsymSigningKeyStatusCreating        AsymSigningKeyStatus = "creating"
 	AsymSigningKeyStatusActive          AsymSigningKeyStatus = "active"
 	AsymSigningKeyStatusDecommissioning AsymSigningKeyStatus = "decommissioning"
+	AsymSigningKeyStatusDecommissioned  AsymSigningKeyStatus = "decommissioned"
 )
 
-// AsymSigningKeyUsage is what a signing key signs. The database column defaults to jws.
+// AsymSigningKeyUsage is what a signing key signs. Each usage has its own active key and rotation.
 type AsymSigningKeyUsage string
 
 // AsymSigningKeyUsage types
 const (
-	// AsymSigningKeyUsageJWS keys sign JWTs and are published in the JWK set.
+	// AsymSigningKeyUsageJWS keys sign JWTs (RS256) and are published in the JWK set.
 	AsymSigningKeyUsageJWS AsymSigningKeyUsage = "jws"
+	// AsymSigningKeyUsageAuditCheckpoint keys sign audit log checkpoints (Ed25519 signed notes).
+	AsymSigningKeyUsageAuditCheckpoint AsymSigningKeyUsage = "audit_checkpoint"
 )
 
-// AsymSigningKey represents a GPG key used for signing
+// AsymSigningKey is an asymmetric key, held by a signing key provider plugin, used for signing
 type AsymSigningKey struct {
-	PublicKey  []byte
-	PluginData []byte
-	Metadata   ResourceMetadata
-	Status     AsymSigningKeyStatus
+	// ActivatedAt is when the key became active.
+	ActivatedAt *time.Time
+	// DecommissioningAt is when the key stopped being the active key; its decommission period runs from here.
+	DecommissioningAt *time.Time
+	// DecommissionedAt is when the key was retired and its private key deleted.
+	DecommissionedAt *time.Time
+	PublicKey        []byte
+	PluginData       []byte
+	Metadata         ResourceMetadata
+	Status           AsymSigningKeyStatus
+	// KeyUsage is what the key signs.
+	KeyUsage   AsymSigningKeyUsage
 	PubKeyID   string
 	PluginType string
 }

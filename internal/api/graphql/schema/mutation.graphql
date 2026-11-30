@@ -306,4 +306,8 @@ type Mutation {
   deleteCleanupPolicy(
     input: DeleteCleanupPolicyInput!
   ): CleanupPolicyMutationPayload!
+  verifyAuditEvent(input: VerifyAuditEventInput!): VerifyAuditEventPayload!
+  decryptAuditEventActorPii(
+    input: DecryptAuditEventActorPIIInput!
+  ): DecryptAuditEventActorPIIPayload!
 }

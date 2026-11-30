@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"google.golang.org/grpc"
 )
 
@@ -30,13 +31,13 @@ func TestRequestIDUnary(t *testing.T) {
 func TestWithRequestID(t *testing.T) {
 	ctx := withRequestID(t.Context())
 
-	// withRequestID uses logger.WithRequestID which stores a UUID.
-	// We can't read it back directly, but we can verify the context changed.
-	assert.NotEqual(t, t.Context(), ctx)
+	requestID := auth.GetRequestID(ctx)
+	_, err := uuid.Parse(requestID)
+	assert.NoError(t, err)
 
-	// Call it twice to verify unique IDs (different contexts).
+	// Call it twice to verify unique IDs.
 	ctx2 := withRequestID(t.Context())
-	assert.NotEqual(t, ctx, ctx2)
+	assert.NotEqual(t, requestID, auth.GetRequestID(ctx2))
 }
 
 func TestRequestIDIsValidUUID(t *testing.T) {

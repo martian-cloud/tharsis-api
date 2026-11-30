@@ -7,6 +7,7 @@ import { useFragment, useSubscription } from 'react-relay/hooks';
 import { Route, Routes } from 'react-router-dom';
 import { ConnectionHandler, ConnectionInterface, GraphQLSubscriptionConfig, RecordSourceProxy } from 'relay-runtime';
 import NamespaceActivity from '../namespace/activity/NamespaceActivity';
+import NamespaceAuditEvents from '../namespace/audit/NamespaceAuditEvents';
 import NamespaceMemberships from '../namespace/members/NamespaceMemberships';
 import Variables from '../namespace/variables/Variables';
 import CleanupPolicies from '../namespace/cleanuppolicy/CleanupPolicies';
@@ -81,6 +82,7 @@ function WorkspaceDetails(props: Props) {
       ...NamespaceMembershipsFragment_memberships
       ...WorkspaceSettingsFragment_workspace
       ...NamespaceActivityFragment_activity
+      ...NamespaceAuditEventsFragment_namespace
       ...ProviderMirrorsFragment_namespace
       ...CleanupPoliciesFragment_namespace
       ...WorkspaceRoleBindingFragment_workspace
@@ -171,6 +173,7 @@ function WorkspaceDetails(props: Props) {
             <Routes>
               <Route path={`${workspacePath}/*`} element={<WorkspaceDetailsIndex fragmentRef={data} />} />
               <Route path={`${workspacePath}/-/activity/*`} element={<NamespaceActivity fragmentRef={data} />} />
+              <Route path={`${workspacePath}/-/audit_events/*`} element={<NamespaceAuditEvents fragmentRef={data} />} />
               <Route path={`${workspacePath}/-/jobs/:jobId`} element={<JobDetails />} />
               <Route path={`${workspacePath}/-/runs/*`} element={<Runs fragmentRef={data} />} />
               <Route path={`${workspacePath}/-/vcs_events/*`} element={<VCSEvents fragmentRef={data} />} />
