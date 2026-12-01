@@ -51,6 +51,10 @@ type CreateRunInput struct {
 	// would otherwise flood the activity feed with noise.
 	SkipActivityEvent bool
 
+	// SkipManagedIdentityAccessRuleIDs are access rules to leave out of evaluation. Set for assessment
+	// runs, which have no principal to match an eligible_principals rule against.
+	SkipManagedIdentityAccessRuleIDs []string
+
 	// VariablesObjectStoreKey is the key of the run variables the caller already uploaded (in Prepare,
 	// before the transaction), stored on the run row at insert.
 	VariablesObjectStoreKey string
@@ -114,9 +118,13 @@ func Create(
 		ModuleSource:          input.ModuleRegistrySource,
 		ModuleSemanticVersion: input.ModuleVersion,
 	}
+	var enforceOpts []rules.EnforceOption
+	if len(input.SkipManagedIdentityAccessRuleIDs) > 0 {
+		enforceOpts = append(enforceOpts, rules.WithSkipManagedIdentityAccessRuleIDs(input.SkipManagedIdentityAccessRuleIDs...))
+	}
 	// The identities that pass the rules are recorded on the run's nodes: a job may only create
 	// credentials for the identities on its own node, so one assigned after this check is not usable.
-	managedIdentityIDs, err := ruleEnforcer.EnforceRules(ctx, managedIdentities, runDetails)
+	managedIdentityIDs, err := ruleEnforcer.EnforceRules(ctx, managedIdentities, runDetails, enforceOpts...)
 	if err != nil {
 		return nil, err
 	}

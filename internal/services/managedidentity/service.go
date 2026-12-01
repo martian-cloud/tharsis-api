@@ -1006,7 +1006,7 @@ func (s *service) GetManagedIdentityAccessRules(ctx context.Context, managedIden
 
 	resp, err := s.dbClient.ManagedIdentities.GetManagedIdentityAccessRules(ctx, &db.GetManagedIdentityAccessRulesInput{
 		Filter: &db.ManagedIdentityAccessRuleFilter{
-			ManagedIdentityID: &managedIdentity.Metadata.ID,
+			ManagedIdentityIDs: []string{managedIdentity.Metadata.ID},
 		},
 	})
 	if err != nil {
@@ -1173,7 +1173,7 @@ func (s *service) CreateManagedIdentityAccessRule(ctx context.Context, input *mo
 	newAccessRules, err := s.dbClient.ManagedIdentities.GetManagedIdentityAccessRules(txContext,
 		&db.GetManagedIdentityAccessRulesInput{
 			Filter: &db.ManagedIdentityAccessRuleFilter{
-				ManagedIdentityID: &rule.ManagedIdentityID,
+				ManagedIdentityIDs: []string{rule.ManagedIdentityID},
 			},
 			PaginationOptions: &pagination.Options{
 				First: ptr.Int32(0),

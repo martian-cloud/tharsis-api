@@ -1922,7 +1922,7 @@ func TestGetManagedIdentityAccessRules(t *testing.T) {
 			input: sampleManagedIdentity,
 			dbInput: &db.GetManagedIdentityAccessRulesInput{
 				Filter: &db.ManagedIdentityAccessRuleFilter{
-					ManagedIdentityID: &sampleManagedIdentity.Metadata.ID,
+					ManagedIdentityIDs: []string{sampleManagedIdentity.Metadata.ID},
 				},
 			},
 			expectAccessRules: sampleAccessRules,
@@ -1935,7 +1935,7 @@ func TestGetManagedIdentityAccessRules(t *testing.T) {
 			input: sampleManagedIdentity,
 			dbInput: &db.GetManagedIdentityAccessRulesInput{
 				Filter: &db.ManagedIdentityAccessRuleFilter{
-					ManagedIdentityID: &sampleManagedIdentity.Metadata.ID,
+					ManagedIdentityIDs: []string{sampleManagedIdentity.Metadata.ID},
 				},
 			},
 			authError: errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
@@ -2394,7 +2394,7 @@ func TestCreateManagedIdentityAccessRule(t *testing.T) {
 			if test.limit > 0 {
 				mockManagedIdentities.On("GetManagedIdentityAccessRules", mock.Anything, &db.GetManagedIdentityAccessRulesInput{
 					Filter: &db.ManagedIdentityAccessRuleFilter{
-						ManagedIdentityID: &sampleManagedIdentity.Metadata.ID,
+						ManagedIdentityIDs: []string{sampleManagedIdentity.Metadata.ID},
 					},
 					PaginationOptions: &pagination.Options{
 						First: ptr.Int32(0),

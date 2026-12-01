@@ -3,6 +3,7 @@ package rules
 import (
 	"context"
 	"encoding/hex"
+	"slices"
 	"testing"
 
 	"github.com/aws/smithy-go/ptr"
@@ -44,8 +45,12 @@ func TestEnforceRules(t *testing.T) {
 		stateVersionRun *models.Run
 		name            string
 		expectErrorCode errors.CodeType
-		rules           []models.ManagedIdentityAccessRule
-		teams           []models.Team
+		// expectErrorMessage, when set, must appear in the returned error. Rule diagnostics are
+		// user-facing, so the wording is asserted and not just the code.
+		expectErrorMessage string
+		rules              []models.ManagedIdentityAccessRule
+		teams              []models.Team
+		skipRuleIDs        []string
 	}{
 		{
 			name:       "user is allowed to create run because user is team member and team is in managed identity access rule",
@@ -786,6 +791,134 @@ func TestEnforceRules(t *testing.T) {
 				IsDestroy: true,
 			},
 		},
+		{
+			name: "skipped eligible_principals rule is not evaluated for a run with no principal",
+			buildRunDetails: func(_ *testing.T) *RunDetails {
+				return &RunDetails{RunStage: models.JobPlanType}
+			},
+			rules: []models.ManagedIdentityAccessRule{
+				{
+					Metadata:          models.ResourceMetadata{ID: "rule-1"},
+					Type:              models.ManagedIdentityAccessRuleEligiblePrincipals,
+					RunStage:          models.JobPlanType,
+					ManagedIdentityID: managedIdentity.Metadata.ID,
+					AllowedUserIDs:    []string{"some-other-user"},
+				},
+			},
+			skipRuleIDs: []string{"rule-1"},
+		},
+		{
+			name: "eligible_principals rule that is not skipped is denied for a run with no principal",
+			buildRunDetails: func(_ *testing.T) *RunDetails {
+				return &RunDetails{RunStage: models.JobPlanType}
+			},
+			rules: []models.ManagedIdentityAccessRule{
+				{
+					Metadata:          models.ResourceMetadata{ID: "rule-1"},
+					Type:              models.ManagedIdentityAccessRuleEligiblePrincipals,
+					RunStage:          models.JobPlanType,
+					ManagedIdentityID: managedIdentity.Metadata.ID,
+					AllowedUserIDs:    []string{"some-other-user"},
+				},
+			},
+			// A different rule's ID must not leak onto this one.
+			skipRuleIDs:        []string{"some-other-rule"},
+			expectErrorCode:    errors.EForbidden,
+			expectErrorMessage: "this run has no user or service account to match against",
+		},
+		{
+			name: "skipping one rule leaves the other rules of its type to be evaluated",
+			buildRunDetails: func(_ *testing.T) *RunDetails {
+				return &RunDetails{RunStage: models.JobPlanType}
+			},
+			// Skipped rules are left out, not counted as passing, so the remaining rule still has to
+			// satisfy the type's OR group.
+			rules: []models.ManagedIdentityAccessRule{
+				{
+					Metadata:          models.ResourceMetadata{ID: "rule-1"},
+					Type:              models.ManagedIdentityAccessRuleEligiblePrincipals,
+					RunStage:          models.JobPlanType,
+					ManagedIdentityID: managedIdentity.Metadata.ID,
+					AllowedUserIDs:    []string{"some-other-user"},
+				},
+				{
+					Metadata:          models.ResourceMetadata{ID: "rule-2"},
+					Type:              models.ManagedIdentityAccessRuleEligiblePrincipals,
+					RunStage:          models.JobPlanType,
+					ManagedIdentityID: managedIdentity.Metadata.ID,
+					AllowedUserIDs:    []string{"yet-another-user"},
+				},
+			},
+			skipRuleIDs:        []string{"rule-1"},
+			expectErrorCode:    errors.EForbidden,
+			expectErrorMessage: "this run has no user or service account to match against",
+		},
+		{
+			name: "skipping an eligible_principals rule does not skip a module_attestation rule",
+			buildRunDetails: func(_ *testing.T) *RunDetails {
+				// No module source, which the module attestation rule rejects. Rule types are ANDed, so
+				// this surfaces only if the attestation rule was evaluated.
+				return &RunDetails{RunStage: models.JobPlanType}
+			},
+			rules: []models.ManagedIdentityAccessRule{
+				{
+					Metadata:          models.ResourceMetadata{ID: "rule-1"},
+					Type:              models.ManagedIdentityAccessRuleEligiblePrincipals,
+					RunStage:          models.JobPlanType,
+					ManagedIdentityID: managedIdentity.Metadata.ID,
+					AllowedUserIDs:    []string{"some-other-user"},
+				},
+				{
+					Metadata:          models.ResourceMetadata{ID: "rule-2"},
+					Type:              models.ManagedIdentityAccessRuleModuleAttestation,
+					RunStage:          models.JobPlanType,
+					ManagedIdentityID: managedIdentity.Metadata.ID,
+					ModuleAttestationPolicies: []models.ManagedIdentityAccessRuleModuleAttestationPolicy{
+						{PublicKey: pubKey},
+					},
+					VerifyStateLineage: true,
+				},
+			},
+			skipRuleIDs:        []string{"rule-1"},
+			expectErrorCode:    errors.EForbidden,
+			expectErrorMessage: "module attestation rule is only supported for modules in a tharsis registry",
+		},
+		{
+			name:       "user who is not eligible is still denied when a different rule is skipped",
+			callerType: "user",
+			buildRunDetails: func(_ *testing.T) *RunDetails {
+				return &RunDetails{RunStage: models.JobPlanType}
+			},
+			rules: []models.ManagedIdentityAccessRule{
+				{
+					Metadata:          models.ResourceMetadata{ID: "rule-1"},
+					Type:              models.ManagedIdentityAccessRuleEligiblePrincipals,
+					RunStage:          models.JobPlanType,
+					ManagedIdentityID: managedIdentity.Metadata.ID,
+					AllowedUserIDs:    []string{"some-other-user"},
+				},
+			},
+			skipRuleIDs:        []string{"some-other-rule"},
+			expectErrorCode:    errors.EForbidden,
+			expectErrorMessage: "user user1 is not an eligible principal",
+		},
+		{
+			name:       "skipping is not tied to the caller type, so whoever passes the IDs owns that decision",
+			callerType: "user",
+			buildRunDetails: func(_ *testing.T) *RunDetails {
+				return &RunDetails{RunStage: models.JobPlanType}
+			},
+			rules: []models.ManagedIdentityAccessRule{
+				{
+					Metadata:          models.ResourceMetadata{ID: "rule-1"},
+					Type:              models.ManagedIdentityAccessRuleEligiblePrincipals,
+					RunStage:          models.JobPlanType,
+					ManagedIdentityID: managedIdentity.Metadata.ID,
+					AllowedUserIDs:    []string{"some-other-user"},
+				},
+			},
+			skipRuleIDs: []string{"rule-1"},
+		},
 	}
 
 	for _, test := range tests {
@@ -830,7 +963,7 @@ func TestEnforceRules(t *testing.T) {
 
 			mockManagedIdentities.On("GetManagedIdentityAccessRules", ctx, &db.GetManagedIdentityAccessRulesInput{
 				Filter: &db.ManagedIdentityAccessRuleFilter{
-					ManagedIdentityID: &managedIdentity.Metadata.ID,
+					ManagedIdentityIDs: []string{managedIdentity.Metadata.ID},
 				},
 			}).Return(&db.ManagedIdentityAccessRulesResult{
 				ManagedIdentityAccessRules: test.rules,
@@ -861,10 +994,21 @@ func TestEnforceRules(t *testing.T) {
 
 			enforcer := NewRuleEnforcer(&dbClient).(*ruleEnforcer)
 
-			err := enforcer.enforceRulesForManagedIdentity(ctx, &managedIdentity, test.buildRunDetails(t))
+			err := enforcer.enforceRulesForManagedIdentity(ctx, &managedIdentity, test.buildRunDetails(t),
+				&EnforceOptions{SkipManagedIdentityAccessRuleIDs: test.skipRuleIDs})
+
+			// A managed identity rule is never unsatisfied for want of authentication: an absent
+			// caller is a condition the rule itself has to account for.
+			if err != nil {
+				assert.NotContains(t, err.Error(), auth.ErrNoCaller.Error())
+			}
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err), "unexpected error returned %v", err)
+				if test.expectErrorMessage != "" {
+					require.Error(t, err)
+					assert.Contains(t, err.Error(), test.expectErrorMessage)
+				}
 				return
 			}
 
@@ -874,19 +1018,37 @@ func TestEnforceRules(t *testing.T) {
 }
 
 func TestEnforceRules_MultipleIdentities(t *testing.T) {
-	identities := []models.ManagedIdentity{
-		{Metadata: models.ResourceMetadata{ID: "mi-1"}},
-		{Metadata: models.ResourceMetadata{ID: "mi-2"}},
-		{Metadata: models.ResourceMetadata{ID: "mi-3"}},
+	identity := func(id string) models.ManagedIdentity {
+		return models.ManagedIdentity{Metadata: models.ResourceMetadata{ID: id, TRN: trn.TypeManagedIdentity.Build("group/" + id)}}
 	}
+	identities := []models.ManagedIdentity{identity("mi-1"), identity("mi-2"), identity("mi-3")}
 	input := &RunDetails{RunStage: models.JobApplyType}
+
+	// Nobody can satisfy this without a caller on the context, so it passes only if skipped.
+	eligibleRule := func(ruleID, identityID string) models.ManagedIdentityAccessRule {
+		return models.ManagedIdentityAccessRule{
+			Metadata:          models.ResourceMetadata{ID: ruleID},
+			Type:              models.ManagedIdentityAccessRuleEligiblePrincipals,
+			RunStage:          input.RunStage,
+			ManagedIdentityID: identityID,
+			AllowedUserIDs:    []string{"some-other-user"},
+		}
+	}
+	rulesByIdentity := map[string][]models.ManagedIdentityAccessRule{
+		"mi-1": {eligibleRule("rule-1", "mi-1")},
+		"mi-2": {eligibleRule("rule-2", "mi-2")},
+	}
 
 	testCases := []struct {
 		name            string
 		identities      []models.ManagedIdentity
+		rulesByIdentity map[string][]models.ManagedIdentityAccessRule
+		opts            []EnforceOption
 		failID          string
+		denyID          string
 		expectIDs       []string
 		expectErrorCode errors.CodeType
+		expectInError   string
 	}{
 		{
 			name:      "no identities returns an empty, non-nil slice",
@@ -903,6 +1065,37 @@ func TestEnforceRules_MultipleIdentities(t *testing.T) {
 			failID:          "mi-2",
 			expectErrorCode: errors.EInternal,
 		},
+		{
+			name:            "a rule that is not skipped is enforced for a run with no principal",
+			identities:      identities[:2],
+			rulesByIdentity: rulesByIdentity,
+			denyID:          "mi-1",
+			expectErrorCode: errors.EForbidden,
+			expectInError:   "group/mi-1",
+		},
+		{
+			name:            "the skip list applies across identities, so an unlisted rule on a later identity is still enforced",
+			identities:      identities[:2],
+			rulesByIdentity: rulesByIdentity,
+			opts:            []EnforceOption{WithSkipManagedIdentityAccessRuleIDs("rule-1")},
+			denyID:          "mi-2",
+			expectErrorCode: errors.EForbidden,
+			expectInError:   "group/mi-2",
+		},
+		{
+			name:            "every rule skipped across identities returns all of them",
+			identities:      identities[:2],
+			rulesByIdentity: rulesByIdentity,
+			opts:            []EnforceOption{WithSkipManagedIdentityAccessRuleIDs("rule-1", "rule-2")},
+			expectIDs:       []string{"mi-1", "mi-2"},
+		},
+		{
+			name:            "repeated options accumulate",
+			identities:      identities[:2],
+			rulesByIdentity: rulesByIdentity,
+			opts:            []EnforceOption{WithSkipManagedIdentityAccessRuleIDs("rule-1"), WithSkipManagedIdentityAccessRuleIDs("rule-2")},
+			expectIDs:       []string{"mi-1", "mi-2"},
+		},
 	}
 
 	for _, test := range testCases {
@@ -910,7 +1103,7 @@ func TestEnforceRules_MultipleIdentities(t *testing.T) {
 			mockManagedIdentities := db.NewMockManagedIdentities(t)
 			for _, mi := range test.identities {
 				matchID := mock.MatchedBy(func(in *db.GetManagedIdentityAccessRulesInput) bool {
-					return *in.Filter.ManagedIdentityID == mi.Metadata.ID
+					return slices.Equal(in.Filter.ManagedIdentityIDs, []string{mi.Metadata.ID})
 				})
 				if mi.Metadata.ID == test.failID {
 					// Later identities have no expectation, so the mock fails the test if they are checked.
@@ -919,15 +1112,23 @@ func TestEnforceRules_MultipleIdentities(t *testing.T) {
 					break
 				}
 				mockManagedIdentities.On("GetManagedIdentityAccessRules", mock.Anything, matchID).
-					Return(&db.ManagedIdentityAccessRulesResult{}, nil).Once()
+					Return(&db.ManagedIdentityAccessRulesResult{ManagedIdentityAccessRules: test.rulesByIdentity[mi.Metadata.ID]}, nil).Once()
+				if mi.Metadata.ID == test.denyID {
+					break
+				}
 			}
 
 			enforcer := NewRuleEnforcer(&db.Client{ManagedIdentities: mockManagedIdentities})
 
-			ids, err := enforcer.EnforceRules(context.Background(), test.identities, input)
+			ids, err := enforcer.EnforceRules(context.Background(), test.identities, input, test.opts...)
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
 				assert.Nil(t, ids)
+				if test.expectInError != "" {
+					require.Error(t, err)
+					assert.Contains(t, err.Error(), test.expectInError)
+					assert.NotContains(t, err.Error(), auth.ErrNoCaller.Error())
+				}
 				return
 			}
 

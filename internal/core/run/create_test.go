@@ -851,6 +851,91 @@ func TestCreate_AutoApplyRunApplyStageRuleDenied(t *testing.T) {
 	assert.Nil(t, run)
 }
 
+// captureEnforceOptions records the options EnforceRules is called with at the given stage, so what
+// Create hands the rule enforcer can be asserted directly. The mock unrolls variadic options into
+// extra arguments, so the expectation has to account for them when any are passed.
+func (e *createTestEnv) captureEnforceOptions(ctx context.Context, stage models.JobType, expectOptions bool) func() *rules.EnforceOptions {
+	captured := &rules.EnforceOptions{}
+	args := []any{ctx, mock.Anything, matchRunStage(stage)}
+	if expectOptions {
+		args = append(args, mock.Anything)
+	}
+	e.ruleEnforcer.On("EnforceRules", args...).
+		Run(func(a mock.Arguments) {
+			for _, arg := range a[3:] {
+				arg.(rules.EnforceOption)(captured)
+			}
+		}).
+		Return([]string{"mi-1"}, nil).Once()
+	return func() *rules.EnforceOptions { return captured }
+}
+
+func TestCreate_PassesSkippedRulesToRuleEnforcer(t *testing.T) {
+	ctx := callerCtx()
+	env := newCreateTestEnv(t)
+
+	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
+		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+	env.managedIDs.On("GetManagedIdentitiesForWorkspace", ctx, "ws-1").
+		Return([]models.ManagedIdentity{{Metadata: models.ResourceMetadata{ID: "mi-1"}}}, nil)
+	options := env.captureEnforceOptions(ctx, models.JobPlanType, true)
+	env.stubCreatePersistence(ctx)
+
+	_, err := env.create(ctx, &CreateRunInput{
+		CreatedBy:                        models.SystemActor(),
+		WorkspaceID:                      "ws-1",
+		SkipManagedIdentityAccessRuleIDs: []string{"rule-1", "rule-2"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"rule-1", "rule-2"}, options().SkipManagedIdentityAccessRuleIDs)
+}
+
+func TestCreate_PassesNoOptionsWhenNothingIsSkipped(t *testing.T) {
+	ctx := callerCtx()
+	env := newCreateTestEnv(t)
+
+	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
+		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+	env.managedIDs.On("GetManagedIdentitiesForWorkspace", ctx, "ws-1").
+		Return([]models.ManagedIdentity{{Metadata: models.ResourceMetadata{ID: "mi-1"}}}, nil)
+	// No options are expected, so the mock fails the test if any are passed.
+	env.captureEnforceOptions(ctx, models.JobPlanType, false)
+	env.stubCreatePersistence(ctx)
+
+	_, err := env.create(ctx, &CreateRunInput{
+		CreatedBy:   models.SystemActor(),
+		WorkspaceID: "ws-1",
+	})
+	require.NoError(t, err)
+}
+
+func TestCreate_AssessmentRunDoesNotEnforceApplyStageRules(t *testing.T) {
+	ctx := callerCtx()
+	env := newCreateTestEnv(t)
+
+	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
+		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+	env.managedIDs.On("GetManagedIdentitiesForWorkspace", ctx, "ws-1").
+		Return([]models.ManagedIdentity{{Metadata: models.ResourceMetadata{ID: "mi-1"}}}, nil)
+	// Only a plan-stage call is stubbed, so an apply-stage call fails the test. AutoApply is set
+	// deliberately: being speculative is what keeps an assessment run out of the apply-stage check,
+	// so skipped plan-stage rules can never reach it.
+	env.captureEnforceOptions(ctx, models.JobPlanType, true)
+	env.stubCreatePersistence(ctx)
+
+	run, err := env.create(ctx, &CreateRunInput{
+		CreatedBy:                        models.SystemActor(),
+		WorkspaceID:                      "ws-1",
+		IsAssessmentRun:                  true,
+		AutoApply:                        true,
+		Speculative:                      ptr.Bool(true),
+		ModuleSource:                     ptr.String("group/module/aws"),
+		SkipManagedIdentityAccessRuleIDs: []string{"rule-1"},
+	})
+	require.NoError(t, err)
+	assert.Nil(t, run.Apply)
+}
+
 func TestCreate_RunLimitExceeded(t *testing.T) {
 	ctx := callerCtx()
 	env := newCreateTestEnv(t)

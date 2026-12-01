@@ -109,7 +109,10 @@ type ManagedIdentityFilter struct {
 
 // ManagedIdentityAccessRuleFilter contains the supported fields for filtering ManagedIdentityAccessRule resources
 type ManagedIdentityAccessRuleFilter struct {
-	ManagedIdentityID            *string
+	// ManagedIdentityIDs matches the rules of any of the identities, aliases included. A non-nil empty
+	// list matches nothing, unlike the other list filters here, so a caller that ends up with no
+	// identities can never be handed every rule.
+	ManagedIdentityIDs           []string
 	ManagedIdentityAccessRuleIDs []string
 }
 
@@ -179,19 +182,21 @@ func (m *managedIdentities) GetManagedIdentityAccessRules(ctx context.Context,
 
 	if input.Filter != nil {
 
-		if input.Filter.ManagedIdentityID != nil {
-			ex = ex.Append(
-				goqu.Or(
-					goqu.I("managed_identity_id").
-						Eq(dialect.From("managed_identities").
-							Select("managed_identities.alias_source_id").
-							Where(goqu.Ex{"managed_identities.id": input.Filter.ManagedIdentityID})),
-					goqu.I("managed_identity_id").
-						Eq(dialect.From("managed_identities").
-							Select("managed_identities.id").
-							Where(goqu.Ex{"managed_identities.id": input.Filter.ManagedIdentityID})),
-				),
-			)
+		if input.Filter.ManagedIdentityIDs != nil {
+			if len(input.Filter.ManagedIdentityIDs) == 0 {
+				// An empty IN list is a SQL error, so match nothing explicitly.
+				ex = ex.Append(goqu.L("false"))
+			} else {
+				ex = ex.Append(
+					goqu.Or(
+						goqu.I("managed_identity_id").
+							In(dialect.From("managed_identities").
+								Select("managed_identities.alias_source_id").
+								Where(goqu.Ex{"managed_identities.id": input.Filter.ManagedIdentityIDs})),
+						goqu.I("managed_identity_id").In(input.Filter.ManagedIdentityIDs),
+					),
+				)
+			}
 		}
 
 		if input.Filter.ManagedIdentityAccessRuleIDs != nil {
