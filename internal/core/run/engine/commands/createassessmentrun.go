@@ -59,6 +59,12 @@ func (c *CreateAssessmentRun) Prepare(ctx context.Context) error {
 		return errors.New("cannot create assessment run because the latest run is a destroy run", errors.WithErrorCode(errors.EConflict))
 	}
 
+	// Looked up before the variables upload so a failure here leaves nothing behind in the object store.
+	skipRuleIDs, err := c.ruleIDsToSkip(ctx, source)
+	if err != nil {
+		return err
+	}
+
 	// The source run's variables are reused as-is, with their namespace paths cleared so
 	// they are stored against the new run rather than the namespace they were inherited from.
 	variables, err := c.variablesBuilder.Get(ctx, source, true)
@@ -95,6 +101,9 @@ func (c *CreateAssessmentRun) Prepare(ctx context.Context) error {
 		Refresh:                 true,
 		SkipActivityEvent:       c.in.SkipActivityEvent,
 		VariablesObjectStoreKey: variablesObjectKey,
+		// Taken from the same run the module version and variables above come from, so what the
+		// assessment may use and what it actually re-plans cannot disagree.
+		SkipManagedIdentityAccessRuleIDs: skipRuleIDs,
 	}
 	return nil
 }
@@ -128,6 +137,36 @@ func (c *CreateAssessmentRun) Execute(ctx context.Context, input *types.ExecuteI
 
 	c.Created = created
 	return nil
+}
+
+// ruleIDsToSkip returns the plan-stage eligible_principals rules of the managed identities the run
+// behind the workspace's current state version was authorized to use. A principal already passed
+// them for this configuration, and a system-initiated assessment has no principal to match them
+// against. Other rule types are never collected, which keeps them enforced, and an identity assigned
+// since that run keeps all its rules. Rules are read as they are now, so one added or changed after
+// that apply is skipped too, until the next apply.
+func (c *CreateAssessmentRun) ruleIDsToSkip(ctx context.Context, source *models.Run) ([]string, error) {
+	// A user who triggers an assessment is a principal, so their own eligibility is checked like any
+	// other run's.
+	if c.in.CreatedBy.Type != models.ActorTypeSystem || len(source.Plan.ManagedIdentityIDs) == 0 {
+		return nil, nil
+	}
+
+	result, err := c.dbClient.ManagedIdentities.GetManagedIdentityAccessRules(ctx, &db.GetManagedIdentityAccessRulesInput{
+		Filter: &db.ManagedIdentityAccessRuleFilter{ManagedIdentityIDs: source.Plan.ManagedIdentityIDs},
+	})
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get access rules for the source run's managed identities")
+	}
+
+	var ruleIDs []string
+	for _, rule := range result.ManagedIdentityAccessRules {
+		if rule.Type == models.ManagedIdentityAccessRuleEligiblePrincipals && rule.RunStage == models.JobPlanType {
+			ruleIDs = append(ruleIDs, rule.Metadata.ID)
+		}
+	}
+
+	return ruleIDs, nil
 }
 
 func (c *CreateAssessmentRun) upsertAssessment(ctx context.Context) error {

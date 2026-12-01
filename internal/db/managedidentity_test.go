@@ -840,9 +840,25 @@ func TestGetManagedIdentityAccessRules(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	managedIdentity2, err := testClient.client.ManagedIdentities.CreateManagedIdentity(ctx, &models.ManagedIdentity{
+		Name:      "managed-identity-1",
+		GroupID:   group1.Metadata.ID,
+		CreatedBy: models.Actor{Subject: "someone-sa1"},
+		Type:      models.ManagedIdentityAWSFederated,
+		Data:      []byte("managed-identity-1-data"),
+	})
+	require.NoError(t, err)
+
+	createdRule2, err := testClient.client.ManagedIdentities.CreateManagedIdentityAccessRule(ctx, &models.ManagedIdentityAccessRule{
+		RunStage:          models.JobPlanType,
+		Type:              models.ManagedIdentityAccessRuleEligiblePrincipals,
+		ManagedIdentityID: managedIdentity2.Metadata.ID,
+	})
+	require.NoError(t, err)
+
 	type testCase struct {
 		name            string
-		searchID        string
+		searchIDs       []string
 		expectIDs       []string
 		expectErrorCode errors.CodeType
 	}
@@ -850,22 +866,48 @@ func TestGetManagedIdentityAccessRules(t *testing.T) {
 	testCases := []testCase{
 		{
 			name:      "positive",
-			searchID:  managedIdentity1.Metadata.ID,
+			searchIDs: []string{managedIdentity1.Metadata.ID},
 			expectIDs: []string{createdRule.Metadata.ID},
 		},
 		{
 			name:      "successfully retrieve access rules for a managed identity alias",
-			searchID:  createdAlias.Metadata.ID,
+			searchIDs: []string{createdAlias.Metadata.ID},
 			expectIDs: []string{createdRule.Metadata.ID},
 		},
 		{
 			name:      "non-existent id",
-			searchID:  nonExistentID,
+			searchIDs: []string{nonExistentID},
 			expectIDs: []string{},
 		},
 		{
 			name:            "invalid id",
-			searchID:        invalidID,
+			searchIDs:       []string{invalidID},
+			expectErrorCode: errors.EInternal,
+		},
+		{
+			name:      "ids returns the rules of each identity",
+			searchIDs: []string{managedIdentity1.Metadata.ID, managedIdentity2.Metadata.ID},
+			expectIDs: []string{createdRule.Metadata.ID, createdRule2.Metadata.ID},
+		},
+		{
+			name:      "ids with an alias returns the alias source's rules too",
+			searchIDs: []string{createdAlias.Metadata.ID, managedIdentity2.Metadata.ID},
+			expectIDs: []string{createdRule.Metadata.ID, createdRule2.Metadata.ID},
+		},
+		{
+			name:      "ids with a non-existent id still returns the rules of the others",
+			searchIDs: []string{managedIdentity1.Metadata.ID, nonExistentID},
+			expectIDs: []string{createdRule.Metadata.ID},
+		},
+		{
+			// Rules exist, so an unfiltered query would return them; an empty list must return none.
+			name:      "empty ids matches nothing",
+			searchIDs: []string{},
+			expectIDs: []string{},
+		},
+		{
+			name:            "ids with an invalid id",
+			searchIDs:       []string{managedIdentity1.Metadata.ID, invalidID},
 			expectErrorCode: errors.EInternal,
 		},
 	}
@@ -873,9 +915,7 @@ func TestGetManagedIdentityAccessRules(t *testing.T) {
 	for _, test := range testCases {
 		t.Run(test.name, func(t *testing.T) {
 			result, err := testClient.client.ManagedIdentities.GetManagedIdentityAccessRules(ctx, &GetManagedIdentityAccessRulesInput{
-				Filter: &ManagedIdentityAccessRuleFilter{
-					ManagedIdentityID: &test.searchID,
-				},
+				Filter: &ManagedIdentityAccessRuleFilter{ManagedIdentityIDs: test.searchIDs},
 			})
 
 			if test.expectErrorCode != "" {

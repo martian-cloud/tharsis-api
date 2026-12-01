@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
@@ -18,7 +19,7 @@ import (
 
 // RuleEnforcer is used to enforce managed identity access rules
 type RuleEnforcer interface {
-	EnforceRules(ctx context.Context, managedIdentities []models.ManagedIdentity, input *RunDetails) ([]string, error)
+	EnforceRules(ctx context.Context, managedIdentities []models.ManagedIdentity, input *RunDetails, opts ...EnforceOption) ([]string, error)
 }
 
 type ruleTypeHandler func(ctx context.Context, dbClient *db.Client, rule *models.ManagedIdentityAccessRule, input *RunDetails) (string, error)
@@ -30,6 +31,26 @@ type RunDetails struct {
 	RunStage              models.JobType
 	ModuleDigest          []byte
 	ModuleSemanticVersion *string
+}
+
+// EnforceOptions customizes a call to EnforceRules. It is exported so tests of callers can apply an
+// EnforceOption and read back what it set.
+type EnforceOptions struct {
+	// SkipManagedIdentityAccessRuleIDs are rules to leave out of evaluation. A skipped rule is
+	// excluded, not counted as passing, so the other rules of its type still have to be satisfied.
+	// The caller owns the decision that a rule may be skipped; the enforcer only honors it, and does
+	// so for rules of any type.
+	SkipManagedIdentityAccessRuleIDs []string
+}
+
+// EnforceOption sets an option for a call to EnforceRules.
+type EnforceOption func(*EnforceOptions)
+
+// WithSkipManagedIdentityAccessRuleIDs skips the access rules with the given IDs.
+func WithSkipManagedIdentityAccessRuleIDs(ids ...string) EnforceOption {
+	return func(o *EnforceOptions) {
+		o.SkipManagedIdentityAccessRuleIDs = append(o.SkipManagedIdentityAccessRuleIDs, ids...)
+	}
 }
 
 type ruleEnforcer struct {
@@ -54,11 +75,16 @@ func NewRuleEnforcer(
 
 // EnforceRules verifies the rules of every managed identity are satisfied for the run stage in input, stopping
 // at the first identity that fails, and returns the IDs of the identities it checked (never nil).
-func (r *ruleEnforcer) EnforceRules(ctx context.Context, managedIdentities []models.ManagedIdentity, input *RunDetails) ([]string, error) {
+func (r *ruleEnforcer) EnforceRules(ctx context.Context, managedIdentities []models.ManagedIdentity, input *RunDetails, opts ...EnforceOption) ([]string, error) {
+	options := &EnforceOptions{}
+	for _, opt := range opts {
+		opt(options)
+	}
+
 	ids := make([]string, 0, len(managedIdentities))
 	for _, mi := range managedIdentities {
 		miCopy := mi
-		if err := r.enforceRulesForManagedIdentity(ctx, &miCopy, input); err != nil {
+		if err := r.enforceRulesForManagedIdentity(ctx, &miCopy, input, options); err != nil {
 			return nil, err
 		}
 		ids = append(ids, mi.Metadata.ID)
@@ -68,11 +94,11 @@ func (r *ruleEnforcer) EnforceRules(ctx context.Context, managedIdentities []mod
 
 // enforceRulesForManagedIdentity verifies all the managed identity's rules are satisfied. An error will be
 // returned if any rules do not pass.
-func (r *ruleEnforcer) enforceRulesForManagedIdentity(ctx context.Context, managedIdentity *models.ManagedIdentity, input *RunDetails) error {
+func (r *ruleEnforcer) enforceRulesForManagedIdentity(ctx context.Context, managedIdentity *models.ManagedIdentity, input *RunDetails, options *EnforceOptions) error {
 	results, err := r.dbClient.ManagedIdentities.GetManagedIdentityAccessRules(ctx,
 		&db.GetManagedIdentityAccessRulesInput{
 			Filter: &db.ManagedIdentityAccessRuleFilter{
-				ManagedIdentityID: &managedIdentity.Metadata.ID,
+				ManagedIdentityIDs: []string{managedIdentity.Metadata.ID},
 			},
 		})
 	if err != nil {
@@ -81,9 +107,9 @@ func (r *ruleEnforcer) enforceRulesForManagedIdentity(ctx context.Context, manag
 
 	ruleMap := map[models.ManagedIdentityAccessRuleType][]models.ManagedIdentityAccessRule{}
 
-	// Filter rules by run stage and group rules by type
+	// Filter rules by run stage and group rules by type, leaving out rules the caller asked to skip
 	for _, rule := range results.ManagedIdentityAccessRules {
-		if rule.RunStage == input.RunStage {
+		if rule.RunStage == input.RunStage && !slices.Contains(options.SkipManagedIdentityAccessRuleIDs, rule.Metadata.ID) {
 			if _, ok := ruleMap[rule.Type]; !ok {
 				ruleMap[rule.Type] = []models.ManagedIdentityAccessRule{}
 			}
@@ -147,6 +173,13 @@ func enforceEligiblePrincipalsRuleType(
 	rule *models.ManagedIdentityAccessRule,
 	_ *RunDetails,
 ) (string, error) {
+	// Judged before auth.HandleCaller, which would report an absent or non-principal caller as an
+	// error that the diagnostic path below surfaces as "Authentication is required", describing a
+	// policy condition as an authentication fault.
+	if !callerIsUserOrServiceAccount(ctx) {
+		return "this run has no user or service account to match against", nil
+	}
+
 	// Check if subject is allowed to use this managed identity
 	if err := auth.HandleCaller(
 		ctx,
@@ -170,6 +203,19 @@ func enforceEligiblePrincipalsRuleType(
 		return err.Error(), nil
 	}
 	return "", nil
+}
+
+// callerIsUserOrServiceAccount reports whether the context carries a caller this rule can match
+// against at all. A rule's allow lists also name teams, but a team is matched through its member
+// users, so only a user or service account can be the caller; any other caller, or none, can never
+// match it.
+func callerIsUserOrServiceAccount(ctx context.Context) bool {
+	switch auth.GetCaller(ctx).(type) {
+	case *auth.UserCaller, *auth.ServiceAccountCaller:
+		return true
+	default:
+		return false
+	}
 }
 
 // userIsEligiblePrincipal reports whether the user caller matches one of the allowed user IDs
