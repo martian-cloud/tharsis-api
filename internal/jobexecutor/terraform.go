@@ -596,10 +596,51 @@ func (t *terraformWorkspace) removeStateFiles() error {
 	return nil
 }
 
+// runContextVariable is one fact about the run that Tharsis provides to the job in both of the forms
+// a module can consume: an environment variable and a Terraform variable. The two names are declared
+// together so they cannot drift apart.
+type runContextVariable struct {
+	envName string
+	tfName  string
+	value   string
+}
+
+// runContextVariables returns the run's own context. These are defaults rather than overrides: a
+// user-set variable of the same name wins, so a module can be given a different value than the run
+// it is actually executing in.
+func (t *terraformWorkspace) runContextVariables() []runContextVariable {
+	return []runContextVariable{
+		{envName: "THARSIS_GROUP_PATH", tfName: "tharsis_group_path", value: groupPath(t.workspace.FullPath)},
+		{envName: "THARSIS_RUN_ID", tfName: "tharsis_run_id", value: t.run.Metadata.Id},
+		{envName: "THARSIS_WORKSPACE_ID", tfName: "tharsis_workspace_id", value: t.workspace.Metadata.Id},
+		{envName: "THARSIS_WORKSPACE_NAME", tfName: "tharsis_workspace_name", value: t.workspace.Name},
+		{envName: "THARSIS_WORKSPACE_PATH", tfName: "tharsis_workspace_path", value: t.workspace.FullPath},
+	}
+}
+
+// hasUserVariable reports whether the run resolved a variable with this key and category. The run
+// variables arrive with group, workspace and run precedence already applied, so this single lookup
+// covers every level at which a user can set a variable.
+func (t *terraformWorkspace) hasUserVariable(key string, category pb.VariableCategory) bool {
+	for _, v := range t.variables {
+		if v.Key == key && v.Category == category.String() {
+			return true
+		}
+	}
+
+	return false
+}
+
 // setBuiltInEnvVars will add Tharsis built in environment variables for the job.
 func (t *terraformWorkspace) setBuiltInEnvVars(_ context.Context, hostCredentialFileMapping map[string]string) error {
-	// Set THARSIS_GROUP_PATH
-	t.fullEnv["THARSIS_GROUP_PATH"] = t.workspace.FullPath[:strings.LastIndex(t.workspace.FullPath, "/")]
+	for _, v := range t.runContextVariables() {
+		if t.hasUserVariable(v.envName, pb.VariableCategory_environment) {
+			t.jobLogger.Infof("Not setting built-in environment variable %s because a variable with that key is set", v.envName)
+			continue
+		}
+
+		t.fullEnv[v.envName] = v.value
+	}
 
 	// Set THARSIS_ENDPOINT which is used by the Terraform Tharsis Provider
 	t.fullEnv["THARSIS_ENDPOINT"] = t.jobCfg.APIEndpoint
@@ -766,6 +807,26 @@ func (t *terraformWorkspace) createVarsFile() (string, []string, error) {
 		}
 	}
 
+	// Inject the run context for any of its variables the module declares. These are appended
+	// directly as strings rather than classified by isHCLVariable because the values are always
+	// plain strings, whatever type the module declares them as.
+	for _, v := range t.runContextVariables() {
+		if _, declared := terraformModule.Variables[v.tfName]; !declared {
+			continue
+		}
+
+		if t.hasUserVariable(v.tfName, pb.VariableCategory_terraform) {
+			t.jobLogger.Infof("Not setting built-in Terraform variable %s because a variable with that key is set", v.tfName)
+			continue
+		}
+
+		stringVariables = append(stringVariables, &pb.RunVariable{
+			Key:      v.tfName,
+			Value:    &v.value,
+			Category: pb.VariableCategory_terraform.String(),
+		})
+	}
+
 	// First write HCL variables
 	fileContents := ""
 	for _, v := range hclVariables {
@@ -798,6 +859,17 @@ func (t *terraformWorkspace) createVarsFile() (string, []string, error) {
 	}
 
 	return filePath, variablesIncludedInTFConfig, nil
+}
+
+// groupPath returns the path of the group containing the workspace. A workspace always lives under at
+// least one group, so the separator is always present; the guard keeps a malformed path from panicking.
+func groupPath(workspaceFullPath string) string {
+	lastSeparator := strings.LastIndex(workspaceFullPath, "/")
+	if lastSeparator < 0 {
+		return ""
+	}
+
+	return workspaceFullPath[:lastSeparator]
 }
 
 func parseTfExecError(err error) *string {
