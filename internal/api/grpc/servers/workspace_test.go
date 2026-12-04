@@ -61,7 +61,7 @@ func TestWorkspaceServer_CreateWorkspaceNamespaceSettings(t *testing.T) {
 				})
 
 			catalog := &services.Catalog{WorkspaceService: svc}
-			catalog.Init()
+			catalog.Init(nil)
 
 			test.req.GroupId = gid.ToGlobalID(types.GroupModelType, testGroupID)
 			ctx := auth.WithCaller(context.Background(), &auth.SystemCaller{})
@@ -117,7 +117,7 @@ func TestWorkspaceServer_UpdateWorkspaceNamespaceSettings(t *testing.T) {
 				})
 
 			catalog := &services.Catalog{WorkspaceService: svc}
-			catalog.Init()
+			catalog.Init(nil)
 
 			test.req.Id = gid.ToGlobalID(types.WorkspaceModelType, testWorkspaceID)
 			ctx := auth.WithCaller(context.Background(), &auth.SystemCaller{})

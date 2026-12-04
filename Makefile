@@ -47,6 +47,7 @@ lint: ## run linting on Go and UI code
 		exit 1; \
 	fi
 	@echo "Checking migration file ordering..."
+	@git rev-parse --verify -q origin/main > /dev/null || { echo "ERROR: origin/main not found; run: git fetch origin main"; exit 1; }
 	@MAIN_MAX=$$(git ls-tree -r --name-only origin/main -- internal/db/migrations/ 2>/dev/null \
 		| grep -oE '[0-9]{14}' | sort | tail -1); \
 	if [ -n "$$MAIN_MAX" ]; then \

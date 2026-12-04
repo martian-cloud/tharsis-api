@@ -100,7 +100,7 @@ func (s *ServiceAccountCaller) RequirePermission(ctx context.Context, perm model
 		return err
 	}
 
-	if inMaintenance && perm.Action != models.ViewAction && perm.Action != models.ViewValueAction {
+	if inMaintenance && perm.Action != models.ViewAction && perm.Action != models.ViewSensitiveValueAction {
 		// Server is in maintenance mode, only allow view permissions
 		return errInMaintenanceMode
 	}

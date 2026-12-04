@@ -54,8 +54,8 @@ var (
 	CreateUserPermission                    = registerPermission(types.UserModelType, CreateAction, true)
 	UpdateUserPermission                    = registerPermission(types.UserModelType, UpdateAction, true)
 	DeleteUserPermission                    = registerPermission(types.UserModelType, DeleteAction, true)
-	ManageSCIMUserPermission                = registerPermission(types.UserModelType, ManageSCIMAction, false)   // SCIM-only: create, update and delete SCIM-managed users.
-	ViewSensitiveVariableValuePermission    = registerPermission(types.VariableModelType, ViewValueAction, true) // Viewing sensitive variable values.
+	ManageSCIMUserPermission                = registerPermission(types.UserModelType, ManageSCIMAction, false)            // SCIM-only: create, update and delete SCIM-managed users.
+	ViewSensitiveVariableValuePermission    = registerPermission(types.VariableModelType, ViewSensitiveValueAction, true) // Viewing sensitive variable values.
 	ViewVariablePermission                  = registerPermission(types.VariableModelType, ViewAction, true)
 	CreateVariablePermission                = registerPermission(types.VariableModelType, CreateAction, true)
 	UpdateVariablePermission                = registerPermission(types.VariableModelType, UpdateAction, true)
@@ -69,7 +69,9 @@ var (
 	UpdateTerraformModulePermission         = registerPermission(types.TerraformModuleModelType, UpdateAction, true)
 	DeleteTerraformModulePermission         = registerPermission(types.TerraformModuleModelType, DeleteAction, true)
 	ViewStateVersionPermission              = registerPermission(types.StateVersionModelType, ViewAction, true)
-	ViewStateVersionDataPermission          = registerPermission(types.StateVersionModelType, ViewValueAction, true)
+	ViewStateVersionOutputPermission        = registerPermission(types.StateVersionOutputModelType, ViewAction, true)
+	ViewSensitiveOutputValuePermission      = registerPermission(types.StateVersionOutputModelType, ViewSensitiveValueAction, true)
+	ViewStateVersionDataPermission          = registerPermission(types.StateVersionModelType, ViewSensitiveValueAction, true)
 	CreateStateVersionPermission            = registerPermission(types.StateVersionModelType, CreateAction, true)
 	ViewConfigurationVersionPermission      = registerPermission(types.ConfigurationVersionModelType, ViewAction, true)
 	CreateConfigurationVersionPermission    = registerPermission(types.ConfigurationVersionModelType, CreateAction, true)
@@ -113,14 +115,14 @@ type Action string
 
 // Action constants.
 const (
-	ViewAction       Action = "view"
-	ViewValueAction  Action = "view_value"
-	CreateAction     Action = "create"
-	UpdateAction     Action = "update"
-	DeleteAction     Action = "delete"
-	ClaimAction      Action = "claim"
-	IssueTokenAction Action = "issue_token"
-	ManageSCIMAction Action = "manage_scim"
+	ViewAction               Action = "view"
+	ViewSensitiveValueAction Action = "view_sensitive_value"
+	CreateAction             Action = "create"
+	UpdateAction             Action = "update"
+	DeleteAction             Action = "delete"
+	ClaimAction              Action = "claim"
+	IssueTokenAction         Action = "issue_token"
+	ManageSCIMAction         Action = "manage_scim"
 )
 
 // HasViewerAccess returns true if Action is viewer access or greater.
@@ -130,7 +132,7 @@ func (p Action) HasViewerAccess() bool {
 		CreateAction,
 		UpdateAction,
 		DeleteAction,
-		ViewValueAction,
+		ViewSensitiveValueAction,
 		IssueTokenAction:
 		return true
 	}

@@ -473,6 +473,7 @@ lint:
     - export PATH=$PATH:$GOPATH/bin
     - apk add git bash openssh ca-certificates make nodejs npm
     - go install github.com/mgechev/revive@$GO_LINTER_VERSION
+    - git fetch --depth=1 origin "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}:refs/remotes/origin/main"
   script:
     - go mod download
     - make lint

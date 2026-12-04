@@ -150,7 +150,6 @@ input NamespaceProviderMirrorEnabledInput {
 }
 
 enum NamespaceOutputVisibilityLevel {
-  block_access
   direct_group_only
   direct_group_and_subgroups
   root_group

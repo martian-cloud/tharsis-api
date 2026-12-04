@@ -53,7 +53,7 @@ func TestHasViewerAccess(t *testing.T) {
 		CreateAction,
 		UpdateAction,
 		DeleteAction,
-		ViewValueAction,
+		ViewSensitiveValueAction,
 		IssueTokenAction,
 	}
 

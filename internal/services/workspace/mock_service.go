@@ -278,6 +278,36 @@ func (_m *MockService) GetCurrentStateVersion(ctx context.Context, workspaceID s
 	return r0, r1
 }
 
+// GetCurrentWorkspaceOutputs provides a mock function with given fields: ctx, workspaceID
+func (_m *MockService) GetCurrentWorkspaceOutputs(ctx context.Context, workspaceID string) (*CurrentWorkspaceOutputs, error) {
+	ret := _m.Called(ctx, workspaceID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetCurrentWorkspaceOutputs")
+	}
+
+	var r0 *CurrentWorkspaceOutputs
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, string) (*CurrentWorkspaceOutputs, error)); ok {
+		return rf(ctx, workspaceID)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, string) *CurrentWorkspaceOutputs); ok {
+		r0 = rf(ctx, workspaceID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*CurrentWorkspaceOutputs)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = rf(ctx, workspaceID)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // GetDriftDetectionEnabledSetting provides a mock function with given fields: ctx, workspace
 func (_m *MockService) GetDriftDetectionEnabledSetting(ctx context.Context, workspace *models.Workspace) (*namespace.DriftDetectionEnabledSetting, error) {
 	ret := _m.Called(ctx, workspace)

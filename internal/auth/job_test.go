@@ -11,7 +11,6 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/namespace"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 )
 
@@ -212,12 +211,6 @@ func TestJobCaller_RequirePermissions(t *testing.T) {
 	}
 	defaultJob := caller.Job
 
-	mockResolver := namespace.NewMockInheritedSettingResolver(t)
-	mockResolver.On("GetOutputVisibility", mock.Anything, mock.Anything).Return(&namespace.OutputVisibilitySetting{
-		Value: models.OutputVisibilityRootGroup,
-	}, nil).Maybe()
-	caller.inheritedSettingResolver = mockResolver
-
 	ctx := WithCaller(context.Background(), &caller)
 
 	testCases := []struct {
@@ -229,6 +222,7 @@ func TestJobCaller_RequirePermissions(t *testing.T) {
 		group           *models.Group
 		perms           models.Permission
 		constraints     []func(*constraints)
+		jobWorkspace    *models.Workspace
 	}{
 		{
 			name:        "job is associated with workspace",
@@ -236,7 +230,7 @@ func TestJobCaller_RequirePermissions(t *testing.T) {
 			constraints: []func(*constraints){WithWorkspaceID(jobWorkspace.Metadata.ID)},
 		},
 		{
-			name:        "requested workspace is under same root namespace as job's workspace",
+			name:        "view another workspace in the same root namespace",
 			workspace:   &models.Workspace{FullPath: "a/ws-2"},
 			perms:       models.ViewWorkspacePermission,
 			constraints: []func(*constraints){WithWorkspaceID("ws2")},
@@ -245,6 +239,19 @@ func TestJobCaller_RequirePermissions(t *testing.T) {
 			name:            "access denied because workspace is not under same root namespace",
 			workspace:       &models.Workspace{FullPath: "b/ws-2"},
 			perms:           models.ViewWorkspacePermission,
+			constraints:     []func(*constraints){WithWorkspaceID("ws2")},
+			expectErrorCode: errors.ENotFound,
+		},
+		{
+			name:        "view sensitive output value in another workspace in the same root namespace",
+			workspace:   &models.Workspace{FullPath: "a/ws-2"},
+			perms:       models.ViewSensitiveOutputValuePermission,
+			constraints: []func(*constraints){WithWorkspaceID("ws2")},
+		},
+		{
+			name:            "view sensitive output value denied for a workspace in another root namespace",
+			workspace:       &models.Workspace{FullPath: "b/ws-2"},
+			perms:           models.ViewSensitiveOutputValuePermission,
 			constraints:     []func(*constraints){WithWorkspaceID("ws2")},
 			expectErrorCode: errors.ENotFound,
 		},
@@ -584,6 +591,63 @@ func TestJobCaller_RequirePermissions(t *testing.T) {
 			},
 			expectErrorCode: errors.ENotFound,
 		},
+		{
+			name:        "view state version output in the job's own workspace by ID",
+			perms:       models.ViewStateVersionOutputPermission,
+			constraints: []func(*constraints){WithWorkspaceID(jobWorkspace.Metadata.ID)},
+		},
+		{
+			name:        "view state version output by the job's own workspace path",
+			perms:       models.ViewStateVersionOutputPermission,
+			constraints: []func(*constraints){WithNamespacePath("a/ws1")},
+		},
+		{
+			name:        "view state version output by a sibling workspace path in the same group",
+			perms:       models.ViewStateVersionOutputPermission,
+			constraints: []func(*constraints){WithNamespacePath("a/ws-2")},
+		},
+		{
+			name:        "view state version output by the parent group path",
+			perms:       models.ViewStateVersionOutputPermission,
+			constraints: []func(*constraints){WithNamespacePath("a")},
+		},
+		{
+			name:         "view state version output by the direct parent group of a nested workspace",
+			jobWorkspace: &models.Workspace{Metadata: models.ResourceMetadata{ID: "ws1"}, FullPath: "a/sub/ws1"},
+			perms:        models.ViewStateVersionOutputPermission,
+			constraints:  []func(*constraints){WithNamespacePath("a/sub")},
+		},
+		{
+			name:            "view state version output denied for an ancestor group that is not the direct parent",
+			jobWorkspace:    &models.Workspace{Metadata: models.ResourceMetadata{ID: "ws1"}, FullPath: "a/sub/ws1"},
+			perms:           models.ViewStateVersionOutputPermission,
+			constraints:     []func(*constraints){WithNamespacePath("a")},
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:         "view state version output by a sibling workspace of a nested workspace",
+			jobWorkspace: &models.Workspace{Metadata: models.ResourceMetadata{ID: "ws1"}, FullPath: "a/sub/ws1"},
+			perms:        models.ViewStateVersionOutputPermission,
+			constraints:  []func(*constraints){WithNamespacePath("a/sub/ws2")},
+		},
+		{
+			name:            "view state version output denied for a workspace in a subgroup of the parent group",
+			perms:           models.ViewStateVersionOutputPermission,
+			constraints:     []func(*constraints){WithNamespacePath("a/sub/ws-2")},
+			expectErrorCode: errors.ENotFound,
+		},
+		{
+			name:            "view state version output denied for a different group",
+			perms:           models.ViewStateVersionOutputPermission,
+			constraints:     []func(*constraints){WithNamespacePath("b")},
+			expectErrorCode: errors.ENotFound,
+		},
+		{
+			name:            "view state version output denied when any path is outside the job's hierarchy",
+			perms:           models.ViewStateVersionOutputPermission,
+			constraints:     []func(*constraints){WithNamespacePath("a"), WithNamespacePath("b")},
+			expectErrorCode: errors.ENotFound,
+		},
 	}
 
 	for _, test := range testCases {
@@ -609,7 +673,12 @@ func TestJobCaller_RequirePermissions(t *testing.T) {
 				mockWorkspaces.On("GetWorkspaceByID", mock.Anything, *constraints.workspaceID).Return(test.workspace, nil).Maybe()
 			}
 
-			mockWorkspaces.On("GetWorkspaceByID", mock.Anything, caller.WorkspaceID).Return(jobWorkspace, nil).Maybe()
+			callerWorkspace := jobWorkspace
+			if test.jobWorkspace != nil {
+				callerWorkspace = test.jobWorkspace
+			}
+
+			mockWorkspaces.On("GetWorkspaceByID", mock.Anything, caller.WorkspaceID).Return(callerWorkspace, nil).Maybe()
 
 			mockGroups.On("GetGroupByID", mock.Anything, "group-ID").Return(jobGroup, nil).Maybe()
 			mockGroups.On("GetGroupByID", mock.Anything, "other-group-ID").Return(&models.Group{FullPath: "b"}, nil).Maybe()
@@ -1079,7 +1148,7 @@ func TestJobCaller_Cache(t *testing.T) {
 			Groups:                mockGroups,
 			WorkspaceRoleBindings: mockBindings,
 			Roles:                 mockRoles,
-		}, nil, true)
+		}, true)
 		ctx := WithCaller(context.Background(), caller)
 
 		// The bound role can view but not delete the identity, so this is denied as forbidden after
@@ -1104,7 +1173,7 @@ func TestJobCaller_Cache(t *testing.T) {
 			Workspaces:            mockWorkspaces,
 			WorkspaceRoleBindings: mockBindings,
 			Roles:                 db.NewMockRoles(t),
-		}, nil, true)
+		}, true)
 
 		for range 2 {
 			err := caller.RequireAccessToInheritableResource(context.Background(), types.ManagedIdentityModelType, WithNamespacePath(childGroup.FullPath))
@@ -1124,7 +1193,7 @@ func TestJobCaller_Cache(t *testing.T) {
 			Workspaces:            mockWorkspaces,
 			WorkspaceRoleBindings: mockBindings,
 			Roles:                 db.NewMockRoles(t),
-		}, nil, false)
+		}, false)
 
 		// Each denied check loads the workspace once to decide and once more for the error message.
 		for range 2 {
@@ -1132,518 +1201,6 @@ func TestJobCaller_Cache(t *testing.T) {
 			require.Error(t, err)
 			assert.Equal(t, errors.ENotFound, errors.ErrorCode(err))
 		}
-	})
-}
-
-func TestJobCaller_OutputVisibilityAccess(t *testing.T) {
-	requestingWorkspace := &models.Workspace{
-		Metadata: models.ResourceMetadata{ID: "requesting-ws"},
-		FullPath: "cloud/networking/ws-requester",
-		GroupID:  "networking-group-id",
-	}
-
-	t.Run("self-access is always allowed", func(t *testing.T) {
-		targetWSID := "requesting-ws"
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{workspaceID: &targetWSID})
-		require.NoError(t, err)
-	})
-
-	t.Run("BLOCK_ACCESS denies all access", func(t *testing.T) {
-		targetWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "target-ws"},
-			FullPath: "cloud/networking/ws-target",
-			GroupID:  "networking-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "target-ws").Return(targetWorkspace, nil)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "requesting-ws").Return(requestingWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-		mockResolver.On("GetOutputVisibility", mock.Anything, targetWorkspace).Return(&namespace.OutputVisibilitySetting{
-			Value: models.OutputVisibilityBlockAccess,
-		}, nil)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{workspaceID: &targetWorkspace.Metadata.ID})
-		require.Error(t, err)
-		assert.Equal(t, errors.ENotFound, errors.ErrorCode(err))
-	})
-
-	t.Run("DIRECT_GROUP_ONLY allows same group", func(t *testing.T) {
-		targetWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "target-ws"},
-			FullPath: "cloud/networking/ws-target",
-			GroupID:  "networking-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "target-ws").Return(targetWorkspace, nil)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "requesting-ws").Return(requestingWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-		mockResolver.On("GetOutputVisibility", mock.Anything, targetWorkspace).Return(&namespace.OutputVisibilitySetting{
-			Value: models.OutputVisibilityDirectGroupOnly,
-		}, nil)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{workspaceID: &targetWorkspace.Metadata.ID})
-		require.NoError(t, err)
-	})
-
-	t.Run("DIRECT_GROUP_ONLY denies different group", func(t *testing.T) {
-		targetWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "target-ws"},
-			FullPath: "cloud/applications/ws-target",
-			GroupID:  "applications-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "target-ws").Return(targetWorkspace, nil)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "requesting-ws").Return(requestingWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-		mockResolver.On("GetOutputVisibility", mock.Anything, targetWorkspace).Return(&namespace.OutputVisibilitySetting{
-			Value: models.OutputVisibilityDirectGroupOnly,
-		}, nil)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{workspaceID: &targetWorkspace.Metadata.ID})
-		require.Error(t, err)
-		assert.Equal(t, errors.ENotFound, errors.ErrorCode(err))
-	})
-
-	t.Run("DIRECT_GROUP_AND_SUBGROUPS allows same group", func(t *testing.T) {
-		targetWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "target-ws"},
-			FullPath: "cloud/networking/ws-target",
-			GroupID:  "networking-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "target-ws").Return(targetWorkspace, nil)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "requesting-ws").Return(requestingWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-		mockResolver.On("GetOutputVisibility", mock.Anything, targetWorkspace).Return(&namespace.OutputVisibilitySetting{
-			Value: models.OutputVisibilityDirectGroupAndSubgroups,
-		}, nil)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{workspaceID: &targetWorkspace.Metadata.ID})
-		require.NoError(t, err)
-	})
-
-	t.Run("DIRECT_GROUP_AND_SUBGROUPS allows child subgroup", func(t *testing.T) {
-		targetWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "target-ws"},
-			FullPath: "cloud/networking/ws-target",
-			GroupID:  "networking-group-id",
-		}
-
-		// Requesting workspace is in a child subgroup of networking
-		childWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "requesting-ws"},
-			FullPath: "cloud/networking/inner/ws-deep",
-			GroupID:  "inner-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "target-ws").Return(targetWorkspace, nil)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "requesting-ws").Return(childWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-		mockResolver.On("GetOutputVisibility", mock.Anything, targetWorkspace).Return(&namespace.OutputVisibilitySetting{
-			Value: models.OutputVisibilityDirectGroupAndSubgroups,
-		}, nil)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{workspaceID: &targetWorkspace.Metadata.ID})
-		require.NoError(t, err)
-	})
-
-	t.Run("DIRECT_GROUP_AND_SUBGROUPS denies different group branch", func(t *testing.T) {
-		targetWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "target-ws"},
-			FullPath: "cloud/networking/ws-target",
-			GroupID:  "networking-group-id",
-		}
-
-		// Requesting workspace is in a completely different branch (applications)
-		differentBranchWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "requesting-ws"},
-			FullPath: "cloud/applications/ws-frontend",
-			GroupID:  "applications-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "target-ws").Return(targetWorkspace, nil)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "requesting-ws").Return(differentBranchWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-		mockResolver.On("GetOutputVisibility", mock.Anything, targetWorkspace).Return(&namespace.OutputVisibilitySetting{
-			Value: models.OutputVisibilityDirectGroupAndSubgroups,
-		}, nil)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{workspaceID: &targetWorkspace.Metadata.ID})
-		require.Error(t, err)
-		assert.Equal(t, errors.ENotFound, errors.ErrorCode(err))
-	})
-
-	t.Run("ROOT_GROUP allows same root group", func(t *testing.T) {
-		targetWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "target-ws"},
-			FullPath: "cloud/applications/ws-target",
-			GroupID:  "applications-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "target-ws").Return(targetWorkspace, nil)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "requesting-ws").Return(requestingWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-		mockResolver.On("GetOutputVisibility", mock.Anything, targetWorkspace).Return(&namespace.OutputVisibilitySetting{
-			Value: models.OutputVisibilityRootGroup,
-		}, nil)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{workspaceID: &targetWorkspace.Metadata.ID})
-		require.NoError(t, err)
-	})
-
-	t.Run("ROOT_GROUP denies different root group", func(t *testing.T) {
-		targetWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "target-ws"},
-			FullPath: "operations/monitoring/ws-target",
-			GroupID:  "monitoring-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "target-ws").Return(targetWorkspace, nil)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "requesting-ws").Return(requestingWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-		mockResolver.On("GetOutputVisibility", mock.Anything, targetWorkspace).Return(&namespace.OutputVisibilitySetting{
-			Value: models.OutputVisibilityRootGroup,
-		}, nil)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{workspaceID: &targetWorkspace.Metadata.ID})
-		require.Error(t, err)
-		assert.Equal(t, errors.ENotFound, errors.ErrorCode(err))
-	})
-
-	t.Run("GLOBAL allows any workspace", func(t *testing.T) {
-		targetWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "target-ws"},
-			FullPath: "operations/monitoring/ws-target",
-			GroupID:  "monitoring-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "target-ws").Return(targetWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-		mockResolver.On("GetOutputVisibility", mock.Anything, targetWorkspace).Return(&namespace.OutputVisibilitySetting{
-			Value: models.OutputVisibilityGlobal,
-		}, nil)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{workspaceID: &targetWorkspace.Metadata.ID})
-		require.NoError(t, err)
-	})
-
-	t.Run("nil perm falls back to existing root namespace check", func(t *testing.T) {
-		targetWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "target-ws"},
-			FullPath: "cloud/applications/ws-target",
-			GroupID:  "applications-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "target-ws").Return(targetWorkspace, nil)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "requesting-ws").Return(requestingWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		// nil perm — should use existing root namespace logic (same root group = allowed)
-		err := caller.requireAccessToWorkspacesInGroupHierarchy(ctx, nil, &constraints{workspaceID: &targetWorkspace.Metadata.ID})
-		require.NoError(t, err)
-	})
-
-	t.Run("non-output perm uses existing check", func(t *testing.T) {
-		targetWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "target-ws"},
-			FullPath: "cloud/applications/ws-target",
-			GroupID:  "applications-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "target-ws").Return(targetWorkspace, nil)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "requesting-ws").Return(requestingWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		// Exercises requireAccessToWorkspacesInGroupHierarchy directly (same root group = allowed).
-		// No permission currently routes here via getPermissionHandler that also has an output
-		// visibility variant; kept as a standalone test of the function's own behavior.
-		err := caller.requireAccessToWorkspacesInGroupHierarchy(ctx, nil, &constraints{workspaceID: &targetWorkspace.Metadata.ID})
-		require.NoError(t, err) // same root group = allowed
-	})
-
-	t.Run("ViewWorkspacePermission uses visibility check for cross-root access", func(t *testing.T) {
-		// A workspace in a different root group — would be denied by old root namespace check,
-		// but allowed because target has GLOBAL.
-		// This verifies ViewWorkspacePermission goes through the visibility path.
-		targetWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "target-ws"},
-			FullPath: "operations/monitoring/ws-target",
-			GroupID:  "monitoring-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "target-ws").Return(targetWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-		mockResolver.On("GetOutputVisibility", mock.Anything, targetWorkspace).Return(&namespace.OutputVisibilitySetting{
-			Value: models.OutputVisibilityGlobal,
-		}, nil)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		// ViewWorkspacePermission with GLOBAL allows cross-root access
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{workspaceID: &targetWorkspace.Metadata.ID})
-		require.NoError(t, err)
-	})
-}
-
-func TestJobCaller_OutputVisibilityAccess_NamespacePaths(t *testing.T) {
-	requestingWorkspace := &models.Workspace{
-		Metadata: models.ResourceMetadata{ID: "requesting-ws"},
-		FullPath: "cloud/networking/ws-requester",
-		GroupID:  "networking-group-id",
-	}
-
-	t.Run("namespacePath resolves to workspace and visibility allows", func(t *testing.T) {
-		targetWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "target-ws"},
-			FullPath: "cloud/networking/ws-target",
-			GroupID:  "networking-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByTRN", mock.Anything, "trn:workspace:cloud/networking/ws-target").Return(targetWorkspace, nil)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "requesting-ws").Return(requestingWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-		mockResolver.On("GetOutputVisibility", mock.Anything, targetWorkspace).Return(&namespace.OutputVisibilitySetting{
-			Value: models.OutputVisibilityDirectGroupOnly,
-		}, nil)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{namespacePaths: []string{"cloud/networking/ws-target"}})
-		require.NoError(t, err)
-	})
-
-	t.Run("namespacePath resolves to workspace and visibility denies", func(t *testing.T) {
-		targetWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "target-ws"},
-			FullPath: "cloud/applications/ws-target",
-			GroupID:  "applications-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByTRN", mock.Anything, "trn:workspace:cloud/applications/ws-target").Return(targetWorkspace, nil)
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "requesting-ws").Return(requestingWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-		mockResolver.On("GetOutputVisibility", mock.Anything, targetWorkspace).Return(&namespace.OutputVisibilitySetting{
-			Value: models.OutputVisibilityDirectGroupOnly,
-		}, nil)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{namespacePaths: []string{"cloud/applications/ws-target"}})
-		require.Error(t, err)
-		assert.Equal(t, errors.ENotFound, errors.ErrorCode(err))
-	})
-
-	t.Run("namespacePath does not resolve to workspace — returns unauthorized", func(t *testing.T) {
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		// GetWorkspaceByTRN returns nil — path doesn't resolve to a workspace
-		mockWorkspaces.On("GetWorkspaceByTRN", mock.Anything, "trn:workspace:cloud/networking").Return(nil, nil)
-		// UnauthorizedError needs to load the requesting workspace for the error message
-		mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "requesting-ws").Return(requestingWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{namespacePaths: []string{"cloud/networking"}})
-		require.Error(t, err)
-		assert.Equal(t, errors.ENotFound, errors.ErrorCode(err))
-	})
-
-	t.Run("namespacePath matches requesting workspace — self-access", func(t *testing.T) {
-		// The target path resolves to a workspace with the same ID as the requester
-		selfWorkspace := &models.Workspace{
-			Metadata: models.ResourceMetadata{ID: "requesting-ws"},
-			FullPath: "cloud/networking/ws-requester",
-			GroupID:  "networking-group-id",
-		}
-
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		mockWorkspaces.On("GetWorkspaceByTRN", mock.Anything, "trn:workspace:cloud/networking/ws-requester").Return(selfWorkspace, nil)
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{namespacePaths: []string{"cloud/networking/ws-requester"}})
-		require.NoError(t, err)
-	})
-
-	t.Run("namespacePath DB error propagates instead of falling back", func(t *testing.T) {
-		mockWorkspaces := db.NewMockWorkspaces(t)
-		// GetWorkspaceByTRN returns a DB error — should propagate, not fall back
-		mockWorkspaces.On("GetWorkspaceByTRN", mock.Anything, "trn:workspace:cloud/networking/ws-target").Return(nil, errors.New("connection refused", errors.WithErrorCode(errors.EInternal)))
-
-		mockResolver := namespace.NewMockInheritedSettingResolver(t)
-
-		caller := &JobCaller{
-			Job:                      &models.Job{Type: models.JobApplyType},
-			WorkspaceID:              "requesting-ws",
-			dbClient:                 &db.Client{Workspaces: mockWorkspaces},
-			inheritedSettingResolver: mockResolver,
-		}
-
-		ctx := WithCaller(t.Context(), caller)
-		err := caller.requireWorkspaceOutputVisibility(ctx, nil, &constraints{namespacePaths: []string{"cloud/networking/ws-target"}})
-		require.Error(t, err)
-		assert.Equal(t, errors.EInternal, errors.ErrorCode(err))
 	})
 }
 
@@ -1788,18 +1345,9 @@ func TestJobCaller_RequirePermission_BoundRoleFallthrough(t *testing.T) {
 	}
 }
 
-// TestJobCaller_RequirePermission_BoundRoleSupersedesOutputVisibility covers the deliberate
-// precedence for assignable permissions that also have job-mechanics handling: the job-mechanics
-// handler runs first, but if it denies, RequirePermission falls through to requireBoundRoleAccess
-// (see getSupersedableJobPermissionHandler), and a sufficiently-permissioned bound role supersedes
-// the narrower handler's denial.
-//
-// Concretely: a workspace bound to Deployer can read state version outputs from ANY workspace in
-// its parent group's subtree, even one that has explicitly set output visibility to block_access.
-// Deployer already grants broader access to that subtree than output visibility is trying to
-// narrow, so letting one workspace opt out of visibility to a strictly narrower slice of the same
-// authority would be inconsistent — the bound role's authority level supersedes the setting.
-func TestJobCaller_RequirePermission_BoundRoleSupersedesOutputVisibility(t *testing.T) {
+// TestJobCaller_RequirePermission_BoundRoleGrantsStateVersionAccess covers a workspace bound to a role
+// that reads state versions of any workspace in its parent group's subtree.
+func TestJobCaller_RequirePermission_BoundRoleGrantsStateVersionAccess(t *testing.T) {
 	parentGroup := &models.Group{
 		Metadata: models.ResourceMetadata{ID: "parent-group-id"},
 		FullPath: "root/parent",
@@ -1828,28 +1376,11 @@ func TestJobCaller_RequirePermission_BoundRoleSupersedesOutputVisibility(t *test
 	tests := []struct {
 		name            string
 		rolePerms       []models.Permission
-		visibility      models.NamespaceOutputVisibilityLevel
 		expectErrorCode errors.CodeType
 	}{
 		{
-			name:       "bound Deployer role supersedes block_access on a sibling workspace",
-			rolePerms:  deployerPerms,
-			visibility: models.OutputVisibilityBlockAccess,
-		},
-		{
-			// Sanity check: when visibility already allows it, no fallback is needed either way.
-			name:       "global visibility allows access regardless of any binding",
-			rolePerms:  viewerPerms,
-			visibility: models.OutputVisibilityGlobal,
-		},
-		{
-			// The bound role does NOT contain ViewStateVersionPermission (Viewer doesn't either,
-			// but this uses a role that plainly lacks it), so block_access still wins: the
-			// fallback only supersedes the setting when the role actually covers the permission.
-			name:            "bound role lacking the permission does not supersede block_access",
-			rolePerms:       []models.Permission{models.ViewGroupPermission},
-			visibility:      models.OutputVisibilityBlockAccess,
-			expectErrorCode: errors.ENotFound,
+			name:      "bound role covering the sibling workspace allows access",
+			rolePerms: viewerPerms,
 		},
 	}
 
@@ -1859,12 +1390,9 @@ func TestJobCaller_RequirePermission_BoundRoleSupersedesOutputVisibility(t *test
 			mockGroups := db.NewMockGroups(t)
 			mockBindings := db.NewMockWorkspaceRoleBindings(t)
 			mockRoles := db.NewMockRoles(t)
-			mockResolver := namespace.NewMockInheritedSettingResolver(t)
-
 			caller := &JobCaller{
-				Job:                      &models.Job{Type: models.JobApplyType},
-				WorkspaceID:              requestingWorkspace.Metadata.ID,
-				inheritedSettingResolver: mockResolver,
+				Job:         &models.Job{Type: models.JobApplyType},
+				WorkspaceID: requestingWorkspace.Metadata.ID,
 			}
 			ctx := WithCaller(context.Background(), caller)
 
@@ -1873,9 +1401,6 @@ func TestJobCaller_RequirePermission_BoundRoleSupersedesOutputVisibility(t *test
 			mockWorkspaces.On("GetWorkspaceByID", mock.Anything, requestingWorkspace.Metadata.ID).
 				Return(requestingWorkspace, nil).Maybe()
 			mockGroups.On("GetGroupByID", mock.Anything, parentGroup.Metadata.ID).Return(parentGroup, nil).Maybe()
-
-			mockResolver.On("GetOutputVisibility", mock.Anything, blockedTargetWorkspace).
-				Return(&namespace.OutputVisibilitySetting{Value: test.visibility}, nil).Maybe()
 
 			role := &models.Role{}
 			role.SetPermissions(test.rolePerms)
@@ -2180,6 +1705,8 @@ func TestJobCaller_getSupersedableJobPermissionHandler(t *testing.T) {
 	fallbackPermissions := []models.Permission{
 		models.ViewWorkspacePermission,
 		models.ViewStateVersionPermission,
+		models.ViewStateVersionOutputPermission,
+		models.ViewSensitiveOutputValuePermission,
 		models.ViewVariablePermission,
 		models.ViewManagedIdentityPermission,
 		models.ViewConfigurationVersionPermission,

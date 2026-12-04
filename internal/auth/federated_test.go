@@ -409,7 +409,7 @@ func TestFederatedRegistryCaller_RequireAccessToInheritableResource(t *testing.T
 			name:               "unsupported resource type",
 			modelType:          types.WorkspaceModelType,
 			constraints:        []func(*constraints){},
-			expectErrorMessage: "unsupported resource type",
+			expectErrorMessage: "not authorized",
 		},
 		{
 			name:      "no matching group pattern",

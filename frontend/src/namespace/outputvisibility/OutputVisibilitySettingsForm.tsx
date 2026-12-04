@@ -9,32 +9,29 @@ import { OutputVisibilitySettingsFormFragment_outputVisibility$key, NamespaceOut
 type KnownVisibility = Exclude<NamespaceOutputVisibilityLevel, '%future added value'>;
 
 const KNOWN_VISIBILITIES: Set<string> = new Set<string>([
-    'block_access',
     'direct_group_only',
     'direct_group_and_subgroups',
     'root_group',
     'global',
 ]);
 
-/** Safely cast a visibility value, falling back to BLOCK_ACCESS for unknown future enum members. */
+/** Safely cast a visibility value, falling back to root_group for unknown future enum members. */
 export function toKnownVisibility(value: string): KnownVisibility {
-    return KNOWN_VISIBILITIES.has(value) ? value as KnownVisibility : 'block_access';
+    return KNOWN_VISIBILITIES.has(value) ? value as KnownVisibility : 'root_group';
 }
 
 const VISIBILITY_LABELS: Record<KnownVisibility, string> = {
-    block_access: 'Block access',
-    direct_group_only: 'Workspaces in this group',
-    direct_group_and_subgroups: 'Workspaces in this group or child groups',
-    root_group: 'Any workspace in root group',
-    global: 'Any workspace in Tharsis',
+    direct_group_only: 'This group',
+    direct_group_and_subgroups: 'This group and child groups',
+    root_group: 'Root group',
+    global: 'Anyone in Tharsis',
 };
 
 const VISIBILITY_DESCRIPTIONS: Record<KnownVisibility, string> = {
-    block_access: 'No workspace can read this workspace\'s outputs',
-    direct_group_only: 'Only workspaces in the same immediate parent group can read outputs',
-    direct_group_and_subgroups: 'Any workspace within the parent group\'s subtree (same group + descendant subgroups) can read outputs',
-    root_group: 'Any workspace sharing the same root group can read outputs',
-    global: 'Any workspace in the system can read outputs',
+    direct_group_only: 'Users and service accounts with a role on the workspace or inherited from a group above it, and jobs in workspaces directly in that group, can read outputs',
+    direct_group_and_subgroups: 'Users, service accounts and jobs in the parent group or its subgroups can read outputs',
+    root_group: 'Users, service accounts and jobs in the same root group can read outputs',
+    global: 'Any authenticated user, service account or job can read outputs',
 };
 
 export interface FormData {
@@ -81,7 +78,7 @@ function OutputVisibilitySettingsForm({ formData, onChange, error, isRootGroup, 
                 variant="body2"
                 color="textSecondary"
             >
-                Controls which workspaces can consume outputs from workspaces in this namespace via the <code>tharsis_workspace_outputs</code> data source.
+                Controls which users, service accounts and jobs can read outputs from workspaces in this namespace. Sensitive output values also require the view sensitive value permission on the workspace.
                 You can either inherit these settings from the parent group or configure them specifically for this namespace.
             </Typography>
             {!isRootGroup && <Box sx={{ mt: 2, mb: 2 }}>

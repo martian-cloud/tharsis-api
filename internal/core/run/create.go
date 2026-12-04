@@ -139,9 +139,16 @@ func Create(
 		if cvErr != nil {
 			return nil, errors.Wrap(cvErr, "Failed to get configuration version associated with run")
 		}
+
+		// The caller's create run check covers only this workspace, so a version from another one is treated as missing.
+		if configVersion == nil || configVersion.WorkspaceID != input.WorkspaceID {
+			return nil, errors.New("configuration version with id %s not found", *input.ConfigurationVersionID, errors.WithErrorCode(errors.ENotFound))
+		}
+
 		if configVersion.Speculative && input.Speculative != nil && !*input.Speculative {
 			return nil, errors.New("Speculative configuration version does not allow non-speculative runs", errors.WithErrorCode(errors.EInvalid))
 		}
+
 		isSpeculative = configVersion.Speculative
 		if input.Speculative != nil {
 			isSpeculative = *input.Speculative

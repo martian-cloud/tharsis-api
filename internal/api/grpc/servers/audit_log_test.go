@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/mod/sumdb/tlog"
 
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
@@ -213,17 +215,17 @@ func TestAuditLogServer_EraseUserAuditPII(t *testing.T) {
 
 	t.Run("erases by a user's TRN, resolved to the existing user", func(t *testing.T) {
 		svc := auditevent.NewMockService(t)
-		users := &trnUserService{users: map[string]*models.User{
-			"trn:user:jane": {Metadata: models.ResourceMetadata{ID: userID}, Username: "jane"},
-		}}
-		catalog := &services.Catalog{AuditEventService: svc, UserService: users}
-		catalog.Init()
+		users := db.NewMockUsers(t)
+		users.On("GetUserByTRN", mock.Anything, "trn:user:jane").
+			Return(&models.User{Metadata: models.ResourceMetadata{ID: userID}, Username: "jane"}, nil)
+		catalog := &services.Catalog{AuditEventService: svc, UserService: &getUserByIDService{}}
+		catalog.Init(&db.Client{Users: users})
 		server := NewAuditLogServer(catalog)
 
 		svc.On("EraseUserPII", mock.Anything, &auditevent.EraseUserPIIInput{UserID: userID, ErasureRef: "DSR-2"}).
 			Return(&auditevent.EraseUserPIIResult{KeyID: "kid-2", ClearedIPCount: 1}, nil).Once()
 
-		response, err := server.EraseUserAuditPII(context.Background(), &pb.EraseUserAuditPIIRequest{
+		response, err := server.EraseUserAuditPII(auth.WithCaller(context.Background(), auth.NewMockCaller(t)), &pb.EraseUserAuditPIIRequest{
 			UserId:     "trn:user:jane",
 			ErasureRef: "DSR-2",
 		})
@@ -233,14 +235,18 @@ func TestAuditLogServer_EraseUserAuditPII(t *testing.T) {
 	})
 
 	t.Run("fails for the TRN of a user who doesn't exist", func(t *testing.T) {
+		users := db.NewMockUsers(t)
+		users.On("GetUserByTRN", mock.Anything, "trn:user:gone").Return((*models.User)(nil), nil)
 		catalog := &services.Catalog{
 			AuditEventService: auditevent.NewMockService(t),
-			UserService:       &trnUserService{users: map[string]*models.User{}},
 		}
-		catalog.Init()
+		catalog.Init(&db.Client{Users: users})
 		server := NewAuditLogServer(catalog)
 
-		_, err := server.EraseUserAuditPII(context.Background(), &pb.EraseUserAuditPIIRequest{UserId: "trn:user:gone", ErasureRef: "DSR-3"})
+		caller := auth.NewMockCaller(t)
+		caller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound)))
+
+		_, err := server.EraseUserAuditPII(auth.WithCaller(context.Background(), caller), &pb.EraseUserAuditPIIRequest{UserId: "trn:user:gone", ErasureRef: "DSR-3"})
 		assert.Equal(t, errors.ENotFound, errors.ErrorCode(err))
 	})
 
@@ -257,16 +263,12 @@ func TestAuditLogServer_EraseUserAuditPII(t *testing.T) {
 	})
 }
 
-// trnUserService resolves users by TRN for the erasure tests; the user service has no generated mock. Any other
-// method panics through the nil embedded interface.
-type trnUserService struct {
+// getUserByIDService returns a user for any ID; the user service has no generated mock. Any other method
+// panics through the nil embedded interface.
+type getUserByIDService struct {
 	user.Service
-	users map[string]*models.User
 }
 
-func (s *trnUserService) GetUserByTRN(_ context.Context, value string) (*models.User, error) {
-	if found, ok := s.users[value]; ok {
-		return found, nil
-	}
-	return nil, errors.New("user not found", errors.WithErrorCode(errors.ENotFound))
+func (s *getUserByIDService) GetUserByID(_ context.Context, id string) (*models.User, error) {
+	return &models.User{Metadata: models.ResourceMetadata{ID: id}}, nil
 }

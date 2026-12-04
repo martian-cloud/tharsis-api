@@ -13,8 +13,6 @@ import (
 type NamespaceOutputVisibilityLevel string
 
 const (
-	// OutputVisibilityBlockAccess means no workspace can read this workspace's outputs
-	OutputVisibilityBlockAccess NamespaceOutputVisibilityLevel = "block_access"
 	// OutputVisibilityDirectGroupOnly means only workspaces in the same immediate parent group can read outputs
 	OutputVisibilityDirectGroupOnly NamespaceOutputVisibilityLevel = "direct_group_only"
 	// OutputVisibilityDirectGroupAndSubgroups means any workspace within the parent group's subtree can read outputs
@@ -30,7 +28,6 @@ const DefaultOutputVisibility = OutputVisibilityRootGroup
 
 // ValidOutputVisibilities contains all valid output visibility values
 var ValidOutputVisibilities = []NamespaceOutputVisibilityLevel{
-	OutputVisibilityBlockAccess,
 	OutputVisibilityDirectGroupOnly,
 	OutputVisibilityDirectGroupAndSubgroups,
 	OutputVisibilityRootGroup,

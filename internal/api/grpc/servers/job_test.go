@@ -34,7 +34,7 @@ func TestToPBJob_DispatcherData(t *testing.T) {
 func TestJobServer_MarkJobsCleanedUpInvalidJobID(t *testing.T) {
 	// The request is rejected before the job service is reached, so the catalog has none.
 	catalog := &services.Catalog{}
-	catalog.Init()
+	catalog.Init(nil)
 	ctx := auth.WithCaller(context.Background(), &auth.SystemCaller{})
 
 	_, err := NewJobServer(catalog).MarkJobsCleanedUp(ctx, &pb.MarkJobsCleanedUpRequest{

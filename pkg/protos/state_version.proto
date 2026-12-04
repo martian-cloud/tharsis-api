@@ -16,6 +16,9 @@ service StateVersions {
   // GetRunStateVersion returns the StateVersion a Run's apply created. Returns NOT_FOUND when the run
   // wrote no state, which is not an error condition for callers that only need it when it exists.
   rpc GetRunStateVersion(GetRunStateVersionRequest) returns (StateVersion);
+  // GetCurrentWorkspaceOutputs returns the outputs of a workspace's current StateVersion, with no outputs if
+  // the workspace has no state. Returns NOT_FOUND if the workspace doesn't exist or the caller can't read its outputs.
+  rpc GetCurrentWorkspaceOutputs(GetCurrentWorkspaceOutputsRequest) returns (GetCurrentWorkspaceOutputsResponse);
   // GetStateVersions returns a paginated list of StateVersions for a workspace.
   rpc GetStateVersions(GetStateVersionsRequest) returns (GetStateVersionsResponse);
   // CreateStateVersion creates a new StateVersion.
@@ -42,6 +45,21 @@ message GetStateVersionByIDRequest {
 // GetRunStateVersionRequest is the input for retrieving the StateVersion created by a Run.
 message GetRunStateVersionRequest {
   string run_id = 1;
+}
+
+// GetCurrentWorkspaceOutputsRequest is the input for retrieving the outputs of a workspace's current StateVersion.
+message GetCurrentWorkspaceOutputsRequest {
+  // workspace_id is the workspace's ID or TRN.
+  string workspace_id = 1;
+}
+
+// GetCurrentWorkspaceOutputsResponse is the outputs of a workspace's current StateVersion.
+message GetCurrentWorkspaceOutputsResponse {
+  string                                           workspace_id          = 1;
+  string                                           workspace_path        = 2;
+  // state_version_id is absent when the workspace has no state.
+  optional string                                  state_version_id      = 3;
+  repeated state_version_output.StateVersionOutput state_version_outputs = 4;
 }
 
 // GetStateVersionsRequest is the input for retrieving a paginated list of StateVersions.

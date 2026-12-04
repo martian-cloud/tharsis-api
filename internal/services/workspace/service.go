@@ -11,6 +11,7 @@ import (
 	goerrors "errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/namespace"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
@@ -126,6 +128,15 @@ type StateVersionDependency struct {
 	StateVersionID string
 }
 
+// CurrentWorkspaceOutputs is the outputs of a workspace's current state version. StateVersionID is empty when the
+// workspace has no state.
+type CurrentWorkspaceOutputs struct {
+	WorkspaceID    string
+	WorkspacePath  string
+	StateVersionID string
+	Outputs        []models.StateVersionOutput
+}
+
 // StateVersionInventory contains all state-derived data resolved from a single artifact download.
 type StateVersionInventory struct {
 	Resources    []*StateVersionResource
@@ -200,6 +211,7 @@ type Service interface {
 	LockWorkspace(ctx context.Context, workspace *models.Workspace) (*models.Workspace, error)
 	UnlockWorkspace(ctx context.Context, workspace *models.Workspace) (*models.Workspace, error)
 	GetCurrentStateVersion(ctx context.Context, workspaceID string) (*models.StateVersion, error)
+	GetCurrentWorkspaceOutputs(ctx context.Context, workspaceID string) (*CurrentWorkspaceOutputs, error)
 	CreateStateVersion(ctx context.Context, stateVersion *models.StateVersion, data string, jsonData *string) (*models.StateVersion, error)
 	GetStateVersionByID(ctx context.Context, stateVersionID string) (*models.StateVersion, error)
 	GetStateVersionByTRN(ctx context.Context, trn string) (*models.StateVersion, error)
@@ -966,21 +978,58 @@ func (s *service) GetCurrentStateVersion(ctx context.Context, workspaceID string
 		return nil, err
 	}
 
+	err = caller.RequirePermission(ctx, models.ViewStateVersionPermission, auth.WithWorkspaceID(workspaceID))
+	if err != nil {
+		return nil, err
+	}
+
 	workspace, err := s.getWorkspaceByID(ctx, workspaceID)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get workspace by ID", errors.WithSpan(span))
 	}
 
-	if workspace == nil || workspace.CurrentStateVersionID == "" {
+	if workspace.CurrentStateVersionID == "" {
 		return nil, nil
 	}
 
-	err = caller.RequirePermission(ctx, models.ViewStateVersionPermission, auth.WithNamespacePath(workspace.FullPath))
+	return s.getStateVersionByID(ctx, workspace.CurrentStateVersionID)
+}
+
+func (s *service) GetCurrentWorkspaceOutputs(ctx context.Context, workspaceID string) (*CurrentWorkspaceOutputs, error) {
+	ctx, span := tracer.Start(ctx, "svc.GetCurrentWorkspaceOutputs")
+	defer span.End()
+
+	caller, err := auth.AuthorizeCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	return s.getStateVersionByID(ctx, workspace.CurrentStateVersionID)
+	workspace, err := s.getWorkspaceByID(ctx, workspaceID)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get workspace by ID", errors.WithSpan(span))
+	}
+
+	// Output visibility comes first so a denied caller can't tell whether the workspace has a state version.
+	if err = s.requireWorkspaceOutputVisibilityAccess(ctx, caller, workspace); err != nil {
+		return nil, err
+	}
+
+	result := &CurrentWorkspaceOutputs{
+		WorkspaceID:    workspace.Metadata.ID,
+		WorkspacePath:  workspace.FullPath,
+		StateVersionID: workspace.CurrentStateVersionID,
+	}
+
+	if workspace.CurrentStateVersionID == "" {
+		return result, nil
+	}
+
+	result.Outputs, err = s.listStateVersionOutputs(ctx, caller, workspace.CurrentStateVersionID, workspaceID)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to list state version outputs", errors.WithSpan(span))
+	}
+
+	return result, nil
 }
 
 func (s *service) GetStateVersionInventory(ctx context.Context, stateVersion *models.StateVersion) (*StateVersionInventory, error) {
@@ -2017,8 +2066,16 @@ func (s *service) GetStateVersionOutputByID(ctx context.Context, id string) (*mo
 		return nil, errors.Wrap(err, "failed to get state version", errors.WithSpan(span))
 	}
 
-	err = caller.RequirePermission(ctx, models.ViewStateVersionPermission, auth.WithWorkspaceID(stateVersion.WorkspaceID))
+	workspace, err := s.getWorkspaceByID(ctx, stateVersion.WorkspaceID)
 	if err != nil {
+		return nil, errors.Wrap(err, "failed to get workspace by ID", errors.WithSpan(span))
+	}
+
+	if err = s.requireWorkspaceOutputVisibilityAccess(ctx, caller, workspace); err != nil {
+		return nil, err
+	}
+
+	if err = s.redactSensitiveOutputsWithoutAccess(ctx, caller, stateVersion.WorkspaceID, []*models.StateVersionOutput{output}); err != nil {
 		return nil, err
 	}
 
@@ -2048,8 +2105,16 @@ func (s *service) GetStateVersionOutputByTRN(ctx context.Context, trn string) (*
 		return nil, errors.Wrap(err, "failed to get state version", errors.WithSpan(span))
 	}
 
-	err = caller.RequirePermission(ctx, models.ViewStateVersionPermission, auth.WithWorkspaceID(stateVersion.WorkspaceID))
+	workspace, err := s.getWorkspaceByID(ctx, stateVersion.WorkspaceID)
 	if err != nil {
+		return nil, errors.Wrap(err, "failed to get workspace by ID", errors.WithSpan(span))
+	}
+
+	if err = s.requireWorkspaceOutputVisibilityAccess(ctx, caller, workspace); err != nil {
+		return nil, err
+	}
+
+	if err = s.redactSensitiveOutputsWithoutAccess(ctx, caller, stateVersion.WorkspaceID, []*models.StateVersionOutput{output}); err != nil {
 		return nil, err
 	}
 
@@ -2071,19 +2136,16 @@ func (s *service) GetStateVersionOutputs(ctx context.Context, stateVersionID str
 		return nil, err
 	}
 
-	err = caller.RequirePermission(ctx, models.ViewStateVersionPermission, auth.WithWorkspaceID(sv.WorkspaceID))
+	workspace, err := s.getWorkspaceByID(ctx, sv.WorkspaceID)
 	if err != nil {
+		return nil, errors.Wrap(err, "failed to get workspace by ID", errors.WithSpan(span))
+	}
+
+	if err = s.requireWorkspaceOutputVisibilityAccess(ctx, caller, workspace); err != nil {
 		return nil, err
 	}
 
-	result, err := s.dbClient.StateVersionOutputs.GetStateVersionOutputs(ctx, stateVersionID)
-	if err != nil {
-		return nil, errors.Wrap(
-			err,
-			"failed to list state version outputs", errors.WithSpan(span))
-	}
-
-	return result, nil
+	return s.listStateVersionOutputs(ctx, caller, stateVersionID, sv.WorkspaceID)
 }
 
 // GetRunnerTagsSetting returns the (inherited or direct) runner tags setting for a workspace.
@@ -2732,6 +2794,71 @@ func (s *service) getStateVersionByID(ctx context.Context, stateVersionID string
 	}
 
 	return sv, nil
+}
+
+// listStateVersionOutputs returns a state version's outputs, redacting sensitive values the caller can't view.
+func (s *service) listStateVersionOutputs(ctx context.Context, caller auth.Caller, stateVersionID, workspaceID string) ([]models.StateVersionOutput, error) {
+	result, err := s.dbClient.StateVersionOutputs.GetStateVersionOutputs(ctx, stateVersionID)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to list state version outputs")
+	}
+
+	outputs := make([]*models.StateVersionOutput, len(result))
+	for i := range result {
+		outputs[i] = &result[i]
+	}
+
+	if err = s.redactSensitiveOutputsWithoutAccess(ctx, caller, workspaceID, outputs); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
+// requireWorkspaceOutputVisibilityAccess verifies the caller can read the workspace's outputs under its output visibility.
+func (s *service) requireWorkspaceOutputVisibilityAccess(ctx context.Context, caller auth.Caller, workspace *models.Workspace) error {
+	setting, err := s.inheritedSettingsResolver.GetOutputVisibility(ctx, workspace)
+	if err != nil {
+		return err
+	}
+
+	switch setting.Value {
+	case models.OutputVisibilityGlobal:
+		// Anyone can access outputs regardless of their origin namespace.
+		return nil
+	case models.OutputVisibilityRootGroup:
+		// Only callers under the workspace's root group hierarchy can see outputs.
+		return caller.RequireAccessToInheritableResource(ctx, types.StateVersionOutputModelType, auth.WithNamespacePath(workspace.GetRootGroupPath()))
+	case models.OutputVisibilityDirectGroupAndSubgroups:
+		// Callers in the parent group's subtree can see outputs.
+		return caller.RequireAccessToInheritableResource(ctx, types.StateVersionOutputModelType, auth.WithNamespacePath(workspace.GetGroupPath()))
+	case models.OutputVisibilityDirectGroupOnly:
+		// Check the workspace path, not the group, so workspace-only roles pass too; roles inherit down and subgroup or sibling callers still fail.
+		return caller.RequirePermission(ctx, models.ViewStateVersionOutputPermission, auth.WithNamespacePath(workspace.FullPath))
+	default:
+		return errors.New("unsupported output visibility %q", setting.Value)
+	}
+}
+
+// redactSensitiveOutputsWithoutAccess clears the value of sensitive outputs unless the caller can view sensitive
+// output values on the workspace itself; output visibility never grants this.
+func (s *service) redactSensitiveOutputsWithoutAccess(ctx context.Context, caller auth.Caller, workspaceID string, outputs []*models.StateVersionOutput) error {
+	if !slices.ContainsFunc(outputs, func(o *models.StateVersionOutput) bool { return o.Sensitive }) {
+		return nil
+	}
+
+	err := caller.RequirePermission(ctx, models.ViewSensitiveOutputValuePermission, auth.WithWorkspaceID(workspaceID))
+	if err == nil || errors.ErrorCode(err) == errors.EInternal {
+		return err
+	}
+
+	for _, output := range outputs {
+		if output.Sensitive {
+			output.Value = nil
+		}
+	}
+
+	return nil
 }
 
 // validateMaxJobDuration validates if duration is within MaxJobDuration limits.

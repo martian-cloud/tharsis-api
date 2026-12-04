@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,10 +12,8 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/namespace"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/namespace/utils"
 	terrors "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 // jobStageScopedPermissions restricts job-mechanics permissions to the job types that need
@@ -37,8 +36,7 @@ var errJobFinished = terrors.New("job token is no longer valid: the job has fini
 
 // JobCaller represents a job subject
 type JobCaller struct {
-	dbClient                 *db.Client
-	inheritedSettingResolver namespace.InheritedSettingResolver
+	dbClient *db.Client
 	// Job is the job the token was issued to, loaded when the caller is authenticated. Authentication
 	// has already checked that it belongs to RunID and WorkspaceID.
 	Job         *models.Job
@@ -59,7 +57,6 @@ func newJobCaller(
 	runID,
 	workspaceID string,
 	dbClient *db.Client,
-	inheritedSettingResolver namespace.InheritedSettingResolver,
 	useCache bool,
 ) *JobCaller {
 	var cache *jobCallerCache
@@ -71,13 +68,12 @@ func newJobCaller(
 	}
 
 	return &JobCaller{
-		Job:                      job,
-		JobTRN:                   jobTRN,
-		RunID:                    runID,
-		WorkspaceID:              workspaceID,
-		dbClient:                 dbClient,
-		inheritedSettingResolver: inheritedSettingResolver,
-		cache:                    cache,
+		Job:         job,
+		JobTRN:      jobTRN,
+		RunID:       runID,
+		WorkspaceID: workspaceID,
+		dbClient:    dbClient,
+		cache:       cache,
 	}
 }
 
@@ -563,44 +559,28 @@ func roleGrants(role *models.Role, perm *models.Permission) bool {
 	return slices.ContainsFunc(role.GetPermissions(), func(p models.Permission) bool { return p.GTE(perm) })
 }
 
-// requireWorkspaceOutputVisibility enforces the output visibility setting when a job attempts
-// to view another workspace or its state. ViewWorkspacePermission is included because the
-// Terraform provider resolves the workspace (GetWorkspaceByTRN) before reading its outputs.
-func (j *JobCaller) requireWorkspaceOutputVisibility(ctx context.Context, _ *models.Permission, checks *constraints) error {
-	if checks.workspaceID != nil {
-		if j.WorkspaceID == *checks.workspaceID {
-			return nil // self-access is always allowed
-		}
-		workspace, err := j.getWorkspace(ctx, *checks.workspaceID)
-		if err != nil {
-			return err
-		}
-		if workspace == nil {
+// requireAccessToJobGroup allows the group that contains the job's workspace and any workspace directly in it.
+func (j *JobCaller) requireAccessToJobGroup(ctx context.Context, perm *models.Permission, checks *constraints) error {
+	if len(checks.namespacePaths) == 0 {
+		return j.requireAccessToJobWorkspace(ctx, perm, checks)
+	}
+
+	workspace, err := j.getWorkspace(ctx, j.WorkspaceID)
+	if err != nil {
+		return err
+	}
+
+	if workspace == nil {
+		return j.UnauthorizedError(ctx, false)
+	}
+
+	for _, namespacePath := range checks.namespacePaths {
+		if namespacePath != workspace.GetGroupPath() && path.Dir(namespacePath) != workspace.GetGroupPath() {
 			return j.UnauthorizedError(ctx, false)
 		}
-		return j.checkOutputVisibility(ctx, workspace)
 	}
 
-	if len(checks.namespacePaths) > 0 {
-		for _, nsPath := range checks.namespacePaths {
-			ws, err := j.dbClient.Workspaces.GetWorkspaceByTRN(ctx, trn.TypeWorkspace.Build(nsPath))
-			if err != nil {
-				return err
-			}
-			if ws == nil {
-				return j.UnauthorizedError(ctx, false)
-			}
-			if j.WorkspaceID == ws.Metadata.ID {
-				continue // self-access is always allowed
-			}
-			if err := j.checkOutputVisibility(ctx, ws); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-
-	return errMissingConstraints
+	return nil
 }
 
 // requireAccessToWorkspacesInGroupHierarchy checks that the job has access to a workspace
@@ -814,57 +794,6 @@ func (j *JobCaller) requireRootNamespaceAccess(ctx context.Context, namespacePat
 	return nil
 }
 
-// checkOutputVisibility checks if the job's workspace is allowed to read outputs from the target workspace
-// based on the target workspace's output visibility setting.
-func (j *JobCaller) checkOutputVisibility(ctx context.Context, targetWorkspace *models.Workspace) error {
-	setting, err := j.inheritedSettingResolver.GetOutputVisibility(ctx, targetWorkspace)
-	if err != nil {
-		return err
-	}
-
-	switch setting.Value {
-	case models.OutputVisibilityGlobal:
-		return nil
-	case models.OutputVisibilityBlockAccess:
-		return j.UnauthorizedError(ctx, false)
-	case models.OutputVisibilityRootGroup,
-		models.OutputVisibilityDirectGroupOnly,
-		models.OutputVisibilityDirectGroupAndSubgroups:
-		// These cases require loading the requesting workspace
-		requestingWS, err := j.getWorkspace(ctx, j.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		if requestingWS == nil {
-			return j.UnauthorizedError(ctx, false)
-		}
-
-		switch setting.Value {
-		case models.OutputVisibilityRootGroup:
-			// Same root group
-			if requestingWS.GetRootGroupPath() != targetWorkspace.GetRootGroupPath() {
-				return j.UnauthorizedError(ctx, false)
-			}
-		case models.OutputVisibilityDirectGroupOnly:
-			// Same immediate parent group
-			if requestingWS.GroupID != targetWorkspace.GroupID {
-				return j.UnauthorizedError(ctx, false)
-			}
-		case models.OutputVisibilityDirectGroupAndSubgroups:
-			// Same group or any descendant subgroup
-			targetGroupPath := targetWorkspace.GetGroupPath()
-			requestingGroupPath := requestingWS.GetGroupPath()
-			if requestingGroupPath != targetGroupPath && !utils.IsDescendantOfPath(requestingGroupPath, targetGroupPath) {
-				return j.UnauthorizedError(ctx, false)
-			}
-		}
-		return nil
-	default:
-		// Unknown value — deny by default
-		return j.UnauthorizedError(ctx, false)
-	}
-}
-
 // requireProviderMirrorAccess allows creating provider mirrors if the workspace has provider mirror enabled.
 func (j *JobCaller) requireProviderMirrorAccess(ctx context.Context, _ *models.Permission, checks *constraints) error {
 	if checks.groupID == nil && len(checks.namespacePaths) == 0 {
@@ -1015,15 +944,15 @@ func (j *JobCaller) getCoreJobPermissionHandler(perm models.Permission) (permiss
 
 // getSupersedableJobPermissionHandler returns the handler for a permission that IS assignable to a
 // role and therefore could legitimately be granted through a WorkspaceRoleBinding, but also has
-// job-mechanics meaning of its own (self-access to the job's own workspace, output visibility, or
-// run access). The job-mechanics handler is tried first; if it denies, RequirePermission falls
-// through to requireBoundRoleAccess before the final flat deny, so a bound role's broader authority
-// can supersede the narrower job-mechanics check — see RequirePermission for the output-visibility
-// case this exists for.
+// job-mechanics meaning of its own (self-access to the job's own workspace or run access). The
+// job-mechanics handler is tried first; if it denies, RequirePermission falls through to
+// requireBoundRoleAccess before the final flat deny, so a bound role's broader authority can
+// supersede the narrower job-mechanics check.
 func (j *JobCaller) getSupersedableJobPermissionHandler(perm models.Permission) (permissionTypeHandler, bool) {
 	handlerMap := map[models.Permission]permissionTypeHandler{
-		models.ViewWorkspacePermission:                 j.requireWorkspaceOutputVisibility,
-		models.ViewStateVersionPermission:              j.requireWorkspaceOutputVisibility,
+		models.ViewWorkspacePermission:                 j.requireAccessToWorkspacesInGroupHierarchy, // Older clients look up a workspace before reading its outputs.
+		models.ViewStateVersionPermission:              j.requireAccessToJobWorkspace,
+		models.ViewStateVersionOutputPermission:        j.requireAccessToJobGroup,
 		models.ViewVariablePermission:                  j.requireAccessToJobWorkspace,
 		models.ViewManagedIdentityPermission:           j.requireAccessToJobWorkspace,
 		models.ViewConfigurationVersionPermission:      j.requireAccessToJobWorkspace,
@@ -1033,6 +962,9 @@ func (j *JobCaller) getSupersedableJobPermissionHandler(perm models.Permission) 
 		models.ViewRunPermission:                       j.requireRunAccess, // View is automatically granted if action != View.
 		models.ViewJobPermission:                       j.requireJobAccess, // View is automatically granted if action != View.
 		models.CreateTerraformProviderMirrorPermission: j.requireProviderMirrorAccess,
+		// Jobs read sensitive output values for any workspace in their root group, as they did before this
+		// permission existed, so older providers keep working. Deprecate once those providers are unsupported.
+		models.ViewSensitiveOutputValuePermission: j.requireAccessToWorkspacesInGroupHierarchy,
 	}
 
 	handlerFunc, ok := handlerMap[perm]

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<962a0038b243ac616d99e81c819a6bfd>>
+ * @generated SignedSource<<ecb1d14d9d8ce05476830ae8b855d0c1>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 // @ts-nocheck
 
 import { ReaderFragment } from 'relay-runtime';
-export type NamespaceOutputVisibilityLevel = "block_access" | "direct_group_and_subgroups" | "direct_group_only" | "global" | "root_group" | "%future added value";
+export type NamespaceOutputVisibilityLevel = "direct_group_and_subgroups" | "direct_group_only" | "global" | "root_group" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type GroupOutputVisibilitySettingsFragment_group$data = {
   readonly fullPath: string;

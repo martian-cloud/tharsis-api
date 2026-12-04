@@ -120,7 +120,7 @@ func TestGetRunHandler(t *testing.T) {
 			mockRunService.On("GetRunByID", mock.Anything, gid.FromGlobalID(runID)).Return(tt.runModel, tt.returnErr)
 
 			catalog := &services.Catalog{RunService: mockRunService}
-			catalog.Init()
+			catalog.Init(nil)
 
 			_, handler := GetRun(&ToolContext{servicesCatalog: catalog})
 			_, output, err := handler(context.Background(), nil, getRunInput{ID: runID})
