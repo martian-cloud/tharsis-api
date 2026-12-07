@@ -51,6 +51,11 @@ type authorizer struct {
 	useCache                 bool
 }
 
+// NewNamespaceMembershipAuthorizer returns the authorizer of a user's or service account's namespace memberships.
+func NewNamespaceMembershipAuthorizer(dbClient *db.Client, userID *string, serviceAccountID *string, useCache bool) Authorizer {
+	return newNamespaceMembershipAuthorizer(dbClient, userID, serviceAccountID, useCache)
+}
+
 func newNamespaceMembershipAuthorizer(dbClient *db.Client, userID *string, serviceAccountID *string, useCache bool) *authorizer {
 	return &authorizer{
 		dbClient:                 dbClient,

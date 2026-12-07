@@ -21,7 +21,7 @@ import {
 import { Link } from 'react-router-dom';
 import Drawer from '../common/Drawer';
 import { AuditIcon } from '../common/Icons';
-import NamespaceAvatar from '../common/NamespaceAvatar';
+import NamespaceIcon from '../common/NamespaceIcon';
 
 interface Props {
     groupPath: string
@@ -131,7 +131,7 @@ function GroupDetailsDrawer(props: Props) {
                         px: theme.spacing(1),
                         borderRadius: '8px',
                         minHeight: 0,
-                        gap: theme.spacing(1.25),
+                        gap: theme.spacing(0.5),
                         position: 'relative',
                         justifyContent: fullSize ? 'flex-start' : 'center',
                         '&:hover': { background: theme.palette.action.hover },
@@ -152,7 +152,7 @@ function GroupDetailsDrawer(props: Props) {
                         },
                     }}
                 >
-                    <NamespaceAvatar name={groupName} type="group" size="sm" appearance="gradient" />
+                    <NamespaceIcon type="group" size="sm" sx={route === '' ? { color: 'primary.main' } : undefined} />
                     {fullSize && (
                         <Box sx={{ flex: 1, minWidth: 0 }}>
                             <Typography variant="subtitle2" component="div" sx={{ color: theme.palette.text.primary, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.3 }}>

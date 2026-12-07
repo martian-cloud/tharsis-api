@@ -1308,23 +1308,32 @@ func RegisterManagedIdentityLoader(collection *loader.Collection) {
 	collection.Register(managedIdentityLoaderKey, managedIdentityBatchFunc)
 }
 
-func loadManagedIdentity(ctx context.Context, id string) (*models.ManagedIdentity, error) {
+// queueManagedIdentity adds a managed identity to the data loader's next batch and returns a function that waits for it, so
+// several can be queued before waiting and go in one batch.
+func queueManagedIdentity(ctx context.Context, id string) func() (*models.ManagedIdentity, error) {
 	ldr, err := loader.Extract(ctx, managedIdentityLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.ManagedIdentity, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.ManagedIdentity, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	managedIdentity, ok := data.(models.ManagedIdentity)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		managedIdentity, ok := data.(models.ManagedIdentity)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &managedIdentity, nil
+		return &managedIdentity, nil
+	}
+}
+
+func loadManagedIdentity(ctx context.Context, id string) (*models.ManagedIdentity, error) {
+	return queueManagedIdentity(ctx, id)()
 }
 
 func managedIdentityBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

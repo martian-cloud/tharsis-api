@@ -14,7 +14,6 @@ import (
 	version "github.com/hashicorp/go-version"
 	tfjson "github.com/hashicorp/terraform-json"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/commands"
 	runvariables "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/variables"
@@ -523,10 +522,6 @@ func (s *service) CreateAssessmentRunForWorkspace(ctx context.Context, options *
 		return nil, errors.Wrap(err, "failed to create assessment run", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Created an assessment run.",
-		"workspaceID", options.WorkspaceID,
-		"runID", cmd.Created.Metadata.ID,
-	)
 	return cmd.Created, nil
 }
 
@@ -554,10 +549,6 @@ func (s *service) CreateDestroyRunForWorkspace(ctx context.Context, options *Cre
 		return nil, errors.Wrap(err, "failed to create destroy run", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Created a destroy run.",
-		"workspaceID", options.WorkspaceID,
-		"runID", cmd.Created.Metadata.ID,
-	)
 	return cmd.Created, nil
 }
 
@@ -583,10 +574,6 @@ func (s *service) CreateReconcileRunForWorkspace(ctx context.Context, options *C
 		return nil, errors.Wrap(err, "failed to create reconcile run", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Created a reconcile run.",
-		"workspaceID", options.WorkspaceID,
-		"runID", cmd.Created.Metadata.ID,
-	)
 	return cmd.Created, nil
 }
 
@@ -634,24 +621,7 @@ func (s *service) CreateRun(ctx context.Context, options *CreateRunInput) (*mode
 		return nil, errors.Wrap(err, "failed to create run", errors.WithSpan(span))
 	}
 
-	run := cmd.Created
-	s.logger.WithContextFields(ctx).Infow("Created a new run.",
-		"workspaceID", run.WorkspaceID,
-		"runID", run.Metadata.ID,
-		"configurationVersionID", options.ConfigurationVersionID,
-		"moduleSource", options.ModuleSource,
-		"requestedModuleVersion", options.ModuleVersion,
-		"resolvedModuleVersion", run.ModuleVersion,
-		"terraformVersion", options.TerraformVersion,
-		"targetAddresses", options.TargetAddresses,
-		"refresh", run.Refresh,
-		"refreshOnly", options.RefreshOnly,
-		"speculative", options.Speculative,
-		"autoApply", options.AutoApply,
-		"isDestroy", options.IsDestroy,
-		"includeModulePrereleases", options.IncludeModulePrereleases,
-	)
-	return run, nil
+	return cmd.Created, nil
 }
 
 // ApplyRun executes the apply action on an existing run
@@ -681,7 +651,7 @@ func (s *service) ApplyRun(ctx context.Context, runID string, comment *string) (
 	ctx, span := tracer.Start(ctx, "svc.ApplyRun")
 	defer span.End()
 
-	caller, run, err := s.authorizeRunMutation(ctx, runID)
+	caller, _, err := s.authorizeRunMutation(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -700,11 +670,6 @@ func (s *service) ApplyRun(ctx context.Context, runID string, comment *string) (
 		return nil, errors.Wrap(err, "failed to start apply", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Applied a run.",
-		"workspaceID", run.WorkspaceID,
-		"runStatus", cmd.Updated.Status,
-		"runID", runID,
-	)
 	return cmd.Updated, nil
 }
 
@@ -712,7 +677,7 @@ func (s *service) SetRunAutoApply(ctx context.Context, runID string, autoApply b
 	ctx, span := tracer.Start(ctx, "svc.SetRunAutoApply")
 	defer span.End()
 
-	caller, run, err := s.authorizeRunMutation(ctx, runID)
+	caller, _, err := s.authorizeRunMutation(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -726,11 +691,6 @@ func (s *service) SetRunAutoApply(ctx context.Context, runID string, autoApply b
 		return nil, errors.Wrap(err, "failed to set run auto-apply", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Set run auto-apply.",
-		"workspaceID", run.WorkspaceID,
-		"autoApply", autoApply,
-		"runID", runID,
-	)
 	return cmd.Updated, nil
 }
 
@@ -752,10 +712,6 @@ func (s *service) CancelRun(ctx context.Context, options *CancelRunInput) (*mode
 		return nil, errors.Wrap(err, "failed to cancel run", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Canceled a run.",
-		"runID", options.RunID,
-		"runStatus", cmd.Updated.Status,
-	)
 	return cmd.Updated, nil
 }
 
@@ -775,11 +731,6 @@ func (s *service) RetryRunNode(ctx context.Context, options *RetryRunNodeInput) 
 		return nil, errors.Wrap(err, "failed to retry run node", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Retried a run node.",
-		"runID", options.RunID,
-		"nodePath", options.NodePath,
-		"runStatus", cmd.Updated.Status,
-	)
 	return cmd.Updated, nil
 }
 
@@ -798,10 +749,6 @@ func (s *service) DiscardRun(ctx context.Context, options *DiscardRunInput) (*mo
 		return nil, errors.Wrap(err, "failed to discard run", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Discarded a run.",
-		"runID", options.RunID,
-		"runStatus", cmd.Updated.Status,
-	)
 	return cmd.Updated, nil
 }
 
@@ -820,10 +767,6 @@ func (s *service) UndiscardRun(ctx context.Context, options *UndiscardRunInput) 
 		return nil, errors.Wrap(err, "failed to undiscard run", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Undiscarded a run.",
-		"runID", options.RunID,
-		"runStatus", cmd.Updated.Status,
-	)
 	return cmd.Updated, nil
 }
 
@@ -988,14 +931,20 @@ func (s *service) GetRunsByIDs(ctx context.Context, idList []string) ([]*models.
 		)
 	}
 
+	// Runs the caller can't view are left out rather than failing the whole request, so one inaccessible ID in a
+	// batch doesn't hide the rest.
+	var runs []*models.Run
 	for _, run := range result.Runs {
 		err = caller.RequirePermission(ctx, models.ViewRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithWorkspaceID(run.WorkspaceID))
-		if err != nil {
+		if code := errors.ErrorCode(err); err != nil && code != errors.EForbidden && code != errors.ENotFound {
 			return nil, err
+		}
+		if err == nil {
+			runs = append(runs, run)
 		}
 	}
 
-	return result.Runs, nil
+	return runs, nil
 }
 
 func (s *service) UpdatePlan(ctx context.Context, input *UpdatePlanInput) (*models.Plan, error) {
@@ -1990,31 +1939,6 @@ func (s *service) ApproveRunGate(ctx context.Context, input *ApproveRunGateInput
 		return nil, errors.Wrap(err, "failed to set run gate decision", errors.WithSpan(span))
 	}
 
-	ws, err := s.dbClient.Workspaces.GetWorkspaceByID(ctx, cmd.UpdatedGate.WorkspaceID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get workspace for activity event", errors.WithSpan(span))
-	}
-	if ws != nil {
-		if _, err = activity.CreateActivityEvent(ctx, s.dbClient, &activity.CreateActivityEventInput{
-			NamespacePath: &ws.FullPath,
-			Action:        models.ActionUpdate,
-			TargetType:    models.TargetRunGate,
-			TargetID:      cmd.UpdatedGate.Metadata.ID,
-			Payload: &models.ActivityEventUpdateRunGatePayload{
-				Type:    models.ActivityEventRunGateUpdateType(input.Decision),
-				Comment: input.Comment,
-			},
-		}); err != nil {
-			return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
-		}
-	}
-
-	s.logger.WithContextFields(ctx).Infow("Set a run gate decision.",
-		"runGateID", input.GateID,
-		"runGateTRN", cmd.UpdatedGate.Metadata.TRN,
-		"decision", input.Decision,
-		"gateStatus", cmd.UpdatedGate.Status,
-	)
 	return cmd.UpdatedGate, nil
 }
 
@@ -2079,29 +2003,6 @@ func (s *service) OverrideRunGate(ctx context.Context, gateID string, comment *s
 		return nil, errors.Wrap(err, "failed to override run gate", errors.WithSpan(span))
 	}
 
-	ws, err := s.dbClient.Workspaces.GetWorkspaceByID(ctx, gate.WorkspaceID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get workspace for activity event", errors.WithSpan(span))
-	}
-	if ws != nil {
-		if _, err = activity.CreateActivityEvent(ctx, s.dbClient, &activity.CreateActivityEventInput{
-			NamespacePath: &ws.FullPath,
-			Action:        models.ActionUpdate,
-			TargetType:    models.TargetRunGate,
-			TargetID:      cmd.UpdatedGate.Metadata.ID,
-			Payload: &models.ActivityEventUpdateRunGatePayload{
-				Type:    models.RunGateUpdateTypeOverride,
-				Comment: comment,
-			},
-		}); err != nil {
-			return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
-		}
-	}
-
-	s.logger.WithContextFields(ctx).Infow("Overrode a run gate.",
-		"runGateID", gateID,
-		"runGateTRN", cmd.UpdatedGate.Metadata.TRN,
-	)
 	return cmd.UpdatedGate, nil
 }
 

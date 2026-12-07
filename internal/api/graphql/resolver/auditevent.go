@@ -3,7 +3,6 @@ package resolver
 import (
 	"context"
 	"encoding/hex"
-	stderrors "errors"
 	"strings"
 
 	graphql "github.com/graph-gophers/graphql-go"
@@ -23,8 +22,13 @@ import (
 // AuditEventConnectionQueryArgs are the arguments of every auditEvents connection. Only first and after are
 // supported: the view always starts from the newest event and pages back in time.
 type AuditEventConnectionQueryArgs struct {
-	First              *int32
-	After              *string
+	First  *int32
+	After  *string
+	Filter *AuditEventFilterInput
+}
+
+// AuditEventFilterInput narrows a search for audit events.
+type AuditEventFilterInput struct {
 	TimeRangeStart     *graphql.Time
 	TimeRangeEnd       *graphql.Time
 	Actions            *[]string
@@ -37,12 +41,23 @@ type AuditEventConnectionQueryArgs struct {
 	RequestID          *string
 	ActorIP            *string
 	IncludeDescendants *bool
+	Exclude            *AuditEventExclusionsInput
+}
+
+// AuditEventExclusionsInput are the events a search leaves out.
+type AuditEventExclusionsInput struct {
+	Actions       *[]string
+	ActorID       *string
+	ActorTypes    *[]string
+	ResourceTypes *[]string
+	Results       *[]string
 }
 
 // AuditEventsQueryArgs are the arguments of the top-level auditEvents query.
 type AuditEventsQueryArgs struct {
 	AuditEventConnectionQueryArgs
 	NamespacePath *string
+	SystemLogOnly *bool
 }
 
 func (args *AuditEventConnectionQueryArgs) toInput(ctx context.Context, namespacePath *string) (*auditevent.GetAuditEventsInput, error) {
@@ -52,56 +67,96 @@ func (args *AuditEventConnectionQueryArgs) toInput(ctx context.Context, namespac
 		Filter:        &auditevent.EventFilter{},
 	}
 
-	if args.TimeRangeStart != nil {
-		input.Filter.TimeRangeStart = &args.TimeRangeStart.Time
+	filter := args.Filter
+	if filter == nil {
+		filter = &AuditEventFilterInput{}
 	}
 
-	if args.TimeRangeEnd != nil {
-		input.Filter.TimeRangeEnd = &args.TimeRangeEnd.Time
+	if filter.TimeRangeStart != nil {
+		input.Filter.TimeRangeStart = &filter.TimeRangeStart.Time
 	}
 
-	if args.Actions != nil {
-		for _, action := range *args.Actions {
+	if filter.TimeRangeEnd != nil {
+		input.Filter.TimeRangeEnd = &filter.TimeRangeEnd.Time
+	}
+
+	if filter.Actions != nil {
+		for _, action := range *filter.Actions {
 			input.Filter.Actions = append(input.Filter.Actions, audit.Action(action))
 		}
 	}
 
-	if args.ActorID != nil {
-		actorID, err := auditActorRecordID(ctx, *args.ActorID)
+	if filter.ActorID != nil {
+		actorID, err := auditActorRecordID(ctx, *filter.ActorID)
 		if err != nil {
 			return nil, err
 		}
 		input.Filter.ActorID = &actorID
 	}
 
-	// The enums are the catalog's values in UPPER_SNAKE form.
-	for _, actorType := range ptrSlice(args.ActorTypes) {
-		input.Filter.ActorTypes = append(input.Filter.ActorTypes, audit.ActorType(strings.ToLower(actorType)))
-	}
-	for _, resourceType := range ptrSlice(args.ResourceTypes) {
-		input.Filter.ResourceTypes = append(input.Filter.ResourceTypes, audit.TargetType(strings.ToLower(resourceType)))
-	}
-	for _, result := range ptrSlice(args.Results) {
-		input.Filter.OutcomeResults = append(input.Filter.OutcomeResults, audit.OutcomeResult(strings.ToLower(result)))
+	input.Filter.ActorTypes = auditActorTypes(filter.ActorTypes)
+	input.Filter.ResourceTypes = auditResourceTypes(filter.ResourceTypes)
+	input.Filter.OutcomeResults = auditOutcomeResults(filter.Results)
+
+	if exclude := filter.Exclude; exclude != nil {
+		for _, action := range ptrSlice(exclude.Actions) {
+			input.Filter.Exclude.Actions = append(input.Filter.Exclude.Actions, audit.Action(action))
+		}
+		if exclude.ActorID != nil {
+			actorID, err := auditActorRecordID(ctx, *exclude.ActorID)
+			if err != nil {
+				return nil, err
+			}
+			input.Filter.Exclude.ActorID = &actorID
+		}
+		input.Filter.Exclude.ActorTypes = auditActorTypes(exclude.ActorTypes)
+		input.Filter.Exclude.ResourceTypes = auditResourceTypes(exclude.ResourceTypes)
+		input.Filter.Exclude.OutcomeResults = auditOutcomeResults(exclude.Results)
 	}
 
-	if args.AdminModeOnly != nil {
-		input.Filter.AdminModeOnly = *args.AdminModeOnly
+	if filter.AdminModeOnly != nil {
+		input.Filter.AdminModeOnly = *filter.AdminModeOnly
 	}
 
-	if args.TargetID != nil {
-		targetID, err := auditTargetRecordID(ctx, string(*args.TargetID))
+	if filter.TargetID != nil {
+		targetID, err := auditTargetRecordID(ctx, string(*filter.TargetID))
 		if err != nil {
 			return nil, err
 		}
 		input.Filter.TargetID = &targetID
 	}
 
-	input.Filter.RequestID = args.RequestID
-	input.Filter.ActorIP = args.ActorIP
-	input.Filter.IncludeDescendants = args.IncludeDescendants
+	input.Filter.RequestID = filter.RequestID
+	input.Filter.ActorIP = filter.ActorIP
+	input.Filter.IncludeDescendants = filter.IncludeDescendants
 
 	return input, nil
+}
+
+// auditActorTypes, auditResourceTypes and auditOutcomeResults read enum args, the catalog's values in
+// UPPER_SNAKE form.
+func auditActorTypes(values *[]string) []audit.ActorType {
+	var result []audit.ActorType
+	for _, value := range ptrSlice(values) {
+		result = append(result, audit.ActorType(strings.ToLower(value)))
+	}
+	return result
+}
+
+func auditResourceTypes(values *[]string) []trn.Type {
+	var result []trn.Type
+	for _, value := range ptrSlice(values) {
+		result = append(result, trn.Type(strings.ToLower(value)))
+	}
+	return result
+}
+
+func auditOutcomeResults(values *[]string) []audit.OutcomeResult {
+	var result []audit.OutcomeResult
+	for _, value := range ptrSlice(values) {
+		result = append(result, audit.OutcomeResult(strings.ToLower(value)))
+	}
+	return result
 }
 
 // auditActorRecordID returns the record ID of an actor filter, which must be the global ID or TRN of a principal:
@@ -126,8 +181,8 @@ func auditTargetRecordID(ctx context.Context, value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, modelType := range auditTargetModelTypes {
-		if modelType.GIDCode() == globalID.Code {
+	for _, targetType := range audit.TargetTypes() {
+		if modelType, ok := types.ModelTypeForTRNType(targetType); ok && modelType.GIDCode() == globalID.Code {
 			return globalID.ID, nil
 		}
 	}
@@ -195,6 +250,7 @@ func auditEventsQuery(ctx context.Context, args *AuditEventsQueryArgs) (*AuditEv
 	if err != nil {
 		return nil, err
 	}
+	input.SystemLogOnly = args.SystemLogOnly != nil && *args.SystemLogOnly
 
 	result, err := getServiceCatalog(ctx).AuditEventService.GetAuditEvents(ctx, input)
 	if err != nil {
@@ -369,8 +425,12 @@ func (r *AuditEventResolver) Actor() *ActorResolver {
 }
 
 // AuthMethod resolver
-func (r *AuditEventResolver) AuthMethod() string {
-	return toGraphqlEnum(string(r.parsed.Actor.Auth.Method))
+func (r *AuditEventResolver) AuthMethod() *string {
+	if r.parsed.Actor.Auth.Method == "" {
+		return nil
+	}
+	method := toGraphqlEnum(string(r.parsed.Actor.Auth.Method))
+	return &method
 }
 
 // AdminMode resolver
@@ -379,10 +439,19 @@ func (r *AuditEventResolver) AdminMode() bool {
 }
 
 // Targets resolver
-func (r *AuditEventResolver) Targets() []*AuditEventTargetResolver {
+func (r *AuditEventResolver) Targets(ctx context.Context) []*AuditEventTargetResolver {
+	// The targets' resources are queued together, and only when the query selects them.
+	return r.targets(ctx, selectsResource(ctx))
+}
+
+func (r *AuditEventResolver) targets(ctx context.Context, load bool) []*AuditEventTargetResolver {
 	targets := make([]*AuditEventTargetResolver, len(r.parsed.Targets))
 	for i := range r.parsed.Targets {
-		targets[i] = &AuditEventTargetResolver{target: &r.parsed.Targets[i]}
+		target := &r.parsed.Targets[i]
+		targets[i] = &AuditEventTargetResolver{target: target}
+		if load {
+			targets[i].wait = queueAuditResource(ctx, target.Type, target.ID, r.parsed.EventID)
+		}
 	}
 	return targets
 }
@@ -395,6 +464,22 @@ func (r *AuditEventResolver) Outcome() *AuditEventOutcomeResolver {
 // NamespacePathSnapshot resolver
 func (r *AuditEventResolver) NamespacePathSnapshot() *string {
 	return optionalString(r.parsed.NamespacePathSnapshot)
+}
+
+// NamespaceType resolves whether the event happened in a group or a workspace. It is null for an event with no
+// namespace.
+func (r *AuditEventResolver) NamespaceType() *string {
+	lineageIDs := r.event.LineageIDs
+	if len(lineageIDs) == 0 {
+		return nil
+	}
+
+	// The last lineage entry is the event's group, unless it is a workspace in that group.
+	namespaceType := models.NamespaceTypeWorkspace
+	if r.event.GroupID != nil && *r.event.GroupID == lineageIDs[len(lineageIDs)-1] {
+		namespaceType = models.NamespaceTypeGroup
+	}
+	return new(string(namespaceType))
 }
 
 // CurrentNamespacePath resolves the current path of the event's group or workspace. It is null when the
@@ -437,17 +522,9 @@ func (r *AuditEventResolver) DetailsSchema() *string {
 	return optionalString(r.parsed.DetailsSchema)
 }
 
-// Details resolves the event's details as the type of the details schema they were written with. A schema this
-// API doesn't know resolves to null rather than failing the event, since canonicalJson still has them.
-func (r *AuditEventResolver) Details() (*AuditEventDetailsResolver, error) {
-	details, err := audit.ParseDetails(r.parsed.DetailsSchema, r.parsed.Details)
-	if err != nil {
-		if stderrors.Is(err, audit.ErrUnknownDetailsSchema) {
-			return nil, nil
-		}
-		return nil, errors.Wrap(err, "failed to parse details of audit event %s", r.event.Metadata.ID)
-	}
-	return newAuditEventDetailsResolver(details), nil
+// Details resolves the event's recorded details, typed by their details schema.
+func (r *AuditEventResolver) Details(ctx context.Context) *AuditEventDetails {
+	return buildAuditEventDetails(ctx, r.parsed, selectsResource(ctx))
 }
 
 // CanonicalJSON returns the stored canonical bytes.
@@ -460,54 +537,19 @@ func (r *AuditEventResolver) EventHash() string {
 	return hex.EncodeToString(r.event.EventHash)
 }
 
-// auditTargetModelTypes maps each catalog target type to the model type of its resource, for its global ID.
-var auditTargetModelTypes = map[audit.TargetType]types.ModelType{
-	"announcement":                       types.AnnouncementModelType,
-	"asym_signing_key":                   types.AsymSigningKeyModelType,
-	"audit_log":                          types.AuditLogModelType,
-	"cleanup_policy":                     types.CleanupPolicyModelType,
-	"configuration_version":              types.ConfigurationVersionModelType,
-	"email_suppression":                  types.EmailSuppressionModelType,
-	"federated_registry":                 types.FederatedRegistryModelType,
-	"gpg_key":                            types.GPGKeyModelType,
-	"group":                              types.GroupModelType,
-	"job":                                types.JobModelType,
-	"maintenance_mode":                   types.MaintenanceModeModelType,
-	"managed_identity":                   types.ManagedIdentityModelType,
-	"managed_identity_access_rule":       types.ManagedIdentityAccessRuleModelType,
-	"namespace_membership":               types.NamespaceMembershipModelType,
-	"package":                            types.PackageModelType,
-	"package_version":                    types.PackageVersionModelType,
-	"policy":                             types.PolicyModelType,
-	"resource_limit":                     types.ResourceLimitModelType,
-	"role":                               types.RoleModelType,
-	"run":                                types.RunModelType,
-	"run_gate":                           types.RunGateModelType,
-	"runner":                             types.RunnerModelType,
-	"runner_session":                     types.RunnerSessionModelType,
-	"service_account":                    types.ServiceAccountModelType,
-	"state_version":                      types.StateVersionModelType,
-	"team":                               types.TeamModelType,
-	"terraform_module":                   types.TerraformModuleModelType,
-	"terraform_module_attestation":       types.TerraformModuleAttestationModelType,
-	"terraform_module_version":           types.TerraformModuleVersionModelType,
-	"terraform_provider":                 types.TerraformProviderModelType,
-	"terraform_provider_platform":        types.TerraformProviderPlatformModelType,
-	"terraform_provider_platform_mirror": types.TerraformProviderPlatformMirrorModelType,
-	"terraform_provider_version":         types.TerraformProviderVersionModelType,
-	"terraform_provider_version_mirror":  types.TerraformProviderVersionMirrorModelType,
-	"user":                               types.UserModelType,
-	"user_session":                       types.UserSessionModelType,
-	"variable":                           types.VariableModelType,
-	"vcs_provider":                       types.VCSProviderModelType,
-	"workspace":                          types.WorkspaceModelType,
-	"workspace_role_binding":             types.WorkspaceRoleBindingModelType,
-	"workspace_vcs_provider_link":        types.WorkspaceVCSProviderLinkModelType,
-}
-
 // AuditEventTargetResolver resolves an audit event target.
 type AuditEventTargetResolver struct {
 	target *audit.Target
+	wait   func() *NodeResolver
+}
+
+// Resource resolves the target's resource, or null when it has been deleted, the caller can't view it, or its type
+// isn't loaded.
+func (r *AuditEventTargetResolver) Resource() *NodeResolver {
+	if r.wait == nil {
+		return nil
+	}
+	return r.wait()
 }
 
 // Type resolver
@@ -518,7 +560,7 @@ func (r *AuditEventTargetResolver) Type() string {
 // ResourceID resolves the target's global ID. Every catalog target type has a model type, which a test
 // checks; an ID of a type without one is returned as recorded rather than failing the event.
 func (r *AuditEventTargetResolver) ResourceID() graphql.ID {
-	modelType, ok := auditTargetModelTypes[r.target.Type]
+	modelType, ok := types.ModelTypeForTRNType(r.target.Type)
 	if !ok {
 		return graphql.ID(r.target.ID)
 	}
@@ -749,9 +791,9 @@ func handleDecryptAuditEventActorPIIMutationProblem(e error, clientMutationID *s
 	return &DecryptAuditEventActorPIIPayloadResolver{DecryptAuditEventActorPIIPayload: payload}, nil
 }
 
-// decryptAuditEventActorPIIMutation decrypts the personal data recorded with an event's user actor. It changes
-// nothing; it is a mutation so that reading personal data is an explicit action for one event, never a field a
-// page of events returns.
+// decryptAuditEventActorPIIMutation decrypts the personal data recorded with an event's user actor. It changes no
+// resource but records the read as user.audit_pii_decrypt; it is a mutation so that reading personal data is an
+// explicit, audited action for one event, never a field a page of events returns.
 func decryptAuditEventActorPIIMutation(ctx context.Context, input *DecryptAuditEventActorPIIInput) (*DecryptAuditEventActorPIIPayloadResolver, error) {
 	serviceCatalog := getServiceCatalog(ctx)
 

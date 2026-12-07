@@ -213,6 +213,36 @@ func (_m *MockAuditLogs) GetAuditLogHead(ctx context.Context, logID string) (*Au
 	return r0, r1
 }
 
+// GetAuditLogsByIDs provides a mock function with given fields: ctx, logIDs
+func (_m *MockAuditLogs) GetAuditLogsByIDs(ctx context.Context, logIDs []string) ([]models.AuditLog, error) {
+	ret := _m.Called(ctx, logIDs)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetAuditLogsByIDs")
+	}
+
+	var r0 []models.AuditLog
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, []string) ([]models.AuditLog, error)); ok {
+		return rf(ctx, logIDs)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, []string) []models.AuditLog); ok {
+		r0 = rf(ctx, logIDs)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]models.AuditLog)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, []string) error); ok {
+		r1 = rf(ctx, logIDs)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // GetAuditLogsWithPendingWork provides a mock function with given fields: ctx, checkpointInterval, limit
 func (_m *MockAuditLogs) GetAuditLogsWithPendingWork(ctx context.Context, checkpointInterval time.Duration, limit uint) ([]AuditLogWork, error) {
 	ret := _m.Called(ctx, checkpointInterval, limit)

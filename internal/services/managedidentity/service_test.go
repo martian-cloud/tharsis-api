@@ -10,16 +10,57 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/namespace/utils"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/workspace"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
+
+// Audit event targets must be record IDs, so the IDs the tests' events record are UUIDs.
+const (
+	testManagedIdentityID       = "0193a1b2-0000-7000-8000-000000000001"
+	testWorkspaceID             = "0193a1b2-0000-7000-8000-000000000002"
+	testNewAliasID              = "0193a1b2-0000-7000-8000-000000000003"
+	testAliasID                 = "0193a1b2-0000-7000-8000-000000000004"
+	testSourceManagedIdentityID = "0193a1b2-0000-7000-8000-000000000005"
+	testAccessRuleID            = "0193a1b2-0000-7000-8000-000000000006"
+	testJobID                   = "0193a1b2-0000-7000-8000-000000000007"
+	testMovedManagedIdentityID  = "0193a1b2-0000-7000-8000-000000000008"
+)
+
+// testUserCaller is the caller the tests' transactions run as: audit events can't record a mock caller, and a
+// user caller also writes the activity event.
+func testUserCaller() *auth.UserCaller {
+	return auth.NewUserCaller(&models.User{
+		Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"},
+		Username: "test-user",
+		Email:    "test-user@example.com",
+	}, nil, nil, nil, nil)
+}
+
+// requireActivityEvent asserts that the one activity event written is the expected feed item.
+func requireActivityEvent(t *testing.T, rec *audittest.Recorder, expect *models.ActivityEvent) {
+	t.Helper()
+	events := rec.ActivityEvents()
+	require.Len(t, events, 1)
+	assert.Equal(t, expect.Action, events[0].Action)
+	assert.Equal(t, expect.TargetType, events[0].TargetType)
+	assert.Equal(t, expect.TargetID, events[0].TargetID)
+	assert.Equal(t, expect.NamespacePath, events[0].NamespacePath)
+	if expect.Payload == nil {
+		assert.Nil(t, events[0].Payload)
+	} else {
+		assert.JSONEq(t, string(expect.Payload), string(events[0].Payload))
+	}
+}
 
 func TestGetManagedIdentities(t *testing.T) {
 	nonExistentID := "does_not_exist"
@@ -189,7 +230,7 @@ func TestGetManagedIdentities(t *testing.T) {
 func TestDeleteManagedIdentity(t *testing.T) {
 	sampleManagedIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		Name:    "a-managed-identity-to-delete",
@@ -270,7 +311,7 @@ func TestDeleteManagedIdentity(t *testing.T) {
 			if test.expectErrorCode == "" {
 				mockManagedIdentities.On("DeleteManagedIdentity", mock.Anything, test.input.ManagedIdentity).Return(nil)
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 			}
@@ -280,6 +321,8 @@ func TestDeleteManagedIdentity(t *testing.T) {
 				Workspaces:        mockWorkspaces,
 				Transactions:      mockTransactions,
 			}
+
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient, nil, nil, nil)
@@ -294,6 +337,17 @@ func TestDeleteManagedIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			require.Equal(t, []audit.Action{audit.ActionManagedIdentityDelete}, rec.Actions())
+			assert.JSONEq(t, map[bool]string{false: `{}`, true: `{"force":true}`}[test.input.Force],
+				string(rec.Event(audit.ActionManagedIdentityDelete).Details))
+			requireActivityEvent(t, rec, &models.ActivityEvent{
+				Action:        models.ActionDeleteChildResource,
+				TargetType:    models.TargetGroup,
+				TargetID:      "some-group-id",
+				NamespacePath: ptr.String("some/resource"),
+				Payload:       []byte(`{"name":"a-managed-identity-to-delete","id":"` + testManagedIdentityID + `","type":"MANAGED_IDENTITY"}`),
+			})
 		})
 	}
 }
@@ -301,7 +355,7 @@ func TestDeleteManagedIdentity(t *testing.T) {
 func TestGetManagedIdentitiesForWorkspace(t *testing.T) {
 	sampleManagedIdentity := models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		Name:    "a-managed-identity",
@@ -319,14 +373,14 @@ func TestGetManagedIdentitiesForWorkspace(t *testing.T) {
 	testCases := []testCase{
 		{
 			name:        "positive: successfully returns managed identities for a workspace",
-			workspaceID: "some-workspace-id",
+			workspaceID: testWorkspaceID,
 			expectResult: []models.ManagedIdentity{
 				sampleManagedIdentity,
 			},
 		},
 		{
 			name:            "negative: subject does not have viewer access to workspace",
-			workspaceID:     "some-workspace-id",
+			workspaceID:     testWorkspaceID,
 			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
 			expectErrorCode: errors.EForbidden,
 		},
@@ -371,7 +425,7 @@ func TestGetManagedIdentitiesForWorkspace(t *testing.T) {
 func TestAddManagedIdentityToWorkspace(t *testing.T) {
 	awsManagedIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-managed-identity-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		Name:    "a-managed-identity",
@@ -380,6 +434,8 @@ func TestAddManagedIdentityToWorkspace(t *testing.T) {
 	}
 
 	sampleWorkspace := &models.Workspace{
+		Metadata: models.ResourceMetadata{ID: testWorkspaceID},
+		Name:     "path",
 		FullPath: "some/resource/path",
 	}
 
@@ -403,15 +459,15 @@ func TestAddManagedIdentityToWorkspace(t *testing.T) {
 			existingManagedIdentity:             awsManagedIdentity,
 			existingWorkspace:                   sampleWorkspace,
 			identitiesInWorkspace:               []models.ManagedIdentity{},
-			managedIdentityID:                   "some-managed-identity-id",
-			workspaceID:                         "some-workspace-id",
+			managedIdentityID:                   testManagedIdentityID,
+			workspaceID:                         testWorkspaceID,
 			limit:                               5,
 			injectManagedIdentitiesPerWorkspace: 5,
 		},
 		{
 			name:              "negative: managed identity being added doesn't exist",
-			managedIdentityID: "some-managed-identity-id",
-			workspaceID:       "some-workspace-id",
+			managedIdentityID: testManagedIdentityID,
+			workspaceID:       testWorkspaceID,
 			expectErrorCode:   errors.ENotFound,
 		},
 		{
@@ -420,8 +476,8 @@ func TestAddManagedIdentityToWorkspace(t *testing.T) {
 			existingWorkspace: &models.Workspace{
 				FullPath: "another/path",
 			},
-			managedIdentityID: "some-managed-identity-id",
-			workspaceID:       "some-workspace-id",
+			managedIdentityID: testManagedIdentityID,
+			workspaceID:       testWorkspaceID,
 			expectErrorCode:   errors.EInvalid,
 		},
 		{
@@ -431,8 +487,8 @@ func TestAddManagedIdentityToWorkspace(t *testing.T) {
 			identitiesInWorkspace: []models.ManagedIdentity{
 				*awsManagedIdentity,
 			},
-			managedIdentityID:                   "some-managed-identity-id",
-			workspaceID:                         "some-workspace-id",
+			managedIdentityID:                   testManagedIdentityID,
+			workspaceID:                         testWorkspaceID,
 			limit:                               5,
 			injectManagedIdentitiesPerWorkspace: 5,
 		},
@@ -440,7 +496,7 @@ func TestAddManagedIdentityToWorkspace(t *testing.T) {
 			name: "cannot assign more than one non-aws managed identity",
 			existingManagedIdentity: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID:  "some-managed-identity-id",
+					ID:  testManagedIdentityID,
 					TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 				},
 				Name:    "a-managed-identity",
@@ -459,14 +515,14 @@ func TestAddManagedIdentityToWorkspace(t *testing.T) {
 					Type:    models.ManagedIdentityAzureFederated,
 				},
 			},
-			managedIdentityID: "some-managed-identity-id",
-			workspaceID:       "some-workspace-id",
+			managedIdentityID: testManagedIdentityID,
+			workspaceID:       testWorkspaceID,
 			expectErrorCode:   errors.EInvalid,
 		},
 		{
 			name:              "negative: subject does not have permissions for workspace",
-			managedIdentityID: "some-managed-identity-id",
-			workspaceID:       "some-workspace-id",
+			managedIdentityID: testManagedIdentityID,
+			workspaceID:       testWorkspaceID,
 			authError:         errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
 			expectErrorCode:   errors.EForbidden,
 		},
@@ -475,8 +531,8 @@ func TestAddManagedIdentityToWorkspace(t *testing.T) {
 			existingManagedIdentity:             awsManagedIdentity,
 			existingWorkspace:                   sampleWorkspace,
 			identitiesInWorkspace:               []models.ManagedIdentity{},
-			managedIdentityID:                   "some-managed-identity-id",
-			workspaceID:                         "some-workspace-id",
+			managedIdentityID:                   testManagedIdentityID,
+			workspaceID:                         testWorkspaceID,
 			limit:                               5,
 			injectManagedIdentitiesPerWorkspace: 6,
 			exceedsLimit:                        true,
@@ -532,7 +588,7 @@ func TestAddManagedIdentityToWorkspace(t *testing.T) {
 			if (test.expectErrorCode == "") || test.exceedsLimit {
 				mockManagedIdentities.On("AddManagedIdentityToWorkspace", mock.Anything, test.managedIdentityID, test.workspaceID).Return(nil)
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				if !test.exceedsLimit {
 					mockTransactions.On("CommitTx", mock.Anything).Return(nil)
@@ -554,6 +610,8 @@ func TestAddManagedIdentityToWorkspace(t *testing.T) {
 				ResourceLimits:    mockResourceLimits,
 			}
 
+			rec := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient, limits.NewLimitChecker(dbClient), nil, mockWorkspaces)
 
@@ -567,6 +625,18 @@ func TestAddManagedIdentityToWorkspace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			require.Equal(t, []audit.Action{audit.ActionManagedIdentityAssign}, rec.Actions())
+			assert.Equal(t, []audit.Target{
+				{Type: trn.TypeManagedIdentity, ID: testManagedIdentityID, Name: "a-managed-identity", GroupPath: "some/resource"},
+				{Type: trn.TypeWorkspace, ID: testWorkspaceID, Name: "path", GroupPath: "some/resource"},
+			}, rec.Event(audit.ActionManagedIdentityAssign).Targets)
+			requireActivityEvent(t, rec, &models.ActivityEvent{
+				Action:        models.ActionAdd,
+				TargetType:    models.TargetManagedIdentity,
+				TargetID:      testManagedIdentityID,
+				NamespacePath: ptr.String("some/resource/path"),
+			})
 		})
 	}
 }
@@ -574,7 +644,7 @@ func TestAddManagedIdentityToWorkspace(t *testing.T) {
 func TestRemoveManagedIdentityFromWorkspace(t *testing.T) {
 	sampleManagedIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-managed-identity-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		Name:    "a-managed-identity",
@@ -583,6 +653,8 @@ func TestRemoveManagedIdentityFromWorkspace(t *testing.T) {
 	}
 
 	sampleWorkspace := &models.Workspace{
+		Metadata: models.ResourceMetadata{ID: testWorkspaceID},
+		Name:     "path",
 		FullPath: "some/resource/path",
 	}
 
@@ -599,19 +671,19 @@ func TestRemoveManagedIdentityFromWorkspace(t *testing.T) {
 		{
 			name:                    "positive: successfully remove managed identity from workspace",
 			existingManagedIdentity: sampleManagedIdentity,
-			managedIdentityID:       "some-managed-identity-id",
-			workspaceID:             "some-workspace-id",
+			managedIdentityID:       testManagedIdentityID,
+			workspaceID:             testWorkspaceID,
 		},
 		{
 			name:              "negative: managed identity being removed doesn't exist",
-			managedIdentityID: "some-managed-identity-id",
-			workspaceID:       "some-workspace-id",
+			managedIdentityID: testManagedIdentityID,
+			workspaceID:       testWorkspaceID,
 			expectErrorCode:   errors.ENotFound,
 		},
 		{
 			name:              "negative: subject does not have permissions for workspace",
-			managedIdentityID: "some-managed-identity-id",
-			workspaceID:       "some-workspace-id",
+			managedIdentityID: testManagedIdentityID,
+			workspaceID:       testWorkspaceID,
 			authError:         errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
 			expectErrorCode:   errors.EForbidden,
 		},
@@ -638,7 +710,7 @@ func TestRemoveManagedIdentityFromWorkspace(t *testing.T) {
 
 				mockWorkspaces.On("GetWorkspaceByID", mock.Anything, test.workspaceID).Return(sampleWorkspace, nil)
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -649,6 +721,8 @@ func TestRemoveManagedIdentityFromWorkspace(t *testing.T) {
 				ManagedIdentities: mockManagedIdentities,
 				Transactions:      mockTransactions,
 			}
+
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient, nil, nil, mockWorkspaces)
@@ -663,6 +737,15 @@ func TestRemoveManagedIdentityFromWorkspace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			require.Equal(t, []audit.Action{audit.ActionManagedIdentityUnassign}, rec.Actions())
+			assert.Equal(t, testWorkspaceID, rec.Event(audit.ActionManagedIdentityUnassign).Targets[1].ID)
+			requireActivityEvent(t, rec, &models.ActivityEvent{
+				Action:        models.ActionRemove,
+				TargetType:    models.TargetManagedIdentity,
+				TargetID:      testManagedIdentityID,
+				NamespacePath: ptr.String("some/resource/path"),
+			})
 		})
 	}
 }
@@ -670,7 +753,7 @@ func TestRemoveManagedIdentityFromWorkspace(t *testing.T) {
 func TestGetManagedIdentityByID(t *testing.T) {
 	sampleManagedIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-managed-identity-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		Name:    "a-managed-identity",
@@ -690,16 +773,16 @@ func TestGetManagedIdentityByID(t *testing.T) {
 		{
 			name:                  "positive: successfully return a managed identity",
 			expectManagedIdentity: sampleManagedIdentity,
-			searchID:              "some-managed-identity-id",
+			searchID:              testManagedIdentityID,
 		},
 		{
 			name:            "negative: managed identity doesn't exist",
-			searchID:        "some-managed-identity-id",
+			searchID:        testManagedIdentityID,
 			expectErrorCode: errors.ENotFound,
 		},
 		{
 			name:                  "negative: subject does not have access to resource",
-			searchID:              "some-managed-identity-id",
+			searchID:              testManagedIdentityID,
 			expectManagedIdentity: sampleManagedIdentity,
 			authError:             errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
 			expectErrorCode:       errors.EForbidden,
@@ -817,7 +900,7 @@ func TestCreateManagedIdentityAlias(t *testing.T) {
 
 	sampleManagedIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-managed-identity-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		Name:        "a-managed-identity",
@@ -880,7 +963,7 @@ func TestCreateManagedIdentityAlias(t *testing.T) {
 			sourceIdentityGroup:     sampleGroup,
 			expectCreatedAlias: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID: "some-new-alias-id",
+					ID: testNewAliasID,
 					TRN: trn.TypeManagedIdentity.Build(
 						sampleAliasGroup.FullPath + "/some-managed-identity-alias",
 					),
@@ -945,7 +1028,7 @@ func TestCreateManagedIdentityAlias(t *testing.T) {
 			name: "negative: attempting to alias another alias",
 			input: &CreateManagedIdentityAliasInput{
 				GroupID:       sampleAliasGroup.Metadata.ID,
-				AliasSourceID: "some-alias-id",
+				AliasSourceID: testAliasID,
 				Name:          sampleAliasName,
 			},
 			existingManagedIdentity: &models.ManagedIdentity{
@@ -1014,7 +1097,7 @@ func TestCreateManagedIdentityAlias(t *testing.T) {
 			sourceIdentityGroup:     sampleGroup,
 			expectCreatedAlias: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID: "some-new-alias-id",
+					ID: testNewAliasID,
 					TRN: trn.TypeManagedIdentity.Build(
 						sampleAliasGroup.FullPath + "/some-managed-identity-alias",
 					),
@@ -1052,7 +1135,7 @@ func TestCreateManagedIdentityAlias(t *testing.T) {
 			sourceIdentityGroup:     sampleGroup,
 			expectCreatedAlias: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID: "some-new-alias-id",
+					ID: testNewAliasID,
 					TRN: trn.TypeManagedIdentity.Build(
 						sampleAliasGroup.FullPath + "/some-managed-identity-alias",
 					),
@@ -1096,7 +1179,7 @@ func TestCreateManagedIdentityAlias(t *testing.T) {
 
 				mockManagedIdentities.On("CreateManagedIdentity", mock.Anything, test.createInput).Return(test.expectCreatedAlias, nil)
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				if !test.exceedsLimit {
 					mockTransactions.On("CommitTx", mock.Anything).Return(nil)
@@ -1160,6 +1243,8 @@ func TestCreateManagedIdentityAlias(t *testing.T) {
 				ResourceLimits:    mockResourceLimits,
 			}
 
+			rec := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient, limits.NewLimitChecker(dbClient), nil, nil)
 
@@ -1175,6 +1260,18 @@ func TestCreateManagedIdentityAlias(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectCreatedAlias, alias)
+
+			require.Equal(t, []audit.Action{audit.ActionManagedIdentityAliasCreate}, rec.Actions())
+			assert.Equal(t, []audit.Target{
+				{Type: trn.TypeManagedIdentity, ID: testNewAliasID, Name: sampleAliasName, GroupPath: "some/sibling"},
+				{Type: trn.TypeManagedIdentity, ID: testManagedIdentityID, Name: "a-managed-identity", GroupPath: "some/resource"},
+			}, rec.Event(audit.ActionManagedIdentityAliasCreate).Targets)
+			requireActivityEvent(t, rec, &models.ActivityEvent{
+				Action:        models.ActionCreate,
+				TargetType:    models.TargetManagedIdentity,
+				TargetID:      testNewAliasID,
+				NamespacePath: ptr.String("some/sibling"),
+			})
 		})
 	}
 }
@@ -1182,17 +1279,17 @@ func TestCreateManagedIdentityAlias(t *testing.T) {
 func TestDeleteManagedIdentityAlias(t *testing.T) {
 	sampleManagedIdentityAlias := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-alias-id",
+			ID:  testAliasID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		Name:          "a-managed-identity-alias-to-delete",
 		GroupID:       "some-group-id",
-		AliasSourceID: ptr.String("some-source-managed-identity-id"),
+		AliasSourceID: ptr.String(testSourceManagedIdentityID),
 	}
 
 	sampleSourceIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID: "some-source-managed-identity-id",
+			ID: testSourceManagedIdentityID,
 		},
 		GroupID: "some-group-id",
 	}
@@ -1271,7 +1368,7 @@ func TestDeleteManagedIdentityAlias(t *testing.T) {
 
 				mockManagedIdentities.On("DeleteManagedIdentity", mock.Anything, test.input.ManagedIdentity).Return(nil)
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 			}
@@ -1292,6 +1389,8 @@ func TestDeleteManagedIdentityAlias(t *testing.T) {
 				Transactions:      mockTransactions,
 			}
 
+			rec := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient, nil, nil, nil)
 
@@ -1305,6 +1404,15 @@ func TestDeleteManagedIdentityAlias(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			require.Equal(t, []audit.Action{audit.ActionManagedIdentityAliasDelete}, rec.Actions())
+			requireActivityEvent(t, rec, &models.ActivityEvent{
+				Action:        models.ActionDeleteChildResource,
+				TargetType:    models.TargetGroup,
+				TargetID:      "some-group-id",
+				NamespacePath: ptr.String("some/resource"),
+				Payload:       []byte(`{"name":"a-managed-identity-alias-to-delete","id":"` + testAliasID + `","type":"MANAGED_IDENTITY"}`),
+			})
 		})
 	}
 }
@@ -1314,7 +1422,7 @@ func TestCreateManagedIdentity(t *testing.T) {
 
 	sampleManagedIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-managed-identity-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		Name:        "a-managed-identity",
@@ -1557,11 +1665,13 @@ func TestCreateManagedIdentity(t *testing.T) {
 
 			mockManagedIdentities.On("CreateManagedIdentity", mock.Anything, createIdentityInput).Return(sampleManagedIdentity, nil).Maybe()
 			mockManagedIdentities.On("UpdateManagedIdentity", mock.Anything, sampleManagedIdentity).Return(sampleManagedIdentity, nil).Maybe()
-			mockManagedIdentities.On("CreateManagedIdentityAccessRule", mock.Anything, createAccessRuleInput).Return(&models.ManagedIdentityAccessRule{}, nil).Maybe()
+			createdAccessRule := *createAccessRuleInput
+			createdAccessRule.Metadata.ID = testAccessRuleID
+			mockManagedIdentities.On("CreateManagedIdentityAccessRule", mock.Anything, createAccessRuleInput).Return(&createdAccessRule, nil).Maybe()
 
 			mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, mock.Anything).Return(test.existingServiceAccount, nil).Maybe()
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil).Maybe()
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil).Maybe()
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
 
@@ -1608,6 +1718,8 @@ func TestCreateManagedIdentity(t *testing.T) {
 				models.ManagedIdentityTharsisFederated: mockDelegate,
 			}
 
+			rec := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient, limits.NewLimitChecker(dbClient), delegateMap, nil)
 
@@ -1624,6 +1736,19 @@ func TestCreateManagedIdentity(t *testing.T) {
 			}
 
 			assert.Equal(t, sampleManagedIdentity, identity)
+
+			// The rules created with the identity are audited, but have no activity event of their own.
+			require.Equal(t, []audit.Action{audit.ActionManagedIdentityCreate, audit.ActionManagedIdentityAccessRuleCreate}, rec.Actions())
+			assert.JSONEq(t, `{"type":"aws_federated"}`, string(rec.Event(audit.ActionManagedIdentityCreate).Details))
+			assert.JSONEq(t, `{"type":"eligible_principals","run_stage":"plan","allowed_user_ids":["user-1-id","user-2-id"],`+
+				`"allowed_service_account_ids":["service-account-1-id"],"allowed_team_ids":["team-1-id"]}`,
+				string(rec.Event(audit.ActionManagedIdentityAccessRuleCreate).Details))
+			requireActivityEvent(t, rec, &models.ActivityEvent{
+				Action:        models.ActionCreate,
+				TargetType:    models.TargetManagedIdentity,
+				TargetID:      testManagedIdentityID,
+				NamespacePath: ptr.String("some/resource"),
+			})
 		})
 	}
 }
@@ -1631,14 +1756,14 @@ func TestCreateManagedIdentity(t *testing.T) {
 func TestGetManagedIdentitiesByIDs(t *testing.T) {
 	sampleManagedIdentity := models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-managed-identity-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some-group/some-identity"),
 		},
 		GroupID: "some-group-id",
 	}
 
 	inputList := []string{
-		"some-managed-identity-id",
+		testManagedIdentityID,
 	}
 
 	type testCase struct {
@@ -1648,6 +1773,8 @@ func TestGetManagedIdentitiesByIDs(t *testing.T) {
 		name            string
 		expectErrorCode errors.CodeType
 		inputIDList     []string
+		// expectHidden is set when the caller can't view the identities, which are left out.
+		expectHidden bool
 	}
 
 	testCases := []testCase{
@@ -1664,7 +1791,7 @@ func TestGetManagedIdentitiesByIDs(t *testing.T) {
 			},
 		},
 		{
-			name:        "negative: subject does not have access to group resource",
+			name:        "an identity the caller can't view is left out",
 			inputIDList: inputList,
 			dbInput: &db.GetManagedIdentitiesInput{
 				Filter: &db.ManagedIdentityFilter{
@@ -1674,8 +1801,8 @@ func TestGetManagedIdentitiesByIDs(t *testing.T) {
 			expectResult: &db.ManagedIdentitiesResult{
 				ManagedIdentities: []models.ManagedIdentity{sampleManagedIdentity},
 			},
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
+			authError:    errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectHidden: true,
 		},
 	}
 
@@ -1708,6 +1835,10 @@ func TestGetManagedIdentitiesByIDs(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			if test.expectHidden {
+				assert.Empty(t, result)
+				return
+			}
 			assert.Equal(t, test.expectResult.ManagedIdentities, result)
 		})
 	}
@@ -1716,7 +1847,7 @@ func TestGetManagedIdentitiesByIDs(t *testing.T) {
 func TestUpdateManagedIdentity(t *testing.T) {
 	sampleManagedIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-managed-identity-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		Name:        "a-managed-identity",
@@ -1741,14 +1872,14 @@ func TestUpdateManagedIdentity(t *testing.T) {
 		{
 			name: "positive: successfully update a managed identity",
 			input: &UpdateManagedIdentityInput{
-				ID:          "some-managed-identity-id",
+				ID:          testManagedIdentityID,
 				Description: ptr.String("This is an updated description"),
 				Data:        []byte("this is new data"),
 			},
 			existingManagedIdentity: sampleManagedIdentity,
 			expectManagedIdentity: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID:  "some-managed-identity-id",
+					ID:  testManagedIdentityID,
 					TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 				},
 				Name:        "a-managed-identity",
@@ -1761,7 +1892,7 @@ func TestUpdateManagedIdentity(t *testing.T) {
 		{
 			name: "negative: set managed identity data fails validation",
 			input: &UpdateManagedIdentityInput{
-				ID:          "some-managed-identity-id",
+				ID:          testManagedIdentityID,
 				Description: ptr.String("This is an updated description"),
 				Data:        []byte("this is new data"),
 			},
@@ -1773,7 +1904,7 @@ func TestUpdateManagedIdentity(t *testing.T) {
 		{
 			name: "negative: updated description is too long",
 			input: &UpdateManagedIdentityInput{
-				ID:          "some-managed-identity-id",
+				ID:          testManagedIdentityID,
 				Description: ptr.String(strings.Repeat("really long description", 20)),
 				Data:        []byte("this is new data"),
 			},
@@ -1794,7 +1925,7 @@ func TestUpdateManagedIdentity(t *testing.T) {
 		{
 			name: "negative: attempting to update a managed identity alias",
 			input: &UpdateManagedIdentityInput{
-				ID:          "some-managed-identity-id",
+				ID:          testManagedIdentityID,
 				Description: ptr.String("This is an updated description"),
 				Data:        []byte("this is new data"),
 			},
@@ -1807,7 +1938,7 @@ func TestUpdateManagedIdentity(t *testing.T) {
 		{
 			name: "negative: subject does not have access to group",
 			input: &UpdateManagedIdentityInput{
-				ID:          "some-managed-identity-id",
+				ID:          testManagedIdentityID,
 				Description: ptr.String("This is an updated description"),
 				Data:        []byte("this is new data"),
 			},
@@ -1829,7 +1960,13 @@ func TestUpdateManagedIdentity(t *testing.T) {
 			mockCaller := auth.NewMockCaller(t)
 
 			if test.expectErrorCode == "" || test.setManagedIdentityDataError != nil {
-				mockDelegate.On("SetManagedIdentityData", mock.Anything, test.existingManagedIdentity, test.input.Data).Return(test.setManagedIdentityDataError)
+				mockDelegate.On("SetManagedIdentityData", mock.Anything, test.existingManagedIdentity, test.input.Data).
+					Run(func(args mock.Arguments) {
+						if test.setManagedIdentityDataError == nil {
+							args.Get(1).(*models.ManagedIdentity).Data = args.Get(2).([]byte)
+						}
+					}).
+					Return(test.setManagedIdentityDataError)
 			}
 
 			if test.expectErrorCode == "" {
@@ -1837,7 +1974,7 @@ func TestUpdateManagedIdentity(t *testing.T) {
 
 				mockCaller.On("GetSubject").Return("mockSubject").Maybe()
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 			}
@@ -1859,6 +1996,8 @@ func TestUpdateManagedIdentity(t *testing.T) {
 				models.ManagedIdentityTharsisFederated: mockDelegate,
 			}
 
+			rec := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient, nil, delegateMap, nil)
 
@@ -1875,6 +2014,16 @@ func TestUpdateManagedIdentity(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectManagedIdentity, identity)
+
+			require.Equal(t, []audit.Action{audit.ActionManagedIdentityUpdate}, rec.Actions())
+			// The mock delegate's data isn't base64 JSON, so only the type is recorded alongside the changed fields.
+			assert.JSONEq(t, `{"changed_fields":["description","data"],"type":"aws_federated"}`, string(rec.Event(audit.ActionManagedIdentityUpdate).Details))
+			requireActivityEvent(t, rec, &models.ActivityEvent{
+				Action:        models.ActionUpdate,
+				TargetType:    models.TargetManagedIdentity,
+				TargetID:      testManagedIdentityID,
+				NamespacePath: ptr.String("some/resource"),
+			})
 		})
 	}
 }
@@ -1882,7 +2031,7 @@ func TestUpdateManagedIdentity(t *testing.T) {
 func TestGetManagedIdentityAccessRules(t *testing.T) {
 	sampleManagedIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-managed-identity-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		Name:        "a-managed-identity",
@@ -1988,7 +2137,7 @@ func TestGetManagedIdentityAccessRulesByIDs(t *testing.T) {
 			},
 			Type:              models.ManagedIdentityAccessRuleEligiblePrincipals,
 			RunStage:          models.JobApplyType,
-			ManagedIdentityID: "some-managed-identity-id",
+			ManagedIdentityID: testManagedIdentityID,
 			AllowedUserIDs:    []string{"some-user-1"},
 		},
 	}
@@ -1997,7 +2146,7 @@ func TestGetManagedIdentityAccessRulesByIDs(t *testing.T) {
 		ManagedIdentities: []models.ManagedIdentity{
 			{
 				Metadata: models.ResourceMetadata{
-					ID:  "some-managed-identity-id",
+					ID:  testManagedIdentityID,
 					TRN: trn.TypeManagedIdentity.Build("some-group/some-identity"),
 				},
 				GroupID: "some-group-id",
@@ -2038,7 +2187,7 @@ func TestGetManagedIdentityAccessRulesByIDs(t *testing.T) {
 			expectAccessRules: sampleAccessRules,
 		},
 		{
-			name:        "negative: subject does not have access to group resource",
+			name:        "the rules of an identity the caller can't view are left out",
 			inputIDList: idList,
 			ruleDBInput: &db.GetManagedIdentityAccessRulesInput{
 				Filter: &db.ManagedIdentityAccessRuleFilter{
@@ -2053,8 +2202,7 @@ func TestGetManagedIdentityAccessRulesByIDs(t *testing.T) {
 			dbResult: &db.ManagedIdentityAccessRulesResult{
 				ManagedIdentityAccessRules: sampleAccessRules,
 			},
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
+			authError: errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
 		},
 	}
 
@@ -2096,7 +2244,7 @@ func TestGetManagedIdentityAccessRulesByIDs(t *testing.T) {
 func TestGetManagedIdentityAccessRule(t *testing.T) {
 	sampleManagedIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID: "some-managed-identity-id",
+			ID: testManagedIdentityID,
 		},
 		GroupID: "some-group-id",
 		Type:    models.ManagedIdentityAWSFederated,
@@ -2261,7 +2409,7 @@ func TestGetManagedIdentityAccessRuleByTRN(t *testing.T) {
 func TestCreateManagedIdentityAccessRule(t *testing.T) {
 	sampleManagedIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-managed-identity-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		GroupID: "some-group-id",
@@ -2270,7 +2418,7 @@ func TestCreateManagedIdentityAccessRule(t *testing.T) {
 
 	sampleAccessRule := &models.ManagedIdentityAccessRule{
 		Metadata: models.ResourceMetadata{
-			ID: "some-managed-identity-access-rule-id",
+			ID: testAccessRuleID,
 		},
 		Type:                     models.ManagedIdentityAccessRuleEligiblePrincipals,
 		RunStage:                 models.JobApplyType,
@@ -2375,7 +2523,7 @@ func TestCreateManagedIdentityAccessRule(t *testing.T) {
 			if (test.expectErrorCode == "") || test.exceedsLimit {
 				mockManagedIdentities.On("CreateManagedIdentityAccessRule", mock.Anything, test.input).Return(test.expectAccessRule, nil)
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				if !test.exceedsLimit {
 					mockTransactions.On("CommitTx", mock.Anything).Return(nil)
@@ -2421,6 +2569,8 @@ func TestCreateManagedIdentityAccessRule(t *testing.T) {
 				ResourceLimits:    mockResourceLimits,
 			}
 
+			rec := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient, limits.NewLimitChecker(dbClient), nil, nil)
 
@@ -2436,6 +2586,18 @@ func TestCreateManagedIdentityAccessRule(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectAccessRule, accessRule)
+
+			require.Equal(t, []audit.Action{audit.ActionManagedIdentityAccessRuleCreate}, rec.Actions())
+			assert.Equal(t, []audit.Target{
+				{Type: trn.TypeManagedIdentityAccessRule, ID: testAccessRuleID, GroupPath: "some/resource"},
+				{Type: trn.TypeManagedIdentity, ID: testManagedIdentityID, GroupPath: "some/resource"},
+			}, rec.Event(audit.ActionManagedIdentityAccessRuleCreate).Targets)
+			requireActivityEvent(t, rec, &models.ActivityEvent{
+				Action:        models.ActionCreate,
+				TargetType:    models.TargetManagedIdentityAccessRule,
+				TargetID:      testAccessRuleID,
+				NamespacePath: ptr.String("some/resource"),
+			})
 		})
 	}
 }
@@ -2443,7 +2605,7 @@ func TestCreateManagedIdentityAccessRule(t *testing.T) {
 func TestUpdateManagedIdentityAccessRule(t *testing.T) {
 	sampleManagedIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-managed-identity-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		GroupID: "some-group-id",
@@ -2452,7 +2614,7 @@ func TestUpdateManagedIdentityAccessRule(t *testing.T) {
 
 	sampleAccessRule := &models.ManagedIdentityAccessRule{
 		Metadata: models.ResourceMetadata{
-			ID: "some-managed-identity-access-rule-id",
+			ID: testAccessRuleID,
 		},
 		Type:                     models.ManagedIdentityAccessRuleEligiblePrincipals,
 		RunStage:                 models.JobApplyType,
@@ -2535,7 +2697,7 @@ func TestUpdateManagedIdentityAccessRule(t *testing.T) {
 			if test.expectErrorCode == "" {
 				mockManagedIdentities.On("UpdateManagedIdentityAccessRule", mock.Anything, test.input).Return(test.expectAccessRule, nil)
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 			}
@@ -2554,6 +2716,8 @@ func TestUpdateManagedIdentityAccessRule(t *testing.T) {
 				Transactions:      mockTransactions,
 			}
 
+			rec := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient, nil, nil, nil)
 
@@ -2569,6 +2733,17 @@ func TestUpdateManagedIdentityAccessRule(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectAccessRule, accessRule)
+
+			require.Equal(t, []audit.Action{audit.ActionManagedIdentityAccessRuleUpdate}, rec.Actions())
+			assert.JSONEq(t, `{"type":"eligible_principals","run_stage":"apply","allowed_user_ids":["user-id-1"],`+
+				`"allowed_service_account_ids":["service-account-id-1"],"allowed_team_ids":["team-id-1"]}`,
+				string(rec.Event(audit.ActionManagedIdentityAccessRuleUpdate).Details))
+			requireActivityEvent(t, rec, &models.ActivityEvent{
+				Action:        models.ActionUpdate,
+				TargetType:    models.TargetManagedIdentityAccessRule,
+				TargetID:      testAccessRuleID,
+				NamespacePath: ptr.String("some/resource"),
+			})
 		})
 	}
 }
@@ -2576,7 +2751,7 @@ func TestUpdateManagedIdentityAccessRule(t *testing.T) {
 func TestDeleteManagedIdentityAccessRule(t *testing.T) {
 	sampleManagedIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-managed-identity-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		GroupID: "some-group-id",
@@ -2585,7 +2760,7 @@ func TestDeleteManagedIdentityAccessRule(t *testing.T) {
 
 	sampleAccessRule := &models.ManagedIdentityAccessRule{
 		Metadata: models.ResourceMetadata{
-			ID: "some-managed-identity-access-rule-id",
+			ID: testAccessRuleID,
 		},
 		Type:                     models.ManagedIdentityAccessRuleEligiblePrincipals,
 		RunStage:                 models.JobApplyType,
@@ -2643,7 +2818,7 @@ func TestDeleteManagedIdentityAccessRule(t *testing.T) {
 			if test.expectErrorCode == "" {
 				mockManagedIdentities.On("DeleteManagedIdentityAccessRule", mock.Anything, test.input).Return(nil)
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 			}
@@ -2659,6 +2834,8 @@ func TestDeleteManagedIdentityAccessRule(t *testing.T) {
 				Transactions:      mockTransactions,
 			}
 
+			rec := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient, nil, nil, nil)
 
@@ -2672,6 +2849,15 @@ func TestDeleteManagedIdentityAccessRule(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			require.Equal(t, []audit.Action{audit.ActionManagedIdentityAccessRuleDelete}, rec.Actions())
+			requireActivityEvent(t, rec, &models.ActivityEvent{
+				Action:        models.ActionDeleteChildResource,
+				TargetType:    models.TargetManagedIdentity,
+				TargetID:      testManagedIdentityID,
+				NamespacePath: ptr.String("some/resource"),
+				Payload:       []byte(`{"name":"apply","id":"` + testAccessRuleID + `","type":"MANAGED_IDENTITY_ACCESS_RULE"}`),
+			})
 		})
 	}
 }
@@ -2679,7 +2865,7 @@ func TestDeleteManagedIdentityAccessRule(t *testing.T) {
 func TestCreateCredentials(t *testing.T) {
 	sampleManagedIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-managed-identity-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		GroupID: "some-group-id",
@@ -2689,7 +2875,7 @@ func TestCreateCredentials(t *testing.T) {
 	// runWith returns a run whose plan and apply nodes were authorized for the given identities.
 	runWith := func(planIDs, applyIDs []string) *models.Run {
 		return &models.Run{
-			Metadata: models.ResourceMetadata{ID: "some-run-id"},
+			Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-00000000e101"},
 			Plan:     models.Plan{ManagedIdentityIDs: planIDs},
 			Apply:    &models.Apply{ManagedIdentityIDs: applyIDs},
 		}
@@ -2705,6 +2891,7 @@ func TestCreateCredentials(t *testing.T) {
 		jobType                   models.JobType
 		jobStatus                 models.JobStatus
 		run                       *models.Run
+		auditError                error
 		name                      string
 		expectErrorCode           errors.CodeType
 		expectCredentials         []byte
@@ -2726,6 +2913,17 @@ func TestCreateCredentials(t *testing.T) {
 			input:                     sampleManagedIdentity,
 			existingManagedIdentities: []models.ManagedIdentity{*sampleManagedIdentity},
 			expectCredentials:         []byte("some-credentials"),
+		},
+		{
+			// The credentials are issued, but must not be returned when their audit event can't be written.
+			name:                      "negative: audit event fails",
+			jobType:                   models.JobPlanType,
+			run:                       runWith(authorized, nil),
+			input:                     sampleManagedIdentity,
+			existingManagedIdentities: []models.ManagedIdentity{*sampleManagedIdentity},
+			expectCredentials:         []byte("some-credentials"),
+			auditError:                errors.New("outbox unavailable"),
+			expectErrorCode:           errors.EInternal,
 		},
 		{
 			// Assigned to the workspace after the run passed its rules.
@@ -2802,10 +3000,13 @@ func TestCreateCredentials(t *testing.T) {
 	for _, test := range testCases {
 		t.Run(test.name, func(t *testing.T) {
 			sampleJob := &models.Job{
-				Metadata:    models.ResourceMetadata{ID: "some-job-id"},
+				Metadata: models.ResourceMetadata{
+					ID:  testJobID,
+					TRN: trn.TypeJob.Build("some/resource/workspace", "some-job-gid"),
+				},
 				Type:        test.jobType,
-				RunID:       "some-run-id",
-				WorkspaceID: "some-workspace-id",
+				RunID:       "0193a1b2-0000-7000-8000-00000000e101",
+				WorkspaceID: testWorkspaceID,
 			}
 			jobStatus := test.jobStatus
 			if jobStatus == "" {
@@ -2817,6 +3018,7 @@ func TestCreateCredentials(t *testing.T) {
 			if test.jobType != "" {
 				caller = &auth.JobCaller{
 					Job:         sampleJob,
+					JobTRN:      sampleJob.Metadata.TRN,
 					RunID:       sampleJob.RunID,
 					WorkspaceID: sampleJob.WorkspaceID,
 				}
@@ -2826,6 +3028,8 @@ func TestCreateCredentials(t *testing.T) {
 			mockManagedIdentities := db.NewMockManagedIdentities(t)
 			mockRuns := db.NewMockRuns(t)
 			mockDelegate := NewMockDelegate(t)
+			mockTransactions := db.NewMockTransactions(t)
+			mockOutbox := db.NewMockAuditEventOutbox(t)
 
 			if test.existingManagedIdentities != nil {
 				mockManagedIdentities.On("GetManagedIdentitiesForWorkspace", mock.Anything, sampleJob.WorkspaceID).Return(test.existingManagedIdentities, nil)
@@ -2837,12 +3041,24 @@ func TestCreateCredentials(t *testing.T) {
 
 			if test.expectCredentials != nil {
 				mockDelegate.On("CreateCredentials", mock.Anything, test.input, sampleJob).Return([]byte("some-credentials"), nil)
+
+				mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				if test.auditError == nil {
+					mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+				} else {
+					mockOutbox.On("CreateOutboxEvent", mock.Anything, mock.Anything).Return(nil, test.auditError)
+				}
 			}
 
 			dbClient := &db.Client{
 				ManagedIdentities: mockManagedIdentities,
 				Runs:              mockRuns,
+				Transactions:      mockTransactions,
+				AuditEventOutbox:  mockOutbox,
 			}
+
+			rec := audittest.Stub(t, dbClient)
 
 			delegateMap := map[models.ManagedIdentityType]Delegate{
 				models.ManagedIdentityAWSFederated:     mockDelegate,
@@ -2857,6 +3073,7 @@ func TestCreateCredentials(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Nil(t, credentials)
 				return
 			}
 
@@ -2865,6 +3082,18 @@ func TestCreateCredentials(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectCredentials, credentials)
+
+			require.Equal(t, []audit.Action{audit.ActionManagedIdentityCredentialsIssue}, rec.Actions())
+			event := rec.Event(audit.ActionManagedIdentityCredentialsIssue)
+			assert.Equal(t, "some/resource/workspace", event.NamespacePathSnapshot)
+			assert.Equal(t, audit.ActorTypeJob, event.Actor.Type)
+			assert.Equal(t, []audit.Target{
+				{Type: trn.TypeManagedIdentity, ID: testManagedIdentityID, GroupPath: "some/resource"},
+				{Type: trn.TypeJob, ID: testJobID},
+				{Type: trn.TypeRun, ID: "0193a1b2-0000-7000-8000-00000000e101"},
+			}, event.Targets)
+			assert.JSONEq(t, `{"job_type":"`+string(test.jobType)+`"}`, string(event.Details))
+			assert.Empty(t, rec.ActivityEvents())
 		})
 	}
 }
@@ -2885,7 +3114,7 @@ func TestMoveManagedIdentity(t *testing.T) {
 
 	sampleManagedIdentity := &models.ManagedIdentity{
 		Metadata: models.ResourceMetadata{
-			ID:  "some-managed-identity-id",
+			ID:  testManagedIdentityID,
 			TRN: trn.TypeManagedIdentity.Build("some/resource/path"),
 		},
 		Name:        "a-managed-identity",
@@ -2921,7 +3150,7 @@ func TestMoveManagedIdentity(t *testing.T) {
 			},
 			mover: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID:  "mover-id",
+					ID:  testMovedManagedIdentityID,
 					TRN: trn.TypeManagedIdentity.Build("old-group-path/mover-name"),
 				},
 				GroupID: "old-group-id",
@@ -2936,7 +3165,44 @@ func TestMoveManagedIdentity(t *testing.T) {
 			},
 			injectMoved: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID:  "moved-id",
+					ID:  testMovedManagedIdentityID,
+					TRN: trn.TypeManagedIdentity.Build("target-group-id/moved-id"),
+				},
+			},
+			// For the positive test case, GetManagedIdentities is hit when checking the resource limit and for aliases.
+			injectGetManagedIdentities: &db.ManagedIdentitiesResult{
+				PageInfo: &pagination.PageInfo{
+					TotalCount: pagination.StaticCount(0),
+				},
+			},
+		},
+		{
+			name:          "positive, move a managed identity within its tenant",
+			targetGroupID: "target-group-id",
+			targetGroup: &models.Group{
+				Metadata: models.ResourceMetadata{
+					ID: "target-group-id",
+				},
+				FullPath: "old-group-path/target",
+			},
+			mover: &models.ManagedIdentity{
+				Metadata: models.ResourceMetadata{
+					ID:  testMovedManagedIdentityID,
+					TRN: trn.TypeManagedIdentity.Build("old-group-path/mover-name"),
+				},
+				GroupID: "old-group-id",
+			},
+			injectWorkspacesForMI: []models.Workspace{
+				{
+					Metadata: models.ResourceMetadata{
+						ID: "workspace-id",
+					},
+					FullPath: "old-group-path/target/workspace/path",
+				},
+			},
+			injectMoved: &models.ManagedIdentity{
+				Metadata: models.ResourceMetadata{
+					ID:  testMovedManagedIdentityID,
 					TRN: trn.TypeManagedIdentity.Build("target-group-id/moved-id"),
 				},
 			},
@@ -2957,14 +3223,14 @@ func TestMoveManagedIdentity(t *testing.T) {
 			},
 			mover: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID:  "mover-id",
+					ID:  testMovedManagedIdentityID,
 					TRN: trn.TypeManagedIdentity.Build("old-group-path/mover-name"),
 				},
 				GroupID: "old-group-id",
 			},
 			injectMoved: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID:  "moved-id",
+					ID:  testMovedManagedIdentityID,
 					TRN: trn.TypeManagedIdentity.Build("target-group-id/moved-id"),
 				},
 			},
@@ -2982,7 +3248,7 @@ func TestMoveManagedIdentity(t *testing.T) {
 			targetGroupID: "target-group-id",
 			mover: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID:  "mover-id",
+					ID:  testMovedManagedIdentityID,
 					TRN: trn.TypeManagedIdentity.Build("old-group-path/mover-name"),
 				},
 				GroupID: "old-group-id",
@@ -3000,14 +3266,14 @@ func TestMoveManagedIdentity(t *testing.T) {
 			targetGroup: candidateParentGroup,
 			mover: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID:  "mover-id",
+					ID:  testMovedManagedIdentityID,
 					TRN: trn.TypeManagedIdentity.Build("some/resource/pat"),
 				},
 				AliasSourceID: &sampleManagedIdentity.Metadata.ID,
 			},
 			injectMoved: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID:  "moved-id",
+					ID:  testMovedManagedIdentityID,
 					TRN: trn.TypeManagedIdentity.Build("target-group-id/moved-id"),
 				},
 			},
@@ -3040,7 +3306,7 @@ func TestMoveManagedIdentity(t *testing.T) {
 			},
 			mover: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID:  "mover-id",
+					ID:  testMovedManagedIdentityID,
 					TRN: trn.TypeManagedIdentity.Build("old-group-path/mover-name"),
 				},
 				GroupID: "old-group-id",
@@ -3053,7 +3319,7 @@ func TestMoveManagedIdentity(t *testing.T) {
 							ID:  "alias in a descendant group",
 							TRN: trn.TypeManagedIdentity.Build("target-parent-path/target-group-name/descendant-name/alias-name"),
 						},
-						AliasSourceID: ptr.String("mover-id"),
+						AliasSourceID: ptr.String(testMovedManagedIdentityID),
 						GroupID:       "alias-group-id",
 					},
 				},
@@ -3072,7 +3338,7 @@ func TestMoveManagedIdentity(t *testing.T) {
 			},
 			mover: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID:  "mover-id",
+					ID:  testMovedManagedIdentityID,
 					TRN: trn.TypeManagedIdentity.Build("old-group-path/mover-name"),
 				},
 				GroupID: "old-group-id",
@@ -3085,7 +3351,7 @@ func TestMoveManagedIdentity(t *testing.T) {
 							ID:  "alias in an ancestor group",
 							TRN: trn.TypeManagedIdentity.Build("ancestor-path/alias-name"),
 						},
-						AliasSourceID: ptr.String("mover-id"),
+						AliasSourceID: ptr.String(testMovedManagedIdentityID),
 						GroupID:       "alias-group-id",
 					},
 				},
@@ -3104,7 +3370,7 @@ func TestMoveManagedIdentity(t *testing.T) {
 			},
 			mover: &models.ManagedIdentity{
 				Metadata: models.ResourceMetadata{
-					ID:  "mover-id",
+					ID:  testMovedManagedIdentityID,
 					TRN: trn.TypeManagedIdentity.Build("old-group-path/mover-name"),
 				},
 				GroupID: "old-group-id",
@@ -3149,7 +3415,7 @@ func TestMoveManagedIdentity(t *testing.T) {
 				Return(test.authError).Maybe()
 
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil).Maybe()
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil).Maybe()
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 
 			mockManagedIdentities.On("GetManagedIdentityByID", mock.Anything, mock.Anything).
@@ -3181,6 +3447,8 @@ func TestMoveManagedIdentity(t *testing.T) {
 				Transactions:      mockTransactions,
 			}
 
+			rec := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient, mockLimitChecker, nil, nil)
 
@@ -3197,6 +3465,33 @@ func TestMoveManagedIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			// A move to another tenant is first recorded in the tenant it leaves, naming where it went.
+			events := rec.Events()
+			if utils.RootGroupPath(test.targetGroup.FullPath) != "old-group-path" {
+				require.Len(t, events, 2)
+				source := events[0]
+				assert.Equal(t, audit.ActionManagedIdentityMove, source.Action)
+				assert.Equal(t, "old-group-path", source.NamespacePathSnapshot)
+				assert.JSONEq(t, `{"parent_path":"`+test.targetGroup.FullPath+`","parent_id":"target-group-id",`+
+					`"previous":{"parent_path":"old-group-path","parent_id":"old-group-id"}}`, string(source.Details))
+				events = events[1:]
+			}
+			require.Len(t, events, 1)
+			event := events[0]
+			assert.Equal(t, audit.ActionManagedIdentityMove, event.Action)
+			assert.Equal(t, test.targetGroup.FullPath, event.NamespacePathSnapshot)
+			assert.Equal(t, test.targetGroup.FullPath, event.Targets[0].GroupPath)
+			assert.JSONEq(t, `{"parent_path":"`+test.targetGroup.FullPath+`","parent_id":"target-group-id",`+
+				`"previous":{"parent_path":"old-group-path","parent_id":"old-group-id"}}`,
+				string(event.Details))
+			requireActivityEvent(t, rec, &models.ActivityEvent{
+				Action:        models.ActionMigrate,
+				TargetType:    models.TargetManagedIdentity,
+				TargetID:      testMovedManagedIdentityID,
+				NamespacePath: ptr.String(test.targetGroup.FullPath),
+				Payload:       []byte(`{"previousGroupPath":"old-group-path"}`),
+			})
 		})
 	}
 }

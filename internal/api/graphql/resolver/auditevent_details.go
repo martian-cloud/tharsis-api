@@ -2,257 +2,298 @@ package resolver
 
 import (
 	"context"
-	"time"
+	"slices"
+	"strings"
 
 	graphql "github.com/graph-gophers/graphql-go"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
-/* AuditEventDetails union. Each details schema in the event catalog has one member type, which converts the
-stored opaque IDs to global IDs and resolves them through the data loaders. Every field is nullable, so a type
-can follow its schema's compatible changes; see the versioning rules in core/audit/details.go. */
+/* AuditEvent details: the recorded fields typed by core/audit's DescribeDetails, with references' resources queued
+as the details are built so those of every event on a page load in one batch. */
 
-// AuditEventDetailsResolver resolves the AuditEventDetails union.
-type AuditEventDetailsResolver struct {
+// AuditEventDetails resolves an event's details.
+type AuditEventDetails struct {
+	Fields        []*AuditEventDetailField
+	Changes       []*AuditEventDetailChange
+	ChangedFields []string
+}
+
+// AuditEventDetailField resolves a recorded field. A nil Value is a recorded null.
+type AuditEventDetailField struct {
+	Name  string
+	Value *AuditEventDetailValueResolver
+}
+
+// AuditEventDetailChange resolves a field an update recorded a previous value for.
+type AuditEventDetailChange struct {
+	Name     string
+	Previous *AuditEventDetailValueResolver
+	Current  *AuditEventDetailValueResolver
+	Summary  bool
+}
+
+// AuditEventDetailValueResolver resolves the AuditEventDetailValue union.
+type AuditEventDetailValueResolver struct {
 	result any
 }
 
-// newAuditEventDetailsResolver wraps the value audit.ParseDetails returned in its union member, or returns nil
-// for a schema with no fields. A test checks that every details schema with fields has a member here.
-func newAuditEventDetailsResolver(details any) *AuditEventDetailsResolver {
-	switch d := details.(type) {
-	case *audit.AdminModeDetails:
-		return &AuditEventDetailsResolver{result: &AuditEventAdminModeDetailsResolver{details: d}}
-	case *audit.LogRecoveredDetails:
-		return &AuditEventDetailsResolver{result: &AuditEventAuditLogRecoveredDetailsResolver{details: d}}
-	case *audit.MembershipUpdateDetails:
-		return &AuditEventDetailsResolver{result: &AuditEventMembershipUpdateDetailsResolver{details: d}}
-	case *audit.ServiceAccountLoginDetails:
-		return &AuditEventDetailsResolver{result: &AuditEventServiceAccountLoginDetailsResolver{details: d}}
-	case *audit.UserAuditPIIEraseDetails:
-		return &AuditEventDetailsResolver{result: &AuditEventUserAuditPIIEraseDetailsResolver{details: d}}
+// AuditEventStringValue is a recorded string.
+type AuditEventStringValue struct{ String string }
+
+// AuditEventBooleanValue is a recorded boolean.
+type AuditEventBooleanValue struct{ Boolean bool }
+
+// AuditEventIntegerValue is a recorded integer.
+type AuditEventIntegerValue struct{ Integer Int64 }
+
+// AuditEventTimeValue is a recorded time.
+type AuditEventTimeValue struct{ Time graphql.Time }
+
+// AuditEventEnumValue is a recorded value of one of a schema's enums.
+type AuditEventEnumValue struct{ Enum string }
+
+// AuditEventListValue is a recorded list.
+type AuditEventListValue struct {
+	Items []*AuditEventDetailValueResolver
+}
+
+// AuditEventObjectValue is a recorded object.
+type AuditEventObjectValue struct {
+	Fields []*AuditEventDetailField
+}
+
+// AuditEventReferenceValue is a recorded ID of a resource.
+type AuditEventReferenceValue struct {
+	ResourceType string
+	ResourceID   graphql.ID
+	wait         func() *NodeResolver
+}
+
+// Resource resolves the resource, or null when it has been deleted or the caller can't view it.
+func (r *AuditEventReferenceValue) Resource() *NodeResolver {
+	if r.wait == nil {
+		return nil
+	}
+	return r.wait()
+}
+
+// ToAuditEventStringValue resolver
+func (r *AuditEventDetailValueResolver) ToAuditEventStringValue() (*AuditEventStringValue, bool) {
+	v, ok := r.result.(*AuditEventStringValue)
+	return v, ok
+}
+
+// ToAuditEventBooleanValue resolver
+func (r *AuditEventDetailValueResolver) ToAuditEventBooleanValue() (*AuditEventBooleanValue, bool) {
+	v, ok := r.result.(*AuditEventBooleanValue)
+	return v, ok
+}
+
+// ToAuditEventIntegerValue resolver
+func (r *AuditEventDetailValueResolver) ToAuditEventIntegerValue() (*AuditEventIntegerValue, bool) {
+	v, ok := r.result.(*AuditEventIntegerValue)
+	return v, ok
+}
+
+// ToAuditEventTimeValue resolver
+func (r *AuditEventDetailValueResolver) ToAuditEventTimeValue() (*AuditEventTimeValue, bool) {
+	v, ok := r.result.(*AuditEventTimeValue)
+	return v, ok
+}
+
+// ToAuditEventEnumValue resolver
+func (r *AuditEventDetailValueResolver) ToAuditEventEnumValue() (*AuditEventEnumValue, bool) {
+	v, ok := r.result.(*AuditEventEnumValue)
+	return v, ok
+}
+
+// ToAuditEventReferenceValue resolver
+func (r *AuditEventDetailValueResolver) ToAuditEventReferenceValue() (*AuditEventReferenceValue, bool) {
+	v, ok := r.result.(*AuditEventReferenceValue)
+	return v, ok
+}
+
+// ToAuditEventListValue resolver
+func (r *AuditEventDetailValueResolver) ToAuditEventListValue() (*AuditEventListValue, bool) {
+	v, ok := r.result.(*AuditEventListValue)
+	return v, ok
+}
+
+// ToAuditEventObjectValue resolver
+func (r *AuditEventDetailValueResolver) ToAuditEventObjectValue() (*AuditEventObjectValue, bool) {
+	v, ok := r.result.(*AuditEventObjectValue)
+	return v, ok
+}
+
+// buildAuditEventDetails builds the details of an event. loadResources queues the load of every resource they
+// reference, which is skipped when the query selects no resource, since the details cost nothing.
+func buildAuditEventDetails(ctx context.Context, event *audit.Event, loadResources bool) *AuditEventDetails {
+	details := &AuditEventDetails{
+		Fields:        []*AuditEventDetailField{},
+		Changes:       []*AuditEventDetailChange{},
+		ChangedFields: []string{},
+	}
+
+	described, err := audit.DescribeDetails(event.DetailsSchema, event.Details)
+	if err != nil {
+		// The details passed the catalog when they were written, so this is a bug; canonicalJson still has them.
+		if log := getLogger(ctx); log != nil {
+			log.WithContextFields(ctx).Errorf("failed to read the details of audit event %s: %v", event.EventID, err)
+		}
+		return details
+	}
+
+	b := &detailsBuilder{ctx: ctx, eventID: event.EventID, loadResources: loadResources}
+	details.Fields = b.fields(described.Fields)
+	for _, change := range described.Changes {
+		details.Changes = append(details.Changes, &AuditEventDetailChange{
+			Name:     change.Name,
+			Previous: b.value(change.Previous),
+			Current:  b.value(change.Current),
+			Summary:  change.Summary,
+		})
+	}
+	details.ChangedFields = described.ChangedFields
+	return details
+}
+
+type detailsBuilder struct {
+	ctx           context.Context
+	eventID       string
+	loadResources bool
+}
+
+func (b *detailsBuilder) fields(fields []audit.DetailField) []*AuditEventDetailField {
+	resolved := make([]*AuditEventDetailField, len(fields))
+	for i, field := range fields {
+		resolved[i] = &AuditEventDetailField{Name: field.Name, Value: b.value(field.Value)}
+	}
+	return resolved
+}
+
+func (b *detailsBuilder) value(value *audit.DetailValue) *AuditEventDetailValueResolver {
+	if value == nil {
+		return nil
+	}
+
+	var result any
+	switch value.Kind {
+	case audit.DetailValueBoolean:
+		result = &AuditEventBooleanValue{Boolean: value.Boolean}
+	case audit.DetailValueInteger:
+		result = &AuditEventIntegerValue{Integer: Int64(value.Integer)}
+	case audit.DetailValueTime:
+		result = &AuditEventTimeValue{Time: graphql.Time{Time: value.Time}}
+	case audit.DetailValueEnum:
+		result = &AuditEventEnumValue{Enum: value.Text}
+	case audit.DetailValueReference:
+		result = b.reference(value.ResourceType, value.Text)
+	case audit.DetailValueList:
+		list := &AuditEventListValue{Items: []*AuditEventDetailValueResolver{}}
+		for _, item := range value.Items {
+			// A null in a list isn't representable, and the catalog's lists hold none.
+			if item != nil {
+				list.Items = append(list.Items, b.value(item))
+			}
+		}
+		result = list
+	case audit.DetailValueObject:
+		result = &AuditEventObjectValue{Fields: b.fields(value.Fields)}
 	default:
-		return nil
+		result = &AuditEventStringValue{String: value.Text}
 	}
+	return &AuditEventDetailValueResolver{result: result}
 }
 
-// ToAuditEventAdminModeDetails resolves the admin_mode member type.
-func (r *AuditEventDetailsResolver) ToAuditEventAdminModeDetails() (*AuditEventAdminModeDetailsResolver, bool) {
-	res, ok := r.result.(*AuditEventAdminModeDetailsResolver)
-	return res, ok
-}
-
-// ToAuditEventAuditLogRecoveredDetails resolves the audit_log.recovered member type.
-func (r *AuditEventDetailsResolver) ToAuditEventAuditLogRecoveredDetails() (*AuditEventAuditLogRecoveredDetailsResolver, bool) {
-	res, ok := r.result.(*AuditEventAuditLogRecoveredDetailsResolver)
-	return res, ok
-}
-
-// ToAuditEventMembershipUpdateDetails resolves the membership.update member type.
-func (r *AuditEventDetailsResolver) ToAuditEventMembershipUpdateDetails() (*AuditEventMembershipUpdateDetailsResolver, bool) {
-	res, ok := r.result.(*AuditEventMembershipUpdateDetailsResolver)
-	return res, ok
-}
-
-// ToAuditEventServiceAccountLoginDetails resolves the service_account.login member type.
-func (r *AuditEventDetailsResolver) ToAuditEventServiceAccountLoginDetails() (*AuditEventServiceAccountLoginDetailsResolver, bool) {
-	res, ok := r.result.(*AuditEventServiceAccountLoginDetailsResolver)
-	return res, ok
-}
-
-// ToAuditEventUserAuditPIIEraseDetails resolves the user.audit_pii_erase member type.
-func (r *AuditEventDetailsResolver) ToAuditEventUserAuditPIIEraseDetails() (*AuditEventUserAuditPIIEraseDetailsResolver, bool) {
-	res, ok := r.result.(*AuditEventUserAuditPIIEraseDetailsResolver)
-	return res, ok
-}
-
-/* admin_mode */
-
-// AuditEventAdminModeDetailsResolver resolves admin_mode details.
-type AuditEventAdminModeDetailsResolver struct {
-	details *audit.AdminModeDetails
-}
-
-// ExpiresAt resolver
-func (r *AuditEventAdminModeDetailsResolver) ExpiresAt() *graphql.Time {
-	return optionalTime(r.details.ExpiresAt)
-}
-
-/* audit_log.recovered */
-
-// AuditEventAuditLogRecoveredDetailsResolver resolves audit_log.recovered details.
-type AuditEventAuditLogRecoveredDetailsResolver struct {
-	details *audit.LogRecoveredDetails
-}
-
-// LostStart resolver
-func (r *AuditEventAuditLogRecoveredDetailsResolver) LostStart() *Int64 {
-	value := Int64(r.details.LostStart)
-	return &value
-}
-
-// LostEnd resolver
-func (r *AuditEventAuditLogRecoveredDetailsResolver) LostEnd() *Int64 {
-	value := Int64(r.details.LostEnd)
-	return &value
-}
-
-/* service_account.login */
-
-// AuditEventServiceAccountLoginDetailsResolver resolves service_account.login details.
-type AuditEventServiceAccountLoginDetailsResolver struct {
-	details *audit.ServiceAccountLoginDetails
-}
-
-// Method resolver
-func (r *AuditEventServiceAccountLoginDetailsResolver) Method() *string {
-	switch r.details.Method {
-	case audit.ServiceAccountLoginMethodOIDCFederated, audit.ServiceAccountLoginMethodClientCredentials:
-		return optionalString(toGraphqlEnum(string(r.details.Method)))
-	default:
-		return nil
+// reference returns a reference to a resource, with its load queued. A failed load other than not found or
+// forbidden is logged rather than failing the details: they're non-null, and the batch is shared with every event
+// resolved alongside this one.
+func (b *detailsBuilder) reference(resourceType trn.Type, id string) *AuditEventReferenceValue {
+	reference := &AuditEventReferenceValue{ResourceType: string(resourceType), ResourceID: graphql.ID(id)}
+	modelType, ok := types.ModelTypeForTRNType(resourceType)
+	if !ok {
+		return reference
 	}
-}
+	reference.ResourceID = graphql.ID(gid.ToGlobalID(modelType, id))
 
-// Issuer resolver
-func (r *AuditEventServiceAccountLoginDetailsResolver) Issuer() *string {
-	if r.details.Issuer == "" {
-		return nil
+	if b.loadResources {
+		reference.wait = queueAuditResource(b.ctx, resourceType, id, b.eventID)
 	}
-	return &r.details.Issuer
+	return reference
 }
 
-// ExpiresAt resolver
-func (r *AuditEventServiceAccountLoginDetailsResolver) ExpiresAt() *graphql.Time {
-	return optionalTime(r.details.ExpiresAt)
-}
-
-/* membership.update */
-
-// AuditEventMembershipUpdateDetailsResolver resolves membership.update details.
-type AuditEventMembershipUpdateDetailsResolver struct {
-	details *audit.MembershipUpdateDetails
-}
-
-// memberModelTypes maps a membership's member type to the model type of its principal.
-var memberModelTypes = map[audit.MemberType]types.ModelType{
-	audit.MemberTypeUser:           types.UserModelType,
-	audit.MemberTypeServiceAccount: types.ServiceAccountModelType,
-	audit.MemberTypeTeam:           types.TeamModelType,
-}
-
-// MemberType resolver
-func (r *AuditEventMembershipUpdateDetailsResolver) MemberType() *string {
-	if _, ok := memberModelTypes[r.details.MemberType]; !ok {
-		return nil
-	}
-	return optionalString(toGraphqlEnum(string(r.details.MemberType)))
-}
-
-// MemberID resolver
-func (r *AuditEventMembershipUpdateDetailsResolver) MemberID() *graphql.ID {
-	modelType, ok := memberModelTypes[r.details.MemberType]
+// queueAuditResource queues the load of a resource an audit event names, and returns a function that waits for
+// it, or nil for a type that isn't loaded. The resource is null when it's gone or the caller can't view it. Any
+// other failure is logged rather than failing the event, since the batch is shared with the events resolved
+// alongside it.
+func queueAuditResource(ctx context.Context, resourceType trn.Type, id string, eventID string) func() *NodeResolver {
+	queue, ok := resourceQueues[resourceType]
 	if !ok {
 		return nil
 	}
-	return optionalGlobalID(modelType, r.details.MemberID)
-}
-
-// Member resolver
-func (r *AuditEventMembershipUpdateDetailsResolver) Member(ctx context.Context) (*MemberResolver, error) {
-	if r.details.MemberID == "" {
-		return nil, nil
+	wait := queue(ctx, id)
+	return func() *NodeResolver {
+		model, err := wait()
+		if err != nil {
+			if err = nilIfNotFoundOrForbidden(err); err != nil {
+				if log := getLogger(ctx); log != nil {
+					log.WithContextFields(ctx).Errorf("failed to load %s %s named by audit event %s: %v", resourceType, id, eventID, err)
+				}
+			}
+			return nil
+		}
+		return &NodeResolver{result: model}
 	}
+}
 
-	id := &r.details.MemberID
-
-	var member *MemberResolver
-	var err error
-	switch r.details.MemberType {
-	case audit.MemberTypeUser:
-		member, err = makeMemberResolver(ctx, id, nil, nil)
-	case audit.MemberTypeServiceAccount:
-		member, err = makeMemberResolver(ctx, nil, id, nil)
-	case audit.MemberTypeTeam:
-		member, err = makeMemberResolver(ctx, nil, nil, id)
-	default:
-		return nil, nil
+// queueModel adapts a queue function to queue a model for a Node.
+func queueModel[M any](queue func(context.Context, string) func() (*M, error)) func(context.Context, string) func() (any, error) {
+	return func(ctx context.Context, id string) func() (any, error) {
+		wait := queue(ctx, id)
+		return func() (any, error) {
+			model, err := wait()
+			if err != nil {
+				return nil, err
+			}
+			return model, nil
+		}
 	}
-	if err != nil {
-		return nil, nilIfNotFoundOrForbidden(err)
-	}
-	return member, nil
 }
 
-// PreviousRoleID resolver
-func (r *AuditEventMembershipUpdateDetailsResolver) PreviousRoleID() *graphql.ID {
-	return optionalGlobalID(types.RoleModelType, r.details.PreviousRoleID)
+// resourceQueues are the queue functions of the resource types details reference. A reference of another type
+// resolves its ID, with no resource.
+var resourceQueues = map[trn.Type]func(context.Context, string) func() (any, error){
+	trn.TypeUser:                 queueModel(queueUser),
+	trn.TypeServiceAccount:       queueModel(queueServiceAccount),
+	trn.TypeTeam:                 queueModel(queueTeam),
+	trn.TypeGroup:                queueModel(queueGroup),
+	trn.TypeRole:                 queueModel(queueRole),
+	trn.TypeRun:                  queueModel(queueRun),
+	trn.TypePolicy:               queueModel(queuePolicy),
+	trn.TypeFederatedRegistry:    queueModel(queueFederatedRegistry),
+	trn.TypeManagedIdentity:      queueModel(queueManagedIdentity),
+	trn.TypeConfigurationVersion: queueModel(queueConfigurationVersion),
+	trn.TypeStateVersion:         queueModel(queueStateVersion),
+	trn.TypeAuditLog:             queueModel(queueAuditLog),
+	trn.TypeWorkspace:            queueModel(queueWorkspace),
+	trn.TypeJob:                  queueModel(queueJob),
+	trn.TypeRunner:               queueModel(queueRunner),
+	trn.TypeVCSProvider:          queueModel(queueVCSProvider),
+	trn.TypeTerraformModule:      queueModel(queueTerraformModule),
+	trn.TypeTerraformProvider:    queueModel(queueTerraformProvider),
+	trn.TypePackage:              queueModel(queuePackage),
+	trn.TypeCleanupPolicy:        queueModel(queueCleanupPolicy),
+	trn.TypeNamespaceMembership:  queueModel(queueNamespaceMembership),
+	trn.TypeVariable:             queueModel(queueVariable),
 }
 
-// PreviousRole resolver
-func (r *AuditEventMembershipUpdateDetailsResolver) PreviousRole(ctx context.Context) (*RoleResolver, error) {
-	return loadAuditDetailsRole(ctx, r.details.PreviousRoleID)
-}
-
-// RoleID resolver
-func (r *AuditEventMembershipUpdateDetailsResolver) RoleID() *graphql.ID {
-	return optionalGlobalID(types.RoleModelType, r.details.RoleID)
-}
-
-// Role resolver
-func (r *AuditEventMembershipUpdateDetailsResolver) Role(ctx context.Context) (*RoleResolver, error) {
-	return loadAuditDetailsRole(ctx, r.details.RoleID)
-}
-
-/* Helpers */
-
-// optionalTime parses a recorded RFC 3339 time, or returns nil when it's absent or not a time; the recorded
-// value is still in canonicalJson.
-func optionalTime(value string) *graphql.Time {
-	parsed, err := time.Parse(time.RFC3339Nano, value)
-	if err != nil {
-		return nil
-	}
-	return &graphql.Time{Time: parsed}
-}
-
-// optionalGlobalID returns the global ID of a recorded opaque ID, or nil when the details don't have it.
-func optionalGlobalID(modelType types.ModelType, id string) *graphql.ID {
-	if id == "" {
-		return nil
-	}
-	globalID := graphql.ID(gid.ToGlobalID(modelType, id))
-	return &globalID
-}
-
-// loadAuditDetailsRole loads a role a details field references, or nil when it's not recorded, has been
-// deleted, or the caller can't view it.
-func loadAuditDetailsRole(ctx context.Context, id string) (*RoleResolver, error) {
-	if id == "" {
-		return nil, nil
-	}
-	role, err := loadRole(ctx, id)
-	if err != nil {
-		return nil, nilIfNotFoundOrForbidden(err)
-	}
-	return &RoleResolver{role: role}, nil
-}
-
-/* user.audit_pii_erase */
-
-// AuditEventUserAuditPIIEraseDetailsResolver resolves user.audit_pii_erase details.
-type AuditEventUserAuditPIIEraseDetailsResolver struct {
-	details *audit.UserAuditPIIEraseDetails
-}
-
-// KeyID resolver
-func (r *AuditEventUserAuditPIIEraseDetailsResolver) KeyID() *string {
-	return optionalString(r.details.KID)
-}
-
-// ErasureRef resolver
-func (r *AuditEventUserAuditPIIEraseDetailsResolver) ErasureRef() *string {
-	return optionalString(r.details.ErasureRef)
+// selectsResource reports whether a query selects a reference's resource anywhere under the details.
+func selectsResource(ctx context.Context) bool {
+	return slices.ContainsFunc(graphql.SelectedFieldNames(ctx), func(path string) bool {
+		return path == "resource" || strings.HasSuffix(path, ".resource")
+	})
 }

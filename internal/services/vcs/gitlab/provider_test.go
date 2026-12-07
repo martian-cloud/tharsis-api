@@ -1058,6 +1058,15 @@ func TestDeleteWebhook(t *testing.T) {
 			},
 		},
 		{
+			name: "positive: webhook is already gone; expect no errors",
+			input: &types.DeleteWebhookInput{
+				ProviderURL:    defaultURL,
+				AccessToken:    "an-access-token",
+				RepositoryPath: "owner/repository",
+				WebhookID:      "gone",
+			},
+		},
+		{
 			name: "negative: input is invalid; expect error",
 			input: &types.DeleteWebhookInput{
 				ProviderURL:    defaultURL,
@@ -1092,6 +1101,10 @@ func TestDeleteWebhook(t *testing.T) {
 						Status:     "401",
 						Header:     make(http.Header),
 					}
+				}
+
+				if test.input.WebhookID == "gone" {
+					return &http.Response{StatusCode: http.StatusNotFound, Status: "404", Header: make(http.Header)}
 				}
 
 				return &http.Response{

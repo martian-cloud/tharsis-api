@@ -7,7 +7,7 @@ import (
 	"context"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -209,23 +209,13 @@ func (s *service) CreateRole(ctx context.Context, input *CreateRoleInput) (*mode
 		return nil, errors.Wrap(err, "failed to create role", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			Action:     models.ActionCreate,
-			TargetType: models.TargetRole,
-			TargetID:   createdRole.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.RoleCreate(createdRole)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a role.",
-		"roleName", input.Name,
-		"roleID", createdRole.Metadata.ID,
-	)
 
 	return createdRole, nil
 }
@@ -269,28 +259,24 @@ func (s *service) UpdateRole(ctx context.Context, input *UpdateRoleInput) (*mode
 		}
 	}()
 
+	// The caller passes the role with its changes applied, so the stored role is read to record what changed.
+	previous, err := s.getRoleByID(txContext, input.Role.Metadata.ID)
+	if err != nil {
+		return nil, err
+	}
+
 	updatedRole, err := s.dbClient.Roles.UpdateRole(txContext, input.Role)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to update role", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			Action:     models.ActionUpdate,
-			TargetType: models.TargetRole,
-			TargetID:   updatedRole.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.RoleUpdate(previous, updatedRole)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Updated a role.",
-		"roleName", input.Role.Name,
-		"roleID", input.Role.Metadata.ID,
-	)
 
 	return updatedRole, nil
 }
@@ -337,12 +323,30 @@ func (s *service) DeleteRole(ctx context.Context, input *DeleteRoleInput) error 
 		)
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested to delete a role.",
-		"roleName", input.Role.Name,
-		"roleID", input.Role.Metadata.ID,
-	)
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
 
-	return s.dbClient.Roles.DeleteRole(ctx, input.Role)
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer DeleteRole: %v", txErr)
+		}
+	}()
+
+	if err = s.dbClient.Roles.DeleteRole(txContext, input.Role); err != nil {
+		return err
+	}
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.RoleDelete(input.Role, input.Force, len(result.NamespaceMemberships))); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
+
+	return nil
 }
 
 func (s *service) getRoleByID(ctx context.Context, id string) (*models.Role, error) {

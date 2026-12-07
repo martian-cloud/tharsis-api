@@ -484,23 +484,32 @@ func RegisterUserLoader(collection *loader.Collection) {
 	collection.Register(userLoaderKey, userBatchFunc)
 }
 
-func loadUser(ctx context.Context, id string) (*models.User, error) {
+// queueUser adds a user to the data loader's next batch and returns a function that waits for it, so
+// several can be queued before waiting and go in one batch.
+func queueUser(ctx context.Context, id string) func() (*models.User, error) {
 	ldr, err := loader.Extract(ctx, userLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.User, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.User, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	user, ok := data.(models.User)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		user, ok := data.(models.User)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &user, nil
+		return &user, nil
+	}
+}
+
+func loadUser(ctx context.Context, id string) (*models.User, error) {
+	return queueUser(ctx, id)()
 }
 
 func userBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/usersession"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
@@ -42,7 +43,7 @@ func TestAuthenticationMiddleware_DeprecatedIDPTokenWarning(t *testing.T) {
 			authenticator := auth.NewMockAuthenticator(t)
 			authenticator.On("Authenticate", mock.Anything, "the-token", true).Return(test.caller, nil)
 
-			userSessionManager := auth.NewMockUserSessionManager(t)
+			userSessionManager := usersession.NewMockManager(t)
 			userSessionManager.On("GetUserSessionAccessTokenCookieName").Return("tharsis_access_token")
 
 			var gotCaller auth.Caller

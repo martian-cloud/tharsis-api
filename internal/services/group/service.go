@@ -5,8 +5,8 @@ import (
 	"context"
 
 	"github.com/aws/smithy-go/ptr"
+	"github.com/google/uuid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
@@ -115,20 +115,38 @@ func (s *service) GetGroupsByIDs(ctx context.Context, idList []string) ([]models
 		return nil, errors.Wrap(err, "failed to get groups", errors.WithSpan(span))
 	}
 
+	// Groups the caller can't view are left out rather than failing the whole request, so one inaccessible ID in
+	// a batch doesn't hide the rest. The caller can usually view every group, so one check covering all of them
+	// is tried first, and each group is checked on its own only if that fails.
+	if len(resp.Groups) == 0 {
+		return resp.Groups, nil
+	}
+
 	paths := []string{}
 	for _, g := range resp.Groups {
 		paths = append(paths, g.FullPath)
 	}
 
-	// Verify user has access to all returned groups
-	if len(paths) > 0 {
-		err = caller.RequirePermission(ctx, models.ViewGroupPermission, auth.WithNamespacePaths(paths))
-		if err != nil {
+	err = caller.RequirePermission(ctx, models.ViewGroupPermission, auth.WithNamespacePaths(paths))
+	if err == nil {
+		return resp.Groups, nil
+	}
+	if code := errors.ErrorCode(err); code != errors.EForbidden && code != errors.ENotFound {
+		return nil, err
+	}
+
+	var groups []models.Group
+	for _, g := range resp.Groups {
+		err = caller.RequirePermission(ctx, models.ViewGroupPermission, auth.WithNamespacePaths([]string{g.FullPath}))
+		if code := errors.ErrorCode(err); err != nil && code != errors.EForbidden && code != errors.ENotFound {
 			return nil, err
+		}
+		if err == nil {
+			groups = append(groups, g)
 		}
 	}
 
-	return resp.Groups, nil
+	return groups, nil
 }
 
 func (s *service) GetGroups(ctx context.Context, input *GetGroupsInput) (*db.GroupsResult, error) {
@@ -303,11 +321,6 @@ func (s *service) DeleteGroup(ctx context.Context, input *DeleteGroupInput) erro
 		return err
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested deletion of a group.",
-		"fullPath", input.Group.FullPath,
-		"groupID", input.Group.Metadata.ID,
-	)
-
 	if !input.Force {
 		// Check if this group has any sub-groups or workspaces
 
@@ -352,36 +365,24 @@ func (s *service) DeleteGroup(ctx context.Context, input *DeleteGroupInput) erro
 	// The foreign key with on cascade delete should remove activity events whose target ID is this group.
 
 	// A root's log outlives it: audit tables hold group IDs with no foreign key, so the delete can't cascade
-	// into the log or its queued events. The log is closed while the group still exists.
+	// into the log or its queued events. The log is closed, and the delete recorded, while the group still exists.
+	var closedLogID string
 	if input.Group.ParentID == "" {
-		if err = audit.CloseRootLog(txContext, s.dbClient, input.Group.Metadata.ID); err != nil {
-			return errors.Wrap(err, "failed to close the group's audit log", errors.WithSpan(span))
+		closedLog, cErr := audit.CloseRootLog(txContext, s.dbClient, input.Group, audit.LogClosedReasonTenantDeleted, "")
+		if cErr != nil {
+			return errors.Wrap(cErr, "failed to close the group's audit log", errors.WithSpan(span))
 		}
+		closedLogID = closedLog.Metadata.ID
+	}
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.GroupDelete(input.Group, input.Force, closedLogID)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	// This will return an error if the group has nested groups or workspaces
 	err = s.dbClient.Groups.DeleteGroup(txContext, input.Group)
 	if err != nil {
 		return errors.Wrap(err, "failed to delete a group", errors.WithSpan(span))
-	}
-
-	// If this group is nested, create an activity event for removal of this group from its parent.
-	if input.Group.ParentID != "" {
-		parentPath := input.Group.GetParentPath()
-		if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-			&activity.CreateActivityEventInput{
-				NamespacePath: &parentPath,
-				Action:        models.ActionDeleteChildResource,
-				TargetType:    models.TargetGroup,
-				TargetID:      input.Group.ParentID,
-				Payload: &models.ActivityEventDeleteChildResourcePayload{
-					Name: input.Group.Name,
-					ID:   input.Group.Metadata.ID,
-					Type: string(models.TargetGroup),
-				},
-			}); err != nil {
-			return errors.Wrap(err, "failed to create an activity event", errors.WithSpan(span))
-		}
 	}
 
 	return s.dbClient.Transactions.CommitTx(txContext)
@@ -465,14 +466,8 @@ func (s *service) CreateGroup(ctx context.Context, input *models.Group) (*models
 		}
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &group.FullPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetGroup,
-			TargetID:      group.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create an activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.GroupCreate(group)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	// Add owner namespace membership if this is a top level group
@@ -496,10 +491,6 @@ func (s *service) CreateGroup(ctx context.Context, input *models.Group) (*models
 		return nil, errors.Wrap(err, "failed to commit a DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Created a new group.",
-		"fullPath", group.FullPath,
-		"groupID", group.Metadata.ID,
-	)
 	return group, nil
 }
 
@@ -523,11 +514,6 @@ func (s *service) UpdateGroup(ctx context.Context, group *models.Group) (*models
 		return nil, errors.Wrap(err, "failed to validate a group model", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested an update to a group.",
-		"fullPath", group.FullPath,
-		"groupID", group.Metadata.ID,
-	)
-
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to begin a DB transaction", errors.WithSpan(span))
@@ -539,19 +525,23 @@ func (s *service) UpdateGroup(ctx context.Context, group *models.Group) (*models
 		}
 	}()
 
+	// The stored group is read in the transaction, so the changed fields are relative to what the update replaces.
+	currentGroup, err := s.dbClient.Groups.GetGroupByID(txContext, group.Metadata.ID)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get a group by ID", errors.WithSpan(span))
+	}
+
+	if currentGroup == nil {
+		return nil, errors.New("group with id %s not found", group.Metadata.ID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+	}
+
 	updatedGroup, err := s.dbClient.Groups.UpdateGroup(txContext, group)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to update a group", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &updatedGroup.FullPath,
-			Action:        models.ActionUpdate,
-			TargetType:    models.TargetGroup,
-			TargetID:      updatedGroup.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create an activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.GroupUpdate(currentGroup, updatedGroup)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
@@ -589,7 +579,6 @@ func (s *service) MigrateGroup(ctx context.Context, groupID string, newParentID 
 	}
 
 	// If supplied, get the new parent group.
-	var newParentPath string
 	var newParent *models.Group
 	var nErr error
 	if newParentID != nil {
@@ -639,8 +628,6 @@ func (s *service) MigrateGroup(ctx context.Context, groupID string, newParentID 
 		if err != nil {
 			return nil, err
 		}
-
-		newParentPath = newParent.FullPath
 	} else {
 
 		// Return BadRequest if the user tries to move a root group to root.
@@ -660,17 +647,10 @@ func (s *service) MigrateGroup(ctx context.Context, groupID string, newParentID 
 		if !userCaller.IsAdminModeActivated(ctx) {
 			return nil, errors.New("only admins with admin mode activated can move groups to top-level", errors.WithErrorCode(errors.EForbidden), errors.WithSpan(span))
 		}
-		// Leave newParentPath empty for the log message.
 	}
 
 	// Because the group to be moved and the new parent group have been fetched from the DB,
 	// there's no need to validate them.
-
-	s.logger.WithContextFields(ctx).Infow("Requested a group migration.",
-		"fullPath", group.FullPath, // This is the full path of the group prior to migration.
-		"groupID", group.Metadata.ID,
-		"newParentPath", newParentPath,
-	)
 
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
@@ -683,20 +663,34 @@ func (s *service) MigrateGroup(ctx context.Context, groupID string, newParentID 
 		}
 	}()
 
+	// A move to another root moves the group to another log: migrated_out (at the old path) and migrated_in share
+	// a migration ID that links the two.
+	crossTenant := newParent == nil || newParent.GetRootGroupPath() != group.GetRootGroupPath()
+
+	var migrationID string
+	if crossTenant {
+		migrationID = uuid.NewString()
+
+		if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.GroupMigratedOut(group, newParent, migrationID)); err != nil {
+			return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+		}
+
+		// A root moved under another group closes its log, which needs the root at its root path.
+		if group.ParentID == "" {
+			if _, err = audit.CloseRootLog(txContext, s.dbClient, group, audit.LogClosedReasonRootDemoted, migrationID); err != nil {
+				return nil, errors.Wrap(err, "failed to close the group's audit log", errors.WithSpan(span))
+			}
+		}
+	}
+
 	// Now that all checks have passed and the transaction is open, do the actual work of the migration.
 	migratedGroup, err := s.dbClient.Groups.MigrateGroup(txContext, group, newParent)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to migrate a group", errors.WithSpan(span))
 	}
 
-	// A root moved under another group closes its log; its history stays there. A subgroup that becomes a root
-	// gets a new log, and its history before the move stays in its old tenant's log.
-	switch {
-	case group.ParentID == "" && newParentID != nil:
-		if err = audit.CloseRootLog(txContext, s.dbClient, group.Metadata.ID); err != nil {
-			return nil, errors.Wrap(err, "failed to close the group's audit log", errors.WithSpan(span))
-		}
-	case group.ParentID != "" && newParentID == nil:
+	// A subgroup that becomes a root gets a new log, and its history before the move stays in its old tenant's log.
+	if group.ParentID != "" && newParentID == nil {
 		if err = audit.OpenRootLog(txContext, s.dbClient, group.Metadata.ID); err != nil {
 			return nil, errors.Wrap(err, "failed to create the group's audit log", errors.WithSpan(span))
 		}
@@ -724,19 +718,13 @@ func (s *service) MigrateGroup(ctx context.Context, groupID string, newParentID 
 		}
 	}
 
-	// For now, generate an activity event on the group that was migrated--but without a custom payload.
-	// The old parent (if any) and the new parent (if any) might have (also) wanted an activity event.
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &migratedGroup.FullPath,
-			Action:        models.ActionMigrate,
-			TargetType:    models.TargetGroup,
-			TargetID:      migratedGroup.Metadata.ID,
-			Payload: &models.ActivityEventMigrateGroupPayload{
-				PreviousGroupPath: group.FullPath,
-			},
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create an activity event", errors.WithSpan(span))
+	migrateEvent := audit.GroupMigrate(group, migratedGroup)
+	if crossTenant {
+		migrateEvent = audit.GroupMigratedIn(group, migratedGroup, migrationID)
+	}
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, migrateEvent); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {

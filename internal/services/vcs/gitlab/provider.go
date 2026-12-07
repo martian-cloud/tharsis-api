@@ -660,7 +660,8 @@ func (p *Provider) DeleteWebhook(ctx context.Context, input *types.DeleteWebhook
 		return err
 	}
 
-	if resp.StatusCode != http.StatusNoContent {
+	// A webhook that's already gone is deleted, so retrying a partly failed delete succeeds.
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
 		return fmt.Errorf("failed to delete webhook. Response status: %s", resp.Status)
 	}
 

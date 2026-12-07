@@ -8,6 +8,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/metric"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -322,14 +323,28 @@ func (s *service) DeleteSuppression(ctx context.Context, input *DeleteSuppressio
 		suppression.Metadata.Version = *input.MetadataVersion
 	}
 
-	if err = s.dbClient.EmailSuppressions.DeleteSuppression(ctx, suppression); err != nil {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer DeleteSuppression: %v", txErr)
+		}
+	}()
+
+	if err = s.dbClient.EmailSuppressions.DeleteSuppression(txContext, suppression); err != nil {
 		return errors.Wrap(err, "failed to delete email suppression", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("deleted email suppression.",
-		"suppression_id", suppression.Metadata.ID,
-		"address", suppression.Address,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.EmailSuppressionDelete(suppression)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return nil
 }

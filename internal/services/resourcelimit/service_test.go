@@ -2,22 +2,28 @@ package resourcelimit
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 func TestUpdateResourceLimit(t *testing.T) {
-	userMemberID := "this-is-a-fake-user-member-ID"
+	userMemberID := "0193a1b2-0000-7000-8000-000000000341"
+	limitID := "0193a1b2-0000-7000-8000-000000000342"
 	serviceAccountMemberID := "this is a fake-service-account-member-ID"
 	serviceAccountPath := "this/is/a/fake/service/account/path"
 	testBadInput := &UpdateResourceLimitInput{
@@ -41,8 +47,9 @@ func TestUpdateResourceLimit(t *testing.T) {
 	}
 
 	testUpdatedLimit := &models.ResourceLimit{
-		Name:  string(testUpdatedInput.Name),
-		Value: testUpdatedInput.Value,
+		Metadata: models.ResourceMetadata{ID: limitID},
+		Name:     string(testUpdatedInput.Name),
+		Value:    testUpdatedInput.Value,
 	}
 
 	type testCase struct {
@@ -54,6 +61,8 @@ func TestUpdateResourceLimit(t *testing.T) {
 		injectNewLimit  *models.ResourceLimit
 		expectLimit     *models.ResourceLimit
 		expectErrorCode errors.CodeType
+		// expectPreviousValue is the limit's value before a successful update.
+		expectPreviousValue int
 	}
 
 	/*
@@ -104,8 +113,10 @@ func TestUpdateResourceLimit(t *testing.T) {
 			input:          &UpdateResourceLimitInput{Name: string(limits.ResourceLimitGroupTreeDepth), Value: 0},
 			willGetLimit:   true,
 			injectOldLimit: &models.ResourceLimit{Name: string(limits.ResourceLimitGroupTreeDepth), Value: 47},
-			injectNewLimit: &models.ResourceLimit{Name: string(limits.ResourceLimitGroupTreeDepth), Value: 0},
-			expectLimit:    &models.ResourceLimit{Name: string(limits.ResourceLimitGroupTreeDepth), Value: 0},
+			injectNewLimit: &models.ResourceLimit{Metadata: models.ResourceMetadata{ID: limitID}, Name: string(limits.ResourceLimitGroupTreeDepth), Value: 0},
+			expectLimit:    &models.ResourceLimit{Metadata: models.ResourceMetadata{ID: limitID}, Name: string(limits.ResourceLimitGroupTreeDepth), Value: 0},
+
+			expectPreviousValue: 47,
 		},
 		// There is no such thing as creating a new limit in the DB, because they are all pre-populated.
 		{
@@ -116,6 +127,8 @@ func TestUpdateResourceLimit(t *testing.T) {
 			injectOldLimit: testGoodLimit,
 			injectNewLimit: testUpdatedLimit,
 			expectLimit:    testUpdatedLimit,
+
+			expectPreviousValue: testGoodInput.Value,
 		},
 	}
 
@@ -140,6 +153,9 @@ func TestUpdateResourceLimit(t *testing.T) {
 			if (test.expectErrorCode == "") && (test.injectOldLimit != nil) {
 				// for the update existing limit case
 				mockResourceLimits.On("UpdateResourceLimit", mock.Anything, mock.Anything).Return(test.injectNewLimit, nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(func(ctx context.Context) (context.Context, error) { return ctx, nil })
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 			}
 
 			mockMaintenanceMonitor := maintenance.NewMockMonitor(t)
@@ -153,6 +169,7 @@ func TestUpdateResourceLimit(t *testing.T) {
 				ResourceLimits: mockResourceLimits,
 				Users:          mockUsers,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			var testCaller auth.Caller
 			switch test.callerType {
@@ -213,6 +230,18 @@ func TestUpdateResourceLimit(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectLimit, actualOutput)
+
+			if test.expectErrorCode != "" {
+				assert.Empty(t, rec.Actions())
+				return
+			}
+
+			require.Equal(t, []audit.Action{audit.ActionResourceLimitUpdate}, rec.Actions())
+			event := rec.Event(audit.ActionResourceLimitUpdate)
+			assert.Equal(t, []audit.Target{{Type: trn.TypeResourceLimit, ID: limitID}}, event.Targets)
+			assert.Equal(t, audit.ActorTypeUser, event.Actor.Type)
+			assert.JSONEq(t, fmt.Sprintf(`{"limit_name":%q,"value":%d,"previous":{"value":%d}}`,
+				test.expectLimit.Name, test.expectLimit.Value, test.expectPreviousValue), string(event.Details))
 		})
 	}
 }

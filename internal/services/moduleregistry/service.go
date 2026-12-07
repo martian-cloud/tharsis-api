@@ -25,7 +25,7 @@ import (
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/asynctask"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/registry"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
@@ -383,33 +383,15 @@ func (s *service) UpdateModule(ctx context.Context, module *models.TerraformModu
 		return nil, errors.Wrap(err, "failed to update module", errors.WithSpan(span))
 	}
 
-	groupPath := updatedModule.GetGroupPath()
-
-	activityEventInput := &activity.CreateActivityEventInput{
-		NamespacePath: &groupPath,
-		Action:        models.ActionUpdate,
-		TargetType:    models.TargetTerraformModule,
-		TargetID:      updatedModule.Metadata.ID,
-	}
-
-	if labelChanges != nil {
-		activityEventInput.Payload = &models.ActivityEventUpdateTerraformModulePayload{
-			LabelChanges: labelChanges,
-		}
-	}
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient, activityEventInput); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.TerraformModuleUpdate(currentModule, updatedModule, labelChanges)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Updated a module.",
-		"moduleID", updatedModule.Metadata.ID,
-		"moduleName", updatedModule.Name,
-	)
 	return updatedModule, nil
 }
 
@@ -590,15 +572,14 @@ func (s *service) CreateModuleAttestation(ctx context.Context, input *CreateModu
 		return nil, errors.Wrap(err, "limit check failed", errors.WithSpan(span))
 	}
 
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.TerraformModuleAttestationCreate(createdAttestation, module)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a module attestation.",
-		"moduleID", input.ModuleID,
-		"modulePath", module.GetResourcePath(),
-		"moduleAttestationID", createdAttestation.Metadata.ID,
-	)
 
 	return createdAttestation, nil
 }
@@ -623,15 +604,40 @@ func (s *service) UpdateModuleAttestation(ctx context.Context, attestation *mode
 		return nil, err
 	}
 
-	updatedAttestation, err := s.dbClient.TerraformModuleAttestations.UpdateModuleAttestation(ctx, attestation)
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer UpdateModuleAttestation: %v", txErr)
+		}
+	}()
+
+	// The caller passes the modified model, so the stored one is read to find the changed fields.
+	previous, err := s.dbClient.TerraformModuleAttestations.GetModuleAttestationByID(txContext, attestation.Metadata.ID)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get module attestation by ID", errors.WithSpan(span))
+	}
+	if previous == nil {
+		return nil, errors.New("module attestation with id %s not found", attestation.Metadata.ID,
+			errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+	}
+
+	updatedAttestation, err := s.dbClient.TerraformModuleAttestations.UpdateModuleAttestation(txContext, attestation)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to update module attestation", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Updated module attestation.",
-		"moduleTRN", module.Metadata.TRN,
-		"moduleAttestationID", attestation.Metadata.ID,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.TerraformModuleAttestationUpdate(previous, updatedAttestation, module)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return updatedAttestation, nil
 }
@@ -757,15 +763,28 @@ func (s *service) DeleteModuleAttestation(ctx context.Context, attestation *mode
 		return err
 	}
 
-	err = s.dbClient.TerraformModuleAttestations.DeleteModuleAttestation(ctx, attestation)
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer DeleteModuleAttestation: %v", txErr)
+		}
+	}()
+
+	if err = s.dbClient.TerraformModuleAttestations.DeleteModuleAttestation(txContext, attestation); err != nil {
 		return errors.Wrap(err, "failed to delete module attestation", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Deleted module attestation.",
-		"moduleTRN", module.Metadata.TRN,
-		"moduleAttestationID", attestation.Metadata.ID,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformModuleAttestationDelete(attestation, module)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return nil
 }
@@ -858,27 +877,14 @@ func (s *service) CreateModule(ctx context.Context, input *CreateModuleInput) (*
 		return nil, errors.Wrap(err, "limit check failed", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &group.FullPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetTerraformModule,
-			TargetID:      createdModule.Metadata.ID,
-			Payload: &models.ActivityEventCreateTerraformModulePayload{
-				Labels: createdModule.Labels,
-			},
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformModuleCreate(createdModule, group.FullPath)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Created a module.",
-		"moduleID", createdModule.Metadata.ID,
-		"moduleName", createdModule.Name,
-	)
 	return createdModule, nil
 }
 
@@ -913,31 +919,14 @@ func (s *service) DeleteModule(ctx context.Context, module *models.TerraformModu
 		return errors.Wrap(err, "failed to delete module", errors.WithSpan(span))
 	}
 
-	groupPath := module.GetGroupPath()
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    models.TargetGroup,
-			TargetID:      module.GroupID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				Name: module.Name,
-				ID:   module.Metadata.ID,
-				Type: string(models.TargetTerraformModule),
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformModuleDelete(module)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Deleted a module.",
-		"moduleID", module.Metadata.ID,
-		"moduleName", module.Name,
-	)
 	return nil
 }
 
@@ -960,6 +949,9 @@ func (s *service) GetModulesByIDs(ctx context.Context, ids []string) ([]models.T
 		return nil, errors.Wrap(err, "failed to get modules", errors.WithSpan(span))
 	}
 
+	// Private modules the caller can't view are left out rather than failing the whole request, so one inaccessible
+	// ID in a batch doesn't hide the rest. One check covering them all is tried first, and each private module is
+	// checked on its own only if that fails.
 	namespacePaths := []string{}
 	for _, module := range response.Modules {
 		if module.Private {
@@ -967,14 +959,33 @@ func (s *service) GetModulesByIDs(ctx context.Context, ids []string) ([]models.T
 		}
 	}
 
-	if len(namespacePaths) > 0 {
-		err = caller.RequireAccessToInheritableResource(ctx, types.TerraformModuleModelType, auth.WithNamespacePaths(namespacePaths))
-		if err != nil {
-			return nil, err
-		}
+	if len(namespacePaths) == 0 {
+		return response.Modules, nil
 	}
 
-	return response.Modules, nil
+	err = caller.RequireAccessToInheritableResource(ctx, types.TerraformModuleModelType, auth.WithNamespacePaths(namespacePaths))
+	if err == nil {
+		return response.Modules, nil
+	}
+	if code := errors.ErrorCode(err); code != errors.EForbidden && code != errors.ENotFound {
+		return nil, err
+	}
+
+	var modules []models.TerraformModule
+	for _, module := range response.Modules {
+		if module.Private {
+			err = caller.RequireAccessToInheritableResource(ctx, types.TerraformModuleModelType, auth.WithNamespacePath(module.GetGroupPath()))
+			if code := errors.ErrorCode(err); err != nil && code != errors.EForbidden && code != errors.ENotFound {
+				return nil, err
+			}
+			if err != nil {
+				continue
+			}
+		}
+		modules = append(modules, module)
+	}
+
+	return modules, nil
 }
 
 func (s *service) GetModuleConfigurationDetails(ctx context.Context, moduleVersion *models.TerraformModuleVersion, path string) (*ModuleConfigurationDetails, error) {
@@ -1148,15 +1159,28 @@ func (s *service) GetModuleVersionsByIDs(ctx context.Context, ids []string) ([]m
 		moduleIDList = append(moduleIDList, version.ModuleID)
 	}
 
-	// GetModulesByIDs performs the authorization checks to verify that the subject
-	// can view the requested modules
-	if len(moduleIDList) > 0 {
-		if _, err := s.GetModulesByIDs(ctx, moduleIDList); err != nil {
-			return nil, errors.Wrap(err, "failed to get modules by IDs", errors.WithSpan(span))
+	if len(moduleIDList) == 0 {
+		return response.ModuleVersions, nil
+	}
+
+	// GetModulesByIDs returns only the modules the caller can view, so the versions of any others are left out.
+	modules, err := s.GetModulesByIDs(ctx, moduleIDList)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get modules by IDs", errors.WithSpan(span))
+	}
+	viewable := map[string]bool{}
+	for _, module := range modules {
+		viewable[module.Metadata.ID] = true
+	}
+
+	versions := []models.TerraformModuleVersion{}
+	for _, version := range response.ModuleVersions {
+		if viewable[version.ModuleID] {
+			versions = append(versions, version)
 		}
 	}
 
-	return response.ModuleVersions, nil
+	return versions, nil
 }
 
 func (s *service) CreateModuleVersion(ctx context.Context, input *CreateModuleVersionInput) (*models.TerraformModuleVersion, error) {
@@ -1242,8 +1266,6 @@ func (s *service) CreateModuleVersion(ctx context.Context, input *CreateModuleVe
 		return nil, errors.Wrap(err, "failed to create module version", errors.WithSpan(span))
 	}
 
-	groupPath := module.GetGroupPath()
-
 	// Get the number of versions of this module to check whether we just violated the limit.
 	newVersions, err := s.dbClient.TerraformModuleVersions.GetModuleVersions(txContext, &db.GetModuleVersionsInput{
 		Filter: &db.TerraformModuleVersionFilter{
@@ -1262,24 +1284,13 @@ func (s *service) CreateModuleVersion(ctx context.Context, input *CreateModuleVe
 		return nil, errors.Wrap(err, "limit check failed", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetTerraformModuleVersion,
-			TargetID:      moduleVersion.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformModuleVersionCreate(moduleVersion, module)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a module version.",
-		"moduleID", input.ModuleID,
-		"moduleVersion", moduleVersion.SemanticVersion,
-	)
 
 	return moduleVersion, nil
 }
@@ -1361,6 +1372,10 @@ func (s *service) DeleteModuleVersion(ctx context.Context, moduleVersion *models
 		return errors.Wrap(err, "failed to delete module version", errors.WithSpan(span))
 	}
 
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformModuleVersionDelete(moduleVersion, module)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if newLatestVersion != nil {
 		s.logger.WithContextFields(ctx).Infof(
 			"Deleted latest module version, latest flag is being set to latest version %s for module %s",
@@ -1376,11 +1391,6 @@ func (s *service) DeleteModuleVersion(ctx context.Context, moduleVersion *models
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Deleted a module version.",
-		"moduleID", module.Metadata.ID,
-		"moduleVersion", moduleVersion.SemanticVersion,
-	)
 
 	return nil
 }
@@ -1414,9 +1424,10 @@ func (s *service) UploadModuleVersionPackage(ctx context.Context, moduleVersion 
 	}
 
 	checksum := sha256.New()
+	counter := &byteCounter{}
 
 	// Create Tee reader which will writer to the multi writer
-	teeReader := io.TeeReader(reader, checksum)
+	teeReader := io.TeeReader(reader, io.MultiWriter(checksum, counter))
 
 	// Upload before, and outside, the DB update so the slow write doesn't hold a transaction open.
 	retainFn, pkgKey, err := s.registryStore.UploadModulePackage(ctx, moduleVersion, module, teeReader)
@@ -1428,6 +1439,14 @@ func (s *service) UploadModuleVersionPackage(ctx context.Context, moduleVersion 
 	currentTime := time.Now()
 	moduleVersion.UploadStartedTimestamp = &currentTime
 	moduleVersion.Status = models.TerraformModuleVersionStatusUploadInProgress
+
+	// The checksum streamed with the upload, so a mismatch errors the version without recording an upload.
+	shaSum := hex.EncodeToString(checksum.Sum(nil))
+	checksumMatches := shaSum == moduleVersion.GetSHASumHex()
+	if !checksumMatches {
+		moduleVersion.Status = models.TerraformModuleVersionStatusErrored
+		moduleVersion.Error = fmt.Sprintf("Expected checksum of %s does not match received checksum %s", moduleVersion.GetSHASumHex(), shaSum)
+	}
 
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
@@ -1449,18 +1468,18 @@ func (s *service) UploadModuleVersionPackage(ctx context.Context, moduleVersion 
 		return errors.Wrap(err, "failed to link module package object store ref", errors.WithSpan(span))
 	}
 
+	if checksumMatches {
+		if err = audit.CreateAuditEvent(txContext, s.dbClient,
+			audit.TerraformModuleVersionUpload(updatedModuleVersion, module, checksum.Sum(nil), counter.n)); err != nil {
+			return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+		}
+	}
+
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infof("Uploaded module with sha checksum %s", hex.EncodeToString(checksum.Sum(nil)))
-
-	// Verify checksum matches expected checksum
-	shaSum := hex.EncodeToString(checksum.Sum(nil))
-	if shaSum != updatedModuleVersion.GetSHASumHex() {
-		if err = s.setModuleVersionError(ctx, moduleVersion.Metadata.ID, fmt.Sprintf("Expected checksum of %s does not match received checksum %s", updatedModuleVersion.GetSHASumHex(), shaSum)); err != nil {
-			s.logger.WithContextFields(ctx).Errorf("failed to set terraform module version status to errored %v", err)
-		}
+	if !checksumMatches {
 		return nil
 	}
 
@@ -1504,6 +1523,16 @@ func (s *service) GetModuleVersionPackageDownloadURL(ctx context.Context, module
 	}
 
 	return downloadURL, nil
+}
+
+// byteCounter counts the bytes written through it, to measure an upload as it streams.
+type byteCounter struct {
+	n int64
+}
+
+func (c *byteCounter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	return len(p), nil
 }
 
 func (s *service) getModuleByID(ctx context.Context, id string) (*models.TerraformModule, error) {

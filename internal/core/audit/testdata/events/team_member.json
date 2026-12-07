@@ -1,0 +1,29 @@
+{
+  "action": "team.member_add",
+  "actor": {
+    "auth": {
+      "method": "user_session",
+      "token_id": "6a1e3c52-9f0d-4b8e-a7c1-2d4f5e6a7b8c"
+    },
+    "id": "1f6b9a20-3c4d-4e5f-8a9b-0c1d2e3f4a5b",
+    "type": "user"
+  },
+  "details": {
+    "maintainer": true,
+    "user_id": "1f6b9a20-3c4d-4e5f-8a9b-0c1d2e3f0069"
+  },
+  "details_schema": "team_member",
+  "event_id": "019a5f3e-8c00-7d2a-9b1c-4e5f6a7b0028",
+  "occurred_at": "2026-11-09T12:00:00.000000Z",
+  "outcome": {
+    "result": "success"
+  },
+  "request_id": "req-1",
+  "schema_version": 1,
+  "targets": [
+    {
+      "id": "1f6b9a20-3c4d-4e5f-8a9b-0c1d2e3f00f0",
+      "type": "team"
+    }
+  ]
+}

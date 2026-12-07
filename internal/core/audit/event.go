@@ -3,6 +3,9 @@ package audit
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 // SchemaVersion is the version of the event envelope that new events are written with. It changes only for a
@@ -49,8 +52,9 @@ type Actor struct {
 	// TRNSnapshot is the TRN of a service account, job or VCS provider at the time of the event, so a deleted,
 	// renamed or moved principal stays identifiable. It is absent for users, whose TRN names their username, and
 	// for actors without a record.
-	TRNSnapshot string    `json:"trn_snapshot,omitempty"`
-	Auth        ActorAuth `json:"auth"`
+	TRNSnapshot string `json:"trn_snapshot,omitempty"`
+	// Auth is absent for the system actor, which runs inside the API and has no credential.
+	Auth ActorAuth `json:"auth,omitzero"`
 }
 
 // ActorAuth describes how the actor authenticated.
@@ -64,8 +68,9 @@ type ActorAuth struct {
 
 // Target is a resource the action affected. The first target is the primary one.
 type Target struct {
-	Type TargetType `json:"type"`
-	ID   string     `json:"id"`
+	// Type is the resource's TRN type, one of the event schema's target types.
+	Type trn.Type `json:"type"`
+	ID   string   `json:"id"`
 	// Name is the resource's tenant-chosen name at the time of the event, for resources that have one, so a
 	// deleted resource stays identifiable.
 	Name string `json:"name,omitempty"`
@@ -101,15 +106,15 @@ const (
 	ActorTypeSystem            ActorType = "system"
 )
 
+// ActorTypes returns every actor type the catalog records.
+func ActorTypes() []ActorType {
+	return []ActorType{ActorTypeUser, ActorTypeServiceAccount, ActorTypeJob, ActorTypeVCSProvider, ActorTypeSCIM,
+		ActorTypeFederatedRegistry, ActorTypeSystem}
+}
+
 // IsValid reports whether the actor type is one the catalog records.
 func (a ActorType) IsValid() bool {
-	switch a {
-	case ActorTypeUser, ActorTypeServiceAccount, ActorTypeJob, ActorTypeVCSProvider, ActorTypeSCIM,
-		ActorTypeFederatedRegistry, ActorTypeSystem:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(ActorTypes(), a)
 }
 
 // AuthMethod is how an actor authenticated.
@@ -124,23 +129,10 @@ const (
 	AuthMethodSCIMToken              AuthMethod = "scim_token"
 	AuthMethodVCSLinkToken           AuthMethod = "vcs_link_token"
 	AuthMethodFederatedRegistryToken AuthMethod = "federated_registry_token"
-	AuthMethodInternal               AuthMethod = "internal"
 	// AuthMethodOIDCToken is a service account login with a federated OIDC token its trust policy accepts.
 	AuthMethodOIDCToken AuthMethod = "oidc_token"
 	// AuthMethodClientSecret is a service account login with its client credentials.
 	AuthMethodClientSecret AuthMethod = "client_secret"
-)
-
-// TargetType is the type of a target resource. The event schema lists every type in the catalog; constants are
-// defined as actions start using them.
-type TargetType string
-
-// TargetType values.
-const (
-	TargetTypeAuditLog            TargetType = "audit_log"
-	TargetTypeNamespaceMembership TargetType = "namespace_membership"
-	TargetTypeServiceAccount      TargetType = "service_account"
-	TargetTypeUser                TargetType = "user"
 )
 
 // OutcomeResult is whether the action happened.
@@ -153,9 +145,14 @@ const (
 	OutcomeResultDenied  OutcomeResult = "denied"
 )
 
+// OutcomeResults returns every outcome result the catalog records.
+func OutcomeResults() []OutcomeResult {
+	return []OutcomeResult{OutcomeResultSuccess, OutcomeResultFailure, OutcomeResultDenied}
+}
+
 // IsValid reports whether the result is one the catalog records.
 func (o OutcomeResult) IsValid() bool {
-	return o == OutcomeResultSuccess || o == OutcomeResultFailure || o == OutcomeResultDenied
+	return slices.Contains(OutcomeResults(), o)
 }
 
 // ParseEvent parses an event's stored canonical bytes.

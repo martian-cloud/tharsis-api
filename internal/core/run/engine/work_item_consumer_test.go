@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/commands"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -258,8 +259,11 @@ func TestHandleDiscardStalePlannedRunsForWorkspace_DiscardsPlanned(t *testing.T)
 	})).Return(runsResult(planned), nil)
 
 	mockProcessor := NewMockCmdProcessor(t)
-	// Each planned run is discarded with the activity event suppressed (system-initiated).
-	mockProcessor.On("ProcessCommand", mock.Anything, mock.MatchedBy(func(cmd interface{}) bool {
+	// Each planned run is discarded as the system.
+	mockProcessor.On("ProcessCommand", mock.MatchedBy(func(ctx context.Context) bool {
+		_, ok := auth.GetCaller(ctx).(*auth.SystemCaller)
+		return ok
+	}), mock.MatchedBy(func(cmd interface{}) bool {
 		_, ok := cmd.(*commands.DiscardRun)
 		return ok
 	})).Return(nil).Once()

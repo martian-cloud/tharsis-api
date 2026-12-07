@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<1da12ffadc661d848ff346f6024334b4>>
+ * @generated SignedSource<<6057c8fb3edae0facfc619690623974c>>
  * @lightSyntaxTransform
  */
 
@@ -12,21 +12,10 @@ export type AuditEventOutcomeResult = "DENIED" | "FAILURE" | "SUCCESS" | "%futur
 import { FragmentRefs } from "relay-runtime";
 export type AuditEventTargetHistoryEntryFragment_event$data = {
   readonly action: string;
-  readonly actor: {
-    readonly " $fragmentSpreads": FragmentRefs<"AuditEventActorFragment_actor">;
-  };
-  readonly canonicalJson: string;
-  readonly details: {
-    readonly " $fragmentSpreads": FragmentRefs<"AuditEventDetailsFragment_details">;
-  } | null | undefined;
   readonly occurredAt: any;
   readonly outcome: {
     readonly result: AuditEventOutcomeResult;
   };
-  readonly targets: ReadonlyArray<{
-    readonly groupPath: string | null | undefined;
-    readonly name: string | null | undefined;
-  }>;
   readonly " $fragmentType": "AuditEventTargetHistoryEntryFragment_event";
 };
 export type AuditEventTargetHistoryEntryFragment_event$key = {
@@ -57,13 +46,6 @@ const node: ReaderFragment = {
     {
       "alias": null,
       "args": null,
-      "kind": "ScalarField",
-      "name": "canonicalJson",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
       "concreteType": "AuditEventOutcome",
       "kind": "LinkedField",
       "name": "outcome",
@@ -78,69 +60,12 @@ const node: ReaderFragment = {
         }
       ],
       "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "concreteType": "AuditEventTarget",
-      "kind": "LinkedField",
-      "name": "targets",
-      "plural": true,
-      "selections": [
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
-          "name": "name",
-          "storageKey": null
-        },
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
-          "name": "groupPath",
-          "storageKey": null
-        }
-      ],
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "concreteType": null,
-      "kind": "LinkedField",
-      "name": "actor",
-      "plural": false,
-      "selections": [
-        {
-          "args": null,
-          "kind": "FragmentSpread",
-          "name": "AuditEventActorFragment_actor"
-        }
-      ],
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "concreteType": null,
-      "kind": "LinkedField",
-      "name": "details",
-      "plural": false,
-      "selections": [
-        {
-          "args": null,
-          "kind": "FragmentSpread",
-          "name": "AuditEventDetailsFragment_details"
-        }
-      ],
-      "storageKey": null
     }
   ],
   "type": "AuditEvent",
   "abstractKey": null
 };
 
-(node as any).hash = "ff80bfec7269d5b9f5d5d1dfa084f247";
+(node as any).hash = "38d36561d8532f58cff868d1e7ef2501";
 
 export default node;

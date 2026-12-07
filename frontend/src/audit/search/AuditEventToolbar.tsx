@@ -3,9 +3,10 @@ import { AdapterMoment } from '@mui/x-date-pickers/AdapterMoment';
 import { DateTimePicker } from '@mui/x-date-pickers/DateTimePicker';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import moment, { Moment } from 'moment';
-import { ReactNode, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AuditEventFilterState, TIME_WINDOWS, TimeWindow } from './AuditEventFilters';
 import AuditEventSearchBar from './AuditEventSearchBar';
+import { SearchContext } from './auditEventSearchFields';
 
 interface Props {
     value: AuditEventFilterState
@@ -17,10 +18,10 @@ interface Props {
 interface ToolbarProps extends Props {
     // actorGroupPath is the group whose service accounts the search bar's actor filter finds.
     actorGroupPath: string | null
-    // descendantsLabel, when set, offers to leave out the namespace's descendants.
-    descendantsLabel?: string
-    // namespacePicker is a control for choosing the namespace, for views that can narrow by namespace.
-    namespacePicker?: ReactNode
+    // context is what the search bar offers.
+    context: SearchContext
+    // linkErrors say why filters in the URL weren't used.
+    linkErrors: string[]
 }
 
 function CustomRange({ value, onChange, maxDays }: Props) {
@@ -68,16 +69,20 @@ function CustomRange({ value, onChange, maxDays }: Props) {
     );
 }
 
-// AuditEventToolbar is the row above the timeline: the search bar, which sets every filter, the namespace for
-// views that can choose one, and the time range.
-function AuditEventToolbar({ value, onChange, maxDays, actorGroupPath, descendantsLabel, namespacePicker }: ToolbarProps) {
+// AuditEventToolbar is the row above the timeline: the search bar, which sets every filter, and the time range.
+function AuditEventToolbar({ value, onChange, maxDays, actorGroupPath, context, linkErrors }: ToolbarProps) {
     const windows = TIME_WINDOWS.filter(w => w.days <= maxDays);
 
     return (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
             <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.25, alignItems: "flex-start" }}>
-                <AuditEventSearchBar value={value} onChange={onChange} actorGroupPath={actorGroupPath} descendantsLabel={descendantsLabel} />
-                {namespacePicker && <Box sx={{ width: 240 }}>{namespacePicker}</Box>}
+                <AuditEventSearchBar
+                    value={value}
+                    onChange={onChange}
+                    actorGroupPath={actorGroupPath}
+                    context={context}
+                    linkErrors={linkErrors}
+                />
                 <TextField
                     select
                     size="small"

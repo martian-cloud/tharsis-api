@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 // The event catalog for schema version 1: the envelope schema, and the details schemas the actions name. These
@@ -21,6 +23,8 @@ type catalogSchemas struct {
 	envelope *jsonschema.Resolved
 	// details holds one resolved schema per $defs entry of details.json, by name.
 	details map[string]*jsonschema.Resolved
+	// targetTypes are the TRN types the envelope allows a target to have.
+	targetTypes []trn.Type
 }
 
 // schemas is the catalog that CreateAuditEvent validates every event against. It is loaded at init, so a
@@ -69,7 +73,25 @@ func loadCatalogSchemas() (*catalogSchemas, error) {
 		resolvedDetails[name] = resolved
 	}
 
-	return &catalogSchemas{envelope: resolvedEnvelope, details: resolvedDetails}, nil
+	targetTypeDef, ok := envelope.Defs["target_type"]
+	if !ok || len(targetTypeDef.Enum) == 0 {
+		return nil, fmt.Errorf("event.json has no target_type enum")
+	}
+	targetTypes := make([]trn.Type, 0, len(targetTypeDef.Enum))
+	for _, value := range targetTypeDef.Enum {
+		name, isString := value.(string)
+		if !isString {
+			return nil, fmt.Errorf("event.json has a target type that isn't a string: %v", value)
+		}
+		targetTypes = append(targetTypes, trn.Type(name))
+	}
+
+	return &catalogSchemas{envelope: resolvedEnvelope, details: resolvedDetails, targetTypes: targetTypes}, nil
+}
+
+// TargetTypes returns the TRN types an event's targets can have.
+func TargetTypes() []trn.Type {
+	return slices.Clone(schemas.targetTypes)
 }
 
 func readSchema(path string) (*jsonschema.Schema, error) {

@@ -5,7 +5,9 @@ import (
 	"time"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 // CheckpointInterval is the shortest time between two checkpoints of one log. A log is integrated only once its
@@ -28,18 +30,43 @@ func OpenRootLog(ctx context.Context, dbClient *db.Client, rootGroupID string) e
 	return nil
 }
 
-// CloseRootLog closes a root group's open log. It runs in the transaction that deletes the root or moves it
-// under another group. Events already in flight for the root are still sequenced into the closed log.
-//
-// TODO(audit part 2+): write log.closed (reason tenant_deleted or root_demoted) to the closed log here, and
-// group.delete to the system log for a deleted root.
-func CloseRootLog(ctx context.Context, dbClient *db.Client, rootGroupID string) error {
+// CloseRootLog closes a root group's open log, after writing audit_log.closed so the log explains its own ending.
+// Call it in the root's delete or demotion transaction; migrationID is set only for root_demoted.
+func CloseRootLog(
+	ctx context.Context,
+	dbClient *db.Client,
+	root *models.Group,
+	reason LogClosedReason,
+	migrationID string,
+) (*models.AuditLog, error) {
 	ctx, span := tracer.Start(ctx, "audit.CloseRootLog")
 	defer span.End()
 
-	if err := dbClient.AuditLogs.CloseAuditLog(ctx, rootGroupID); err != nil {
-		return errors.Wrap(err, "failed to close audit log for root group", errors.WithSpan(span))
+	if root.ParentID != "" {
+		return nil, errors.New("group %s is not a root group", root.Metadata.ID, errors.WithSpan(span))
 	}
 
-	return nil
+	log, err := dbClient.AuditLogs.GetAuditLogForRoot(ctx, &root.Metadata.ID)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get audit log for root group", errors.WithSpan(span))
+	}
+
+	if log == nil || log.ClosedAt != nil {
+		return nil, errors.New("root group %s has no open audit log", root.Metadata.ID, errors.WithSpan(span))
+	}
+
+	if err = CreateAuditEvent(ctx, dbClient, &CreateAuditEventInput{
+		action:        ActionAuditLogClosed,
+		namespacePath: root.FullPath,
+		targets:       []Target{{Type: trn.TypeAuditLog, ID: log.Metadata.ID}},
+		details:       &LogClosedDetails{Reason: reason, MigrationID: migrationID},
+	}); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = dbClient.AuditLogs.CloseAuditLog(ctx, root.Metadata.ID); err != nil {
+		return nil, errors.Wrap(err, "failed to close audit log for root group", errors.WithSpan(span))
+	}
+
+	return log, nil
 }

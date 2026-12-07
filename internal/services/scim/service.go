@@ -12,6 +12,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/apikey"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -269,15 +270,14 @@ func (s *service) CreateSCIMToken(ctx context.Context, input *CreateSCIMTokenInp
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to create token", errors.WithSpan(span))
 	}
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.SCIMTokenCreate(createdToken)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a new SCIM token.",
-		"tokenID", createdToken.Metadata.ID,
-		"idpIssuerURL", createdToken.IDPIssuerURL,
-		"expiresAt", createdToken.ExpiresAt,
-	)
 
 	return &CreateSCIMTokenOutput{PlaintextToken: key, SCIMToken: createdToken}, nil
 }
@@ -422,13 +422,13 @@ func (s *service) CreateSCIMUser(ctx context.Context, input *CreateSCIMUserInput
 		return nil, errors.Wrap(err, "failed to create external identity for new user", errors.WithSpan(span))
 	}
 
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.UserCreate(createdUser, audit.UserCreateSourceSCIM)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a SCIM user.",
-		"userID", createdUser.Metadata.ID,
-	)
 
 	return createdUser, nil
 }
@@ -456,22 +456,44 @@ func (s *service) adoptSCIMUser(ctx context.Context, user *models.User, input *C
 			errors.WithErrorCode(errors.EConflict))
 	}
 
+	previous := *user
+
 	user.Active = input.Active
 	user.SCIMExternalID = input.SCIMExternalID
 	user.SCIMIDPIssuerURL = issuer
 	user.Email = strings.ToLower(input.Email)
 	// Don't update username - it should never change
 
-	adoptedUser, err := s.dbClient.Users.UpdateUser(ctx, user)
+	return s.updateSCIMUser(ctx, &previous, user)
+}
+
+// updateSCIMUser updates a user and records the update, from previous, in one transaction.
+func (s *service) updateSCIMUser(ctx context.Context, previous, user *models.User) (*models.User, error) {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction")
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for SCIM user update: %v", txErr)
+		}
+	}()
+
+	updatedUser, err := s.dbClient.Users.UpdateUser(txContext, user)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to update user")
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Adopted an existing user as a SCIM user.",
-		"userID", adoptedUser.Metadata.ID,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.UserUpdate(previous, updatedUser)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event")
+	}
 
-	return adoptedUser, nil
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction")
+	}
+
+	return updatedUser, nil
 }
 
 func (s *service) UpdateSCIMUser(ctx context.Context, input *UpdateResourceInput) (*models.User, error) {
@@ -506,6 +528,8 @@ func (s *service) UpdateSCIMUser(ctx context.Context, input *UpdateResourceInput
 			errors.WithErrorCode(errors.ENotFound))
 	}
 
+	previous := *user
+
 	// Process the operations to update user fields. Login identities are never linked or unlinked here,
 	// since the SCIM caller chooses the externalId value.
 	updatedUser, err := s.processSCIMUserOperations(input.Operations, user)
@@ -513,14 +537,10 @@ func (s *service) UpdateSCIMUser(ctx context.Context, input *UpdateResourceInput
 		return nil, errors.Wrap(err, "failed to process SCIM user operations", errors.WithSpan(span))
 	}
 
-	updatedUser, err = s.dbClient.Users.UpdateUser(ctx, updatedUser)
+	updatedUser, err = s.updateSCIMUser(ctx, &previous, updatedUser)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to update user", errors.WithSpan(span))
+		return nil, errors.Wrap(err, "failed to update SCIM user", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Updated a SCIM user.",
-		"userID", updatedUser.Metadata.ID,
-	)
 
 	return updatedUser, nil
 }
@@ -557,13 +577,28 @@ func (s *service) DeleteSCIMUser(ctx context.Context, input *DeleteSCIMResourceI
 			errors.WithErrorCode(errors.ENotFound))
 	}
 
-	if err := s.dbClient.Users.DeleteUser(ctx, user); err != nil {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for DeleteSCIMUser: %v", txErr)
+		}
+	}()
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.UserDelete(user)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Users.DeleteUser(txContext, user); err != nil {
 		return errors.Wrap(err, "failed to delete user", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Deleted a SCIM user.",
-		"userID", user.Metadata.ID,
-	)
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return nil
 }
@@ -643,8 +678,6 @@ func (s *service) CreateSCIMGroup(ctx context.Context, input *CreateSCIMGroupInp
 		return nil, errors.Wrap(err, "failed to get team by TRN", errors.WithSpan(span))
 	}
 
-	var createdTeam *models.Team
-
 	// Never adopt a team this IDP doesn't manage. A manually managed team may already hold namespace
 	// memberships that the SCIM caller would gain control of, and another IDP's team belongs to its SCIM client.
 	if existingTeam != nil && !scimCaller.Manages(existingTeam.SCIMIDPIssuerURL) {
@@ -653,32 +686,53 @@ func (s *service) CreateSCIMGroup(ctx context.Context, input *CreateSCIMGroupInp
 			errors.WithErrorCode(errors.EConflict))
 	}
 
-	// Team is already managed by this IDP's SCIM client, so update it.
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for CreateSCIMGroup: %v", txErr)
+		}
+	}()
+
+	var (
+		createdTeam *models.Team
+		event       *audit.CreateAuditEventInput
+	)
+
 	if existingTeam != nil {
+		// Team is already managed by this IDP's SCIM client, so update it.
+		previous := *existingTeam
 		existingTeam.SCIMExternalID = input.SCIMExternalID
-		createdTeam, err = s.dbClient.Teams.UpdateTeam(ctx, existingTeam)
+		createdTeam, err = s.dbClient.Teams.UpdateTeam(txContext, existingTeam)
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to update team", errors.WithSpan(span))
 		}
-	}
-
-	// No such Team, so create it.
-	if existingTeam == nil {
+		event = audit.TeamUpdate(&previous, createdTeam)
+	} else {
+		// No such Team, so create it.
 		newTeam := &models.Team{
 			Name:             input.Name,
 			SCIMExternalID:   input.SCIMExternalID,
 			SCIMIDPIssuerURL: issuer,
 		}
 
-		createdTeam, err = s.dbClient.Teams.CreateTeam(ctx, newTeam)
+		createdTeam, err = s.dbClient.Teams.CreateTeam(txContext, newTeam)
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to create team", errors.WithSpan(span))
 		}
+		event = audit.TeamCreate(createdTeam)
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Created a SCIM group.",
-		"teamID", createdTeam.Metadata.ID,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, event); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return createdTeam, nil
 }
@@ -720,10 +774,6 @@ func (s *service) UpdateSCIMGroup(ctx context.Context, input *UpdateResourceInpu
 		return nil, errors.Wrap(err, "failes to process SCIM group operations", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Updated a SCIM group.",
-		"teamID", updatedTeam.Metadata.ID,
-	)
-
 	return updatedTeam, nil
 }
 
@@ -759,13 +809,28 @@ func (s *service) DeleteSCIMGroup(ctx context.Context, input *DeleteSCIMResource
 			errors.WithErrorCode(errors.ENotFound))
 	}
 
-	if err := s.dbClient.Teams.DeleteTeam(ctx, team); err != nil {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for DeleteSCIMGroup: %v", txErr)
+		}
+	}()
+
+	if err = s.dbClient.Teams.DeleteTeam(txContext, team); err != nil {
 		return errors.Wrap(err, "failed to delete team", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Deleted a SCIM group.",
-		"teamID", team.Metadata.ID,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TeamDelete(team)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return nil
 }
@@ -856,6 +921,9 @@ func (s *service) processSCIMGroupOperations(ctx context.Context, ops []Operatio
 		}
 	}()
 
+	previous := *team
+	teamUpdated := false
+
 	// Update group fields based on requested attribute name.
 	for _, operation := range ops {
 		switch operation.Path {
@@ -869,6 +937,7 @@ func (s *service) processSCIMGroupOperations(ctx context.Context, ops []Operatio
 			if err != nil {
 				return nil, err
 			}
+			teamUpdated = true
 
 		case "externalId":
 			externalID, ok := operation.Value.(string)
@@ -880,12 +949,20 @@ func (s *service) processSCIMGroupOperations(ctx context.Context, ops []Operatio
 			if err != nil {
 				return nil, err
 			}
+			teamUpdated = true
 		case "members":
 			op := operation
 			err := s.processSCIMGroupMemberOperation(txContext, &op, team)
 			if err != nil {
 				return nil, err
 			}
+		}
+	}
+
+	// One update event covers every field the operations changed; member changes record their own events.
+	if teamUpdated {
+		if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TeamUpdate(&previous, team)); err != nil {
+			return nil, errors.Wrap(err, "failed to create audit event")
 		}
 	}
 
@@ -902,7 +979,7 @@ func (s *service) processSCIMGroupMemberOperation(ctx context.Context, operation
 	// A nil operation value with a "remove" as OP
 	// means remove ALL team members from the target team.
 	if operation.Value == nil && operation.OP.Equal(removeOPType) {
-		return s.removeAllSCIMGroupMembers(ctx, team.Metadata.ID)
+		return s.removeAllSCIMGroupMembers(ctx, team)
 	}
 
 	return s.addRemoveSCIMGroupMember(ctx, operation, team)
@@ -937,12 +1014,16 @@ func (s *service) addRemoveSCIMGroupMember(ctx context.Context, operation *Opera
 				errors.WithErrorCode(errors.ENotFound))
 		}
 
-		_, err := s.dbClient.TeamMembers.AddUserToTeam(ctx, &models.TeamMember{
+		addedMember, err := s.dbClient.TeamMembers.AddUserToTeam(ctx, &models.TeamMember{
 			UserID: user.Metadata.ID,
 			TeamID: team.Metadata.ID,
 		})
 		if err != nil {
 			return err
+		}
+
+		if err = audit.CreateAuditEvent(ctx, s.dbClient, audit.TeamMemberAdd(team, addedMember)); err != nil {
+			return errors.Wrap(err, "failed to create audit event")
 		}
 	}
 
@@ -967,6 +1048,10 @@ func (s *service) addRemoveSCIMGroupMember(ctx context.Context, operation *Opera
 		if err = s.dbClient.TeamMembers.RemoveUserFromTeam(ctx, teamMember); err != nil {
 			return err
 		}
+
+		if err = audit.CreateAuditEvent(ctx, s.dbClient, audit.TeamMemberRemove(team, teamMember)); err != nil {
+			return errors.Wrap(err, "failed to create audit event")
+		}
 	}
 
 	return nil
@@ -974,10 +1059,10 @@ func (s *service) addRemoveSCIMGroupMember(ctx context.Context, operation *Opera
 
 // removeAllSCIMGroupMembers is a helper function to remove all group (team) members
 // from a group (team).
-func (s *service) removeAllSCIMGroupMembers(ctx context.Context, teamID string) error {
+func (s *service) removeAllSCIMGroupMembers(ctx context.Context, team *models.Team) error {
 	input := &db.GetTeamMembersInput{
 		Filter: &db.TeamMemberFilter{
-			TeamIDs: []string{teamID},
+			TeamIDs: []string{team.Metadata.ID},
 		},
 	}
 	result, err := s.dbClient.TeamMembers.GetTeamMembers(ctx, input)
@@ -990,6 +1075,10 @@ func (s *service) removeAllSCIMGroupMembers(ctx context.Context, teamID string) 
 		memberCopy := member
 		if err := s.dbClient.TeamMembers.RemoveUserFromTeam(ctx, &memberCopy); err != nil {
 			return err
+		}
+
+		if err := audit.CreateAuditEvent(ctx, s.dbClient, audit.TeamMemberRemove(team, &memberCopy)); err != nil {
+			return errors.Wrap(err, "failed to create audit event")
 		}
 	}
 
@@ -1130,11 +1219,17 @@ func parseSCIMGroupMemberID(operation *Operation) (string, error) {
 	return gid.FromGlobalID(userID), nil
 }
 
-// validateSCIMExternalID returns an error if a SCIM external ID is empty. A user or team managed by SCIM
-// always has one, which keeps its external ID and IDP issuer set together.
+// maxSCIMExternalIDLength caps the IdP-assigned external ID, which is free text.
+const maxSCIMExternalIDLength = 255
+
+// validateSCIMExternalID returns an error if a SCIM external ID is empty or too long. A user or team managed
+// by SCIM always has one, which keeps its external ID and IDP issuer set together.
 func validateSCIMExternalID(externalID string) error {
 	if externalID == "" {
 		return errors.New("SCIM externalId must not be empty", errors.WithErrorCode(errors.EInvalid))
+	}
+	if len(externalID) > maxSCIMExternalIDLength {
+		return errors.New("SCIM externalId must be at most %d characters", maxSCIMExternalIDLength, errors.WithErrorCode(errors.EInvalid))
 	}
 	return nil
 }

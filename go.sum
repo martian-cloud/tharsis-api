@@ -664,8 +664,8 @@ gitlab.com/infor-cloud/martian-cloud/tharsis/go-limiter v0.0.0-20230411193226-32
 gitlab.com/infor-cloud/martian-cloud/tharsis/go-limiter v0.0.0-20230411193226-3247984d5abc/go.mod h1:x1aPLfLHokaered5iuPhqhf1aaHQUqhH/BxL+Xgi9I0=
 gitlab.com/infor-cloud/martian-cloud/tharsis/go-redisstore v0.0.0-20230411194747-eb2ce440abb8 h1:Yz4g//NceLfvpLeGt8UeF+8qFeRAONckzc+l/M1K0U8=
 gitlab.com/infor-cloud/martian-cloud/tharsis/go-redisstore v0.0.0-20230411194747-eb2ce440abb8/go.mod h1:mMYcru0pfzczcqWk3fo9T4vlucHvOqt6Xb8WGPyJmzM=
-gitlab.com/infor-cloud/martian-cloud/tharsis/graphql-query-complexity v0.7.0 h1:yqDo7hCE6QVa5IkReDAZiyC4RvngcM1SLbDx/SS1Xuw=
-gitlab.com/infor-cloud/martian-cloud/tharsis/graphql-query-complexity v0.7.0/go.mod h1:mWWRhw5UDW0feMsBMtzKJl24sb486d4wJr7Va7xgc/8=
+gitlab.com/infor-cloud/martian-cloud/tharsis/graphql-query-complexity v0.8.0 h1:M14L10xUxCGw1m4f9J/Jesp8O22PUjR1dGmZ7Ygeuno=
+gitlab.com/infor-cloud/martian-cloud/tharsis/graphql-query-complexity v0.8.0/go.mod h1:mWWRhw5UDW0feMsBMtzKJl24sb486d4wJr7Va7xgc/8=
 go.etcd.io/bbolt v1.4.3 h1:dEadXpI6G79deX5prL3QRNP6JB8UxVkqo4UPnHaNXJo=
 go.etcd.io/bbolt v1.4.3/go.mod h1:tKQlpPaYCVFctUIgFKFnAlvbmB3tpy1vkTnDWohtc0E=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=

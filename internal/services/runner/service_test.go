@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/events"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
@@ -200,6 +202,8 @@ func TestGetRunnersByIDs(t *testing.T) {
 		name          string
 		authError     error
 		expectErrCode errors.CodeType
+		// expectHidden is set when the caller can't view the runner, which is left out.
+		expectHidden bool
 	}{
 		{
 			name: "all users can get a shared runner",
@@ -235,8 +239,22 @@ func TestGetRunnersByIDs(t *testing.T) {
 				Name:    "test-runner",
 				Type:    models.GroupRunnerType,
 			},
-			authError:     errors.New("Unauthorized", errors.WithErrorCode(errors.EForbidden)),
-			expectErrCode: errors.EForbidden,
+			authError:    errors.New("Unauthorized", errors.WithErrorCode(errors.EForbidden)),
+			expectHidden: true,
+		},
+		{
+			name: "an authorization failure other than forbidden fails the request",
+			expectRunner: &models.Runner{
+				Metadata: models.ResourceMetadata{
+					ID:  runnerID,
+					TRN: trn.TypeRun.Build("some-group/test-runner"),
+				},
+				GroupID: &groupID,
+				Name:    "test-runner",
+				Type:    models.GroupRunnerType,
+			},
+			authError:     errors.New("failed", errors.WithErrorCode(errors.EInternal)),
+			expectErrCode: errors.EInternal,
 		},
 		{
 			name: "runner not found",
@@ -290,7 +308,7 @@ func TestGetRunnersByIDs(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if test.expectRunner != nil {
+			if test.expectRunner != nil && !test.expectHidden {
 				assert.Equal(t, 1, len(runners))
 				assert.Equal(t, test.expectRunner, &runners[0])
 			} else {
@@ -451,7 +469,7 @@ func TestGetRunners(t *testing.T) {
 }
 
 func TestCreateRunner(t *testing.T) {
-	groupID := "group123"
+	groupID := "0193a1b2-0000-7000-8000-000000000201"
 
 	// Test cases
 	tests := []struct {
@@ -476,7 +494,7 @@ func TestCreateRunner(t *testing.T) {
 			},
 			expectCreatedRunner: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("group-1/test-runner"),
 				},
 				Type:            models.GroupRunnerType,
@@ -518,7 +536,7 @@ func TestCreateRunner(t *testing.T) {
 			},
 			expectCreatedRunner: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("group-1/test-runner"),
 				},
 				Type:      models.GroupRunnerType,
@@ -551,7 +569,7 @@ func TestCreateRunner(t *testing.T) {
 			mockResourceLimits := db.NewMockResourceLimits(t)
 
 			if test.authError == nil {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil).Maybe()
+				mockTransactions.On("BeginTx", mock.Anything).Return(runnerTestUserContext(ctx), nil).Maybe()
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 				if !test.exceedsLimit {
 					mockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
@@ -569,6 +587,7 @@ func TestCreateRunner(t *testing.T) {
 				Runners:        mockRunners,
 				ResourceLimits: mockResourceLimits,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			// Called inside transaction to check resource limits.
 			if test.limit > 0 {
@@ -601,6 +620,7 @@ func TestCreateRunner(t *testing.T) {
 			runner, err := service.CreateRunner(auth.WithCaller(ctx, &mockCaller), &test.input)
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -609,12 +629,23 @@ func TestCreateRunner(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectCreatedRunner, runner)
+
+			event := rec.Event(audit.ActionRunnerCreate)
+			require.NotNil(t, event)
+			assert.JSONEq(t, `{"type":"group"}`, string(event.Details))
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionCreate, activityEvents[0].Action)
+			assert.Equal(t, models.TargetRunner, activityEvents[0].TargetType)
+			assert.Equal(t, runnerTestRunnerID, activityEvents[0].TargetID)
+			assert.Equal(t, "group-1", *activityEvents[0].NamespacePath)
 		})
 	}
 }
 
 func TestUpdateRunner(t *testing.T) {
-	groupID := "group123"
+	groupID := "0193a1b2-0000-7000-8000-000000000201"
 
 	// Test cases
 	tests := []struct {
@@ -627,7 +658,7 @@ func TestUpdateRunner(t *testing.T) {
 			name: "update runner",
 			input: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("group123/test-runner"),
 				},
 				Type:            models.GroupRunnerType,
@@ -643,7 +674,7 @@ func TestUpdateRunner(t *testing.T) {
 			name: "job limit cannot be negative",
 			input: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("group123/test-runner"),
 				},
 				Type:            models.GroupRunnerType,
@@ -658,7 +689,7 @@ func TestUpdateRunner(t *testing.T) {
 			name: "subject does not have owner role",
 			input: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("group123/test-runner"),
 				},
 				Type:            models.GroupRunnerType,
@@ -688,7 +719,13 @@ func TestUpdateRunner(t *testing.T) {
 			mockRunners := db.NewMockRunners(t)
 
 			if test.authError == nil && test.expectErrCode == "" {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+				// The stored runner the update is compared with.
+				previous := *test.input
+				previous.Description = "previous description"
+				previous.JobLimit = 1
+				mockRunners.On("GetRunnerByID", mock.Anything, test.input.Metadata.ID).Return(&previous, nil)
+
+				mockTransactions.On("BeginTx", mock.Anything).Return(runnerTestUserContext(ctx), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -700,6 +737,7 @@ func TestUpdateRunner(t *testing.T) {
 				Transactions: mockTransactions,
 				Runners:      mockRunners,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -708,6 +746,7 @@ func TestUpdateRunner(t *testing.T) {
 			runner, err := service.UpdateRunner(auth.WithCaller(ctx, &mockCaller), test.input)
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -716,12 +755,23 @@ func TestUpdateRunner(t *testing.T) {
 			}
 
 			assert.Equal(t, test.input, runner)
+
+			event := rec.Event(audit.ActionRunnerUpdate)
+			require.NotNil(t, event)
+			assert.JSONEq(t, `{"changed_fields":["description","job_limit"]}`, string(event.Details))
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionUpdate, activityEvents[0].Action)
+			assert.Equal(t, models.TargetRunner, activityEvents[0].TargetType)
+			assert.Equal(t, runnerTestRunnerID, activityEvents[0].TargetID)
+			assert.Equal(t, "group123", *activityEvents[0].NamespacePath)
 		})
 	}
 }
 
 func TestDeleteRunner(t *testing.T) {
-	groupID := "group123"
+	groupID := "0193a1b2-0000-7000-8000-000000000201"
 
 	// Test cases
 	tests := []struct {
@@ -734,7 +784,7 @@ func TestDeleteRunner(t *testing.T) {
 			name: "delete runner",
 			input: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("group123/test-runner"),
 				},
 				Type:     models.GroupRunnerType,
@@ -747,7 +797,7 @@ func TestDeleteRunner(t *testing.T) {
 			name: "subject does not have deployer role",
 			input: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("group123/test-runner"),
 				},
 				Type:     models.GroupRunnerType,
@@ -775,7 +825,7 @@ func TestDeleteRunner(t *testing.T) {
 			mockRunners := db.NewMockRunners(t)
 
 			if test.authError == nil {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(runnerTestUserContext(ctx), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -787,6 +837,7 @@ func TestDeleteRunner(t *testing.T) {
 				Transactions: mockTransactions,
 				Runners:      mockRunners,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -795,12 +846,23 @@ func TestDeleteRunner(t *testing.T) {
 			err := service.DeleteRunner(auth.WithCaller(ctx, &mockCaller), test.input)
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			assert.Equal(t, []audit.Action{audit.ActionRunnerDelete}, rec.Actions())
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionDeleteChildResource, activityEvents[0].Action)
+			assert.Equal(t, models.TargetGroup, activityEvents[0].TargetType)
+			assert.Equal(t, groupID, activityEvents[0].TargetID)
+			assert.Equal(t, "group123", *activityEvents[0].NamespacePath)
+			assert.JSONEq(t, `{"name":"test-runner","id":"`+runnerTestRunnerID+`","type":"RUNNER"}`, string(activityEvents[0].Payload))
 		})
 	}
 }
@@ -822,7 +884,7 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			name: "successfully assign group service account to group runner",
 			runner: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("group123/runner-1"),
 				},
 				GroupID: &groupID,
@@ -830,7 +892,7 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			},
 			serviceAccount: &models.ServiceAccount{
 				Metadata: models.ResourceMetadata{
-					ID:  "sa-1",
+					ID:  runnerTestServiceAccountID,
 					TRN: trn.TypeServiceAccount.Build("group123/sa-1"),
 				},
 				GroupID: groupID,
@@ -840,14 +902,14 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			name: "cannot assign global service account to shared runner", // unlike in Phobos, where this is allowed
 			runner: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("runner-1"),
 				},
 				Type: models.SharedRunnerType,
 			},
 			serviceAccount: &models.ServiceAccount{
 				Metadata: models.ResourceMetadata{
-					ID:  "sa-1",
+					ID:  runnerTestServiceAccountID,
 					TRN: trn.TypeServiceAccount.Build("sa-1"),
 				},
 			},
@@ -858,14 +920,14 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			name: "cannot assign group service account to shared runner",
 			runner: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("runner-1"),
 				},
 				Type: models.SharedRunnerType,
 			},
 			serviceAccount: &models.ServiceAccount{
 				Metadata: models.ResourceMetadata{
-					ID:  "sa-1",
+					ID:  runnerTestServiceAccountID,
 					TRN: trn.TypeServiceAccount.Build("group123/sa-1"),
 				},
 				GroupID: groupID,
@@ -876,7 +938,7 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			name: "cannot assign global service account to group runner",
 			runner: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("group123/runner-1"),
 				},
 				GroupID: &groupID,
@@ -884,7 +946,7 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			},
 			serviceAccount: &models.ServiceAccount{
 				Metadata: models.ResourceMetadata{
-					ID:  "sa-1",
+					ID:  runnerTestServiceAccountID,
 					TRN: trn.TypeServiceAccount.Build("global/sa-1"),
 				},
 			},
@@ -894,7 +956,7 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			name: "group service account and group runner are not in the same group",
 			runner: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("group123/runner-1"),
 				},
 				GroupID: &groupID,
@@ -902,7 +964,7 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			},
 			serviceAccount: &models.ServiceAccount{
 				Metadata: models.ResourceMetadata{
-					ID:  "sa-1",
+					ID:  runnerTestServiceAccountID,
 					TRN: trn.TypeServiceAccount.Build("group456/sa-1"),
 				},
 				GroupID: "group456",
@@ -917,7 +979,7 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			name: "service account not found",
 			runner: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("group123/runner-1"),
 				},
 				GroupID: &groupID,
@@ -929,14 +991,14 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			name: "global service account cannot be assigned to a shared runner, since caller is not an admin",
 			runner: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("runner-1"),
 				},
 				Type: models.SharedRunnerType,
 			},
 			serviceAccount: &models.ServiceAccount{
 				Metadata: models.ResourceMetadata{
-					ID:  "sa-1",
+					ID:  runnerTestServiceAccountID,
 					TRN: trn.TypeServiceAccount.Build("global/sa-1"),
 				},
 			},
@@ -946,7 +1008,7 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			name: "subject does not have permissions to assign a group service account to a group runner",
 			runner: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("group123/runner-1"),
 				},
 				GroupID: &groupID,
@@ -954,7 +1016,7 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			},
 			serviceAccount: &models.ServiceAccount{
 				Metadata: models.ResourceMetadata{
-					ID:  "sa-1",
+					ID:  runnerTestServiceAccountID,
 					TRN: trn.TypeServiceAccount.Build("group123/sa-1"),
 				},
 				GroupID: groupID,
@@ -966,14 +1028,14 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			name: "global service account cannot be assigned to a shared runner, since caller is not a user",
 			runner: &models.Runner{
 				Metadata: models.ResourceMetadata{
-					ID:  "runner-1",
+					ID:  runnerTestRunnerID,
 					TRN: trn.TypeRun.Build("runner-1"),
 				},
 				Type: models.SharedRunnerType,
 			},
 			serviceAccount: &models.ServiceAccount{
 				Metadata: models.ResourceMetadata{
-					ID:  "sa-1",
+					ID:  runnerTestServiceAccountID,
 					TRN: trn.TypeServiceAccount.Build("global/sa-1"),
 				},
 			},
@@ -1000,14 +1062,20 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunnerPermission, mock.Anything).Return(test.authError).Maybe()
 			mockCaller.On("IsAdminModeActivated", mock.Anything).Return(test.isAdmin).Maybe()
 
+			mockTransactions := db.NewMockTransactions(t)
 			if test.expectErrCode == "" {
 				mockServiceAccounts.On("AssignServiceAccountToRunner", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 			}
 
 			dbClient := &db.Client{
 				Runners:         mockRunners,
 				ServiceAccounts: mockServiceAccounts,
+				Transactions:    mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -1016,16 +1084,24 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 				dbClient: dbClient,
 			}
 
-			err := service.AssignServiceAccountToRunner(auth.WithCaller(ctx, mockCaller), "sa-1", "runner-1")
+			err := service.AssignServiceAccountToRunner(auth.WithCaller(ctx, mockCaller), runnerTestServiceAccountID, runnerTestRunnerID)
 
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			event := rec.Event(audit.ActionRunnerServiceAccountAssign)
+			require.NotNil(t, event)
+			assert.Equal(t, []audit.Target{
+				{Type: trn.TypeRunner, ID: runnerTestRunnerID, GroupPath: "group123"},
+				{Type: trn.TypeServiceAccount, ID: runnerTestServiceAccountID, GroupPath: "group123"},
+			}, event.Targets)
 		})
 	}
 }
@@ -1053,6 +1129,11 @@ func TestUnassignServiceAccountFromRunner(t *testing.T) {
 		{
 			name: "successfully unassign service account from group runner",
 			runner: &models.Runner{
+				Metadata: models.ResourceMetadata{
+					ID:  runnerTestRunnerID,
+					TRN: trn.TypeRunner.Build("group123/runner-1"),
+				},
+				Name:    "runner-1",
 				GroupID: &groupID,
 				Type:    models.GroupRunnerType,
 			},
@@ -1099,13 +1180,21 @@ func TestUnassignServiceAccountFromRunner(t *testing.T) {
 				}
 			}
 
-			mockServiceAccounts.On("UnassignServiceAccountFromRunner", mock.Anything, mock.Anything, mock.Anything).
-				Return(nil).Maybe()
+			mockTransactions := db.NewMockTransactions(t)
+			if test.expectErrCode == "" {
+				mockServiceAccounts.On("UnassignServiceAccountFromRunner", mock.Anything, runnerTestServiceAccountID, runnerTestRunnerID).
+					Return(nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+			}
 
 			dbClient := &db.Client{
 				Runners:         mockRunners,
 				ServiceAccounts: mockServiceAccounts,
+				Transactions:    mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -1114,23 +1203,38 @@ func TestUnassignServiceAccountFromRunner(t *testing.T) {
 				dbClient: dbClient,
 			}
 
-			err := service.UnassignServiceAccountFromRunner(auth.WithCaller(ctx, mockCaller), "sa-1", "runner-1")
+			err := service.UnassignServiceAccountFromRunner(auth.WithCaller(ctx, mockCaller), runnerTestServiceAccountID, runnerTestRunnerID)
 
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			event := rec.Event(audit.ActionRunnerServiceAccountUnassign)
+			require.NotNil(t, event)
+			assert.Equal(t, []audit.Target{
+				{Type: trn.TypeRunner, ID: runnerTestRunnerID, Name: "runner-1", GroupPath: "group123"},
+				{Type: trn.TypeServiceAccount, ID: runnerTestServiceAccountID},
+			}, event.Targets)
 		})
 	}
 }
 
 func TestCreateRunnerSession(t *testing.T) {
-	runnerID := "runner-1"
-	runnerSessionID := "runner-session-123"
+	runnerID := runnerTestRunnerID
+	runnerSessionID := runnerTestSessionID
+	groupID := "0193a1b2-0000-7000-8000-000000000201"
+	runner := &models.Runner{
+		Metadata: models.ResourceMetadata{ID: runnerID, TRN: trn.TypeRunner.Build("group123/runner-1")},
+		Type:     models.GroupRunnerType,
+		Name:     "runner-1",
+		GroupID:  &groupID,
+	}
 
 	// Test cases
 	tests := []struct {
@@ -1200,7 +1304,8 @@ func TestCreateRunnerSession(t *testing.T) {
 			mockCaller.On("RequirePermission", mock.Anything, models.CreateRunnerSessionPermission, mock.Anything).
 				Return(test.authError)
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil).Maybe()
+			// Sessions are created by runners: a system caller stands in for the internal runner.
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil).Maybe()
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 
 			mockRunnerSessions.On("GetRunnerSessions", mock.Anything, &db.GetRunnerSessionsInput{
@@ -1257,6 +1362,7 @@ func TestCreateRunnerSession(t *testing.T) {
 			}
 
 			if test.authError == nil && test.expectErrCode == "" {
+				mockRunners.On("GetRunnerByID", mock.Anything, runnerID).Return(runner, nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 			}
 
@@ -1266,6 +1372,7 @@ func TestCreateRunnerSession(t *testing.T) {
 				RunnerSessions: mockRunnerSessions,
 				LogStreams:     mockLogStreams,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -1279,6 +1386,7 @@ func TestCreateRunnerSession(t *testing.T) {
 
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -1287,6 +1395,14 @@ func TestCreateRunnerSession(t *testing.T) {
 			}
 
 			assert.Equal(t, test.createdRunnerSession, session)
+
+			event := rec.Event(audit.ActionRunnerSessionCreate)
+			require.NotNil(t, event)
+			assert.Equal(t, []audit.Target{
+				{Type: trn.TypeRunnerSession, ID: runnerSessionID},
+				{Type: trn.TypeRunner, ID: runnerID, Name: "runner-1", GroupPath: "group123"},
+			}, event.Targets)
+			assert.JSONEq(t, `{}`, string(event.Details))
 		})
 	}
 }
@@ -2442,6 +2558,19 @@ func TestSubscribeToRunnerSessions(t *testing.T) {
 }
 
 // mockCallerActor returns a valid user actor for mock caller GetActor stubs.
+// IDs of the runner, service account and session the tests record audit events for.
+const (
+	runnerTestRunnerID         = "0193a1b2-0000-7000-8000-000000000601"
+	runnerTestServiceAccountID = "0193a1b2-0000-7000-8000-000000000602"
+	runnerTestSessionID        = "0193a1b2-0000-7000-8000-000000000603"
+)
+
+// runnerTestUserContext returns ctx with a user caller, which the audit log records and which gets activity events.
+func runnerTestUserContext(ctx context.Context) context.Context {
+	user := &models.User{Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000401"}}
+	return auth.WithCaller(ctx, auth.NewUserCaller(user, nil, nil, nil, nil))
+}
+
 func mockCallerActor() models.Actor {
 	return models.NewUserActor("9c8b7a6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d")
 }

@@ -8,11 +8,16 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
+
+const maintenanceTestID = "0193a1b2-0000-7000-8000-000000000321"
 
 func TestNewService(t *testing.T) {
 	logger, _ := logger.NewForTest()
@@ -96,6 +101,10 @@ func TestEnableMaintenanceMode(t *testing.T) {
 	sampleMaintenanceMode := &models.MaintenanceMode{
 		CreatedBy: mockCallerActor().WithSubject(testSubject),
 	}
+	createdMaintenanceMode := &models.MaintenanceMode{
+		CreatedBy: sampleMaintenanceMode.CreatedBy,
+		Metadata:  models.ResourceMetadata{ID: maintenanceTestID},
+	}
 
 	type testCase struct {
 		name            string
@@ -122,6 +131,7 @@ func TestEnableMaintenanceMode(t *testing.T) {
 			defer cancel()
 
 			mockMaintenanceModes := db.NewMockMaintenanceModes(t)
+			mockTransactions := db.NewMockTransactions(t)
 			mockCaller := auth.NewMockCaller(t)
 
 			mockCaller.On("IsAdminModeActivated", mock.Anything).Return(test.isAdmin)
@@ -129,12 +139,17 @@ func TestEnableMaintenanceMode(t *testing.T) {
 			if test.expectCreated {
 				mockCaller.On("GetActor").Return(mockCallerActor().WithSubject(testSubject))
 
-				mockMaintenanceModes.On("CreateMaintenanceMode", mock.Anything, sampleMaintenanceMode).Return(sampleMaintenanceMode, nil)
+				mockMaintenanceModes.On("CreateMaintenanceMode", mock.Anything, sampleMaintenanceMode).Return(createdMaintenanceMode, nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 			}
 
 			dbClient := &db.Client{
 				MaintenanceModes: mockMaintenanceModes,
+				Transactions:     mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 
@@ -147,11 +162,15 @@ func TestEnableMaintenanceMode(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
-			assert.Equal(t, sampleMaintenanceMode, maintenanceMode)
+			assert.Equal(t, createdMaintenanceMode, maintenanceMode)
+			require.Equal(t, []audit.Action{audit.ActionMaintenanceModeEnable}, rec.Actions())
+			assert.Equal(t, []audit.Target{{Type: trn.TypeMaintenanceMode, ID: maintenanceTestID}},
+				rec.Event(audit.ActionMaintenanceModeEnable).Targets)
 		})
 	}
 }
@@ -161,6 +180,7 @@ func TestDisableMaintenanceMode(t *testing.T) {
 
 	sampleMaintenanceMode := &models.MaintenanceMode{
 		CreatedBy: models.Actor{Subject: testSubject},
+		Metadata:  models.ResourceMetadata{ID: maintenanceTestID},
 	}
 
 	type testCase struct {
@@ -193,6 +213,7 @@ func TestDisableMaintenanceMode(t *testing.T) {
 			defer cancel()
 
 			mockMaintenanceModes := db.NewMockMaintenanceModes(t)
+			mockTransactions := db.NewMockTransactions(t)
 			mockCaller := auth.NewMockCaller(t)
 
 			mockCaller.On("IsAdminModeActivated", mock.Anything).Return(test.isAdmin)
@@ -203,11 +224,16 @@ func TestDisableMaintenanceMode(t *testing.T) {
 
 			if test.existingMaintenanceMode != nil {
 				mockMaintenanceModes.On("DeleteMaintenanceMode", mock.Anything, sampleMaintenanceMode).Return(nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 			}
 
 			dbClient := &db.Client{
 				MaintenanceModes: mockMaintenanceModes,
+				Transactions:     mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 
@@ -220,10 +246,14 @@ func TestDisableMaintenanceMode(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+			require.Equal(t, []audit.Action{audit.ActionMaintenanceModeDisable}, rec.Actions())
+			assert.Equal(t, []audit.Target{{Type: trn.TypeMaintenanceMode, ID: maintenanceTestID}},
+				rec.Event(audit.ActionMaintenanceModeDisable).Targets)
 		})
 	}
 }

@@ -229,6 +229,36 @@ func (_m *MockService) GetAuditLogByTRN(ctx context.Context, trn string) (*model
 	return r0, r1
 }
 
+// GetAuditLogsByIDs provides a mock function with given fields: ctx, ids
+func (_m *MockService) GetAuditLogsByIDs(ctx context.Context, ids []string) ([]models.AuditLog, error) {
+	ret := _m.Called(ctx, ids)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetAuditLogsByIDs")
+	}
+
+	var r0 []models.AuditLog
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, []string) ([]models.AuditLog, error)); ok {
+		return rf(ctx, ids)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, []string) []models.AuditLog); ok {
+		r0 = rf(ctx, ids)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]models.AuditLog)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, []string) error); ok {
+		r1 = rf(ctx, ids)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // NewMockService creates a new instance of MockService. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
 // The first argument is typically a *testing.T value.
 func NewMockService(t interface {

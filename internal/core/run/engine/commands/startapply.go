@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/registry"
 	corerun "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
@@ -24,7 +25,8 @@ type StartApplyInput struct {
 
 // StartApply transitions a planned run to apply-pending. It verifies the
 // workspace's managed-identity rules permit the apply in Prepare (before the
-// transaction is opened) and transitions the apply node in Execute.
+// transaction is opened), and transitions the apply node and records the
+// run.apply audit event in Execute.
 type StartApply struct {
 	dbClient       *db.Client
 	moduleResolver registry.ModuleResolver
@@ -147,6 +149,10 @@ func (c *StartApply) Execute(ctx context.Context, input *types.ExecuteInput) err
 		}
 	default:
 		return errors.New("run must be in planned state to start apply", errors.WithErrorCode(errors.EConflict))
+	}
+
+	if err := audit.CreateAuditEvent(ctx, c.dbClient, audit.RunApply(run, run.GetWorkspacePath())); err != nil {
+		return errors.Wrap(err, "failed to create audit event")
 	}
 
 	c.Updated = run

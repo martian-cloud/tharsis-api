@@ -14,7 +14,6 @@ import (
 	"github.com/lestrrat-go/jwx/v2/jwt"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
@@ -388,30 +387,14 @@ func (s *service) DeleteServiceAccount(ctx context.Context, input *DeleteService
 		return errors.Wrap(err, "failed to delete service account", errors.WithSpan(span))
 	}
 
-	groupPath := serviceAccount.GetGroupPath()
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    models.TargetGroup,
-			TargetID:      serviceAccount.GroupID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				Name: serviceAccount.Name,
-				ID:   serviceAccount.Metadata.ID,
-				Type: string(models.TargetServiceAccount),
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	// Also writes the DELETE_CHILD_RESOURCE activity event on the group.
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.ServiceAccountDelete(serviceAccount)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Deleted a service account.",
-		"serviceAccountID", serviceAccount.Metadata.ID,
-	)
 
 	return nil
 }
@@ -543,23 +526,14 @@ func (s *service) CreateServiceAccount(ctx context.Context, input *CreateService
 		return nil, errors.Wrap(err, "limit check failed", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetServiceAccount,
-			TargetID:      createdServiceAccount.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	// Also writes the service account's activity event.
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.ServiceAccountCreate(createdServiceAccount)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a service account.",
-		"serviceAccountID", createdServiceAccount.Metadata.ID,
-	)
 
 	return &Response{
 		ServiceAccount: createdServiceAccount,
@@ -592,6 +566,9 @@ func (s *service) UpdateServiceAccount(ctx context.Context, input *UpdateService
 	if err = s.authorizeServiceAccountUpdate(ctx, caller, serviceAccount); err != nil {
 		return nil, err
 	}
+
+	// The fields below are updated in place; the copy is what the audit event compares them with.
+	previous := *serviceAccount
 
 	if input.MetadataVersion != nil {
 		serviceAccount.Metadata.Version = *input.MetadataVersion
@@ -641,25 +618,14 @@ func (s *service) UpdateServiceAccount(ctx context.Context, input *UpdateService
 		return nil, errors.Wrap(err, "failed to update service account", errors.WithSpan(span))
 	}
 
-	groupPath := updatedServiceAccount.GetGroupPath()
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionUpdate,
-			TargetType:    models.TargetServiceAccount,
-			TargetID:      updatedServiceAccount.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	// Also writes the service account's activity event.
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.ServiceAccountUpdate(&previous, updatedServiceAccount)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Updated a service account.",
-		"serviceAccountID", serviceAccount.Metadata.ID,
-	)
 
 	return &Response{
 		ServiceAccount: updatedServiceAccount,
@@ -845,14 +811,29 @@ func (s *service) ResetClientCredentials(ctx context.Context, input *ResetClient
 		return nil, errors.Wrap(err, "failed to generate client secret", errors.WithSpan(span))
 	}
 
-	updatedServiceAccount, err := s.dbClient.ServiceAccounts.UpdateServiceAccount(ctx, serviceAccount)
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer ResetClientCredentials: %v", txErr)
+		}
+	}()
+
+	updatedServiceAccount, err := s.dbClient.ServiceAccounts.UpdateServiceAccount(txContext, serviceAccount)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to update service account", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Reset client credentials for service account.",
-		"serviceAccountID", serviceAccount.Metadata.ID,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.ServiceAccountClientCredentialsReset(updatedServiceAccount)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return &Response{
 		ServiceAccount: updatedServiceAccount,

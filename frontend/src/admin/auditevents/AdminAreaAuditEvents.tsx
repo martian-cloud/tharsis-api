@@ -1,11 +1,11 @@
 import graphql from 'babel-plugin-relay/macro';
 import { useMemo, useState } from 'react';
 import { useLazyLoadQuery, usePaginationFragment } from 'react-relay/hooks';
-import { ALL_LOGS_MAX_DAYS, AuditEventFilterVariables, DEFAULT_AUDIT_EVENT_FILTERS, NAMESPACE_MAX_DAYS, useAuditEventFilters } from '../../audit/search/AuditEventFilters';
+import { ALL_LOGS_MAX_DAYS, AuditEventFilterState, AuditEventFilterInput, DEFAULT_AUDIT_EVENT_FILTERS, NAMESPACE_MAX_DAYS } from '../../audit/search/AuditEventFilters';
+import { AuditEventViewOptions, useAuditEventSearch } from '../../audit/search/useAuditEventSearch';
 import AuditEventList, { AUDIT_EVENTS_PAGE_SIZE } from '../../audit/AuditEventList';
 import AuditEventsView, { AuditEventResults } from '../../audit/AuditEventsView';
 import { useAuditEventsRefetch } from '../../audit/useAuditEventsRefetch';
-import GroupAutocomplete, { GroupOption } from '../../groups/GroupAutocomplete';
 import AdminAreaBreadcrumbs from '../AdminAreaBreadcrumbs';
 import { AdminAreaAuditEventsFragment_events$key } from './__generated__/AdminAreaAuditEventsFragment_events.graphql';
 import { AdminAreaAuditEventsPaginationQuery } from './__generated__/AdminAreaAuditEventsPaginationQuery.graphql';
@@ -15,21 +15,22 @@ const DESCRIPTION = 'An audit event is a tamper-evident record of an action take
     'when it happened, and whether it succeeded. This page shows events from across the entire system.';
 
 const query = graphql`
-    query AdminAreaAuditEventsQuery($first: Int, $after: String, $timeRangeStart: Time, $timeRangeEnd: Time, $actions: [String!], $actorId: String, $actorTypes: [ActorType!], $resourceTypes: [AuditEventTargetType!], $results: [AuditEventOutcomeResult!], $adminModeOnly: Boolean, $targetId: ID, $requestId: String, $actorIp: String, $includeDescendants: Boolean, $namespacePath: String) {
+    query AdminAreaAuditEventsQuery($first: Int, $after: String, $filter: AuditEventFilter, $namespacePath: String, $systemLogOnly: Boolean) {
         ...AdminAreaAuditEventsFragment_events
     }
 `;
 
 interface EventsProps {
-    filterVariables: AuditEventFilterVariables
+    filter: AuditEventFilterInput
     namespacePath: string | null
+    systemLogOnly: boolean
     onClearFilters: () => void
 }
 
-function Events({ filterVariables, namespacePath, onClearFilters }: EventsProps) {
+function Events({ filter, namespacePath, systemLogOnly, onClearFilters }: EventsProps) {
     const variables = useMemo(
-        () => ({ first: AUDIT_EVENTS_PAGE_SIZE, namespacePath, ...filterVariables }),
-        [filterVariables, namespacePath]
+        () => ({ first: AUDIT_EVENTS_PAGE_SIZE, namespacePath, systemLogOnly: systemLogOnly || null, filter }),
+        [filter, namespacePath, systemLogOnly]
     );
     // The first results load with the page; later filters are fetched without suspending.
     const [initialVariables] = useState(variables);
@@ -39,7 +40,7 @@ function Events({ filterVariables, namespacePath, onClearFilters }: EventsProps)
     const { data, loadNext, hasNext, refetch } = usePaginationFragment<AdminAreaAuditEventsPaginationQuery, AdminAreaAuditEventsFragment_events$key>(graphql`
         fragment AdminAreaAuditEventsFragment_events on Query
         @refetchable(queryName: "AdminAreaAuditEventsPaginationQuery") {
-            auditEvents(first: $first, after: $after, timeRangeStart: $timeRangeStart, timeRangeEnd: $timeRangeEnd, actions: $actions, actorId: $actorId, actorTypes: $actorTypes, resourceTypes: $resourceTypes, results: $results, adminModeOnly: $adminModeOnly, targetId: $targetId, requestId: $requestId, actorIp: $actorIp, includeDescendants: $includeDescendants, namespacePath: $namespacePath)
+            auditEvents(first: $first, after: $after, filter: $filter, namespacePath: $namespacePath, systemLogOnly: $systemLogOnly)
             @connection(key: "AdminAreaAuditEvents_auditEvents") {
                 edges {
                     node {
@@ -65,37 +66,41 @@ function Events({ filterVariables, namespacePath, onClearFilters }: EventsProps)
     );
 }
 
+export const ADMIN_AUDIT_EVENTS_PATH = '/admin/audit_events';
+
+// A workspace's service accounts are its group's.
+const parentPath = (fullPath: string) => fullPath.split('/').slice(0, -1).join('/');
+
+// feedView is what the feed offers for its filters. Narrowed to a namespace, it's that namespace's view, which can
+// search a longer range; a group can leave out its descendants, and a typed path, whose type isn't known yet, may
+// be one.
+const feedView = ({ namespace, systemLogOnly }: AuditEventFilterState): AuditEventViewOptions => ({
+    maxDays: namespace ? NAMESPACE_MAX_DAYS : ALL_LOGS_MAX_DAYS,
+    namespacePath: namespace?.fullPath ?? null,
+    systemLogOnly,
+    eventsPath: ADMIN_AUDIT_EVENTS_PATH,
+    actorGroupPath: namespace ? (namespace.type === 'workspace' ? parentPath(namespace.fullPath) : namespace.fullPath) : null,
+    descendantsLabel: !namespace || namespace.type === 'workspace'
+        ? undefined
+        : namespace.type === 'group' ? "Only the group's own events" : "Only the namespace's own events",
+    namespaceFilter: true,
+});
+
 // AdminAreaAuditEvents is the system admins' feed of every audit log.
 function AdminAreaAuditEvents() {
-    const [group, setGroup] = useState<GroupOption | null>(null);
-    // Narrowed to a group, the feed is that group's view, which can search a longer range.
-    const maxDays = group ? NAMESPACE_MAX_DAYS : ALL_LOGS_MAX_DAYS;
-    const { filters, variables, setFilters } = useAuditEventFilters(maxDays);
+    const search = useAuditEventSearch(feedView);
 
     return (
         <AuditEventsView
             breadcrumbs={<AdminAreaBreadcrumbs childRoutes={[{ title: 'audit events', path: 'audit_events' }]} />}
             description={DESCRIPTION}
-            filters={filters}
-            onFiltersChange={setFilters}
-            namespacePath={group?.fullPath ?? null}
-            maxDays={maxDays}
-            descendantsLabel={group ? "Only the group's own events" : undefined}
-            actorGroupPath={group?.fullPath ?? null}
-            namespacePicker={<GroupAutocomplete
-                placeholder="All groups"
-                value={group}
-                onSelected={setGroup}
-                filterGroups={options => options}
-            />}
+            search={search}
         >
             <Events
-                filterVariables={variables}
-                namespacePath={group?.fullPath ?? null}
-                onClearFilters={() => {
-                    setFilters(DEFAULT_AUDIT_EVENT_FILTERS);
-                    setGroup(null);
-                }}
+                filter={search.filter}
+                namespacePath={search.view.namespacePath}
+                systemLogOnly={!!search.view.systemLogOnly}
+                onClearFilters={() => search.setFilters(DEFAULT_AUDIT_EVENT_FILTERS)}
             />
         </AuditEventsView>
     );

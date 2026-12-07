@@ -166,23 +166,32 @@ func RegisterConfigurationVersionLoader(collection *loader.Collection) {
 	collection.Register(configurationVersionLoaderKey, configurationVersionBatchFunc)
 }
 
-func loadConfigurationVersion(ctx context.Context, id string) (*models.ConfigurationVersion, error) {
+// queueConfigurationVersion adds a configuration version to the data loader's next batch and returns a function that waits for it, so
+// several can be queued before waiting and go in one batch.
+func queueConfigurationVersion(ctx context.Context, id string) func() (*models.ConfigurationVersion, error) {
 	ldr, err := loader.Extract(ctx, configurationVersionLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.ConfigurationVersion, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.ConfigurationVersion, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	configurationVersion, ok := data.(models.ConfigurationVersion)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		configurationVersion, ok := data.(models.ConfigurationVersion)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &configurationVersion, nil
+		return &configurationVersion, nil
+	}
+}
+
+func loadConfigurationVersion(ctx context.Context, id string) (*models.ConfigurationVersion, error) {
+	return queueConfigurationVersion(ctx, id)()
 }
 
 func configurationVersionBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

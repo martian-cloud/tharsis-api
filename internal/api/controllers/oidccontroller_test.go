@@ -22,6 +22,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/usersession"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -43,7 +44,7 @@ const (
 func newTestOIDCController(
 	t *testing.T,
 	jwtKeyManager sign.JWTKeyManager,
-	userSessionManager auth.UserSessionManager,
+	userSessionManager usersession.Manager,
 	oidcLoginClient OIDCLoginClient,
 ) *oidcController {
 	testLogger, _ := logger.NewForTest()
@@ -73,7 +74,7 @@ func TestNewOIDCController_CLILoginIDP(t *testing.T) {
 
 	newController := func(fetcher auth.OpenIDConfigFetcher, cliLoginIDP *config.IdpConfig) (Controller, error) {
 		return NewOIDCController(context.Background(), testLogger, response.NewWriter(testLogger),
-			sign.NewMockJWTKeyManager(t), auth.NewMockUserSessionManager(t), fetcher, cliLoginIDP,
+			sign.NewMockJWTKeyManager(t), usersession.NewMockManager(t), fetcher, cliLoginIDP,
 			testAPIURL, testUIURL, testClientID)
 	}
 
@@ -125,7 +126,7 @@ func cliAuthorizeQuery() url.Values {
 }
 
 func TestOIDCController_GetOpenIDConfig(t *testing.T) {
-	controller := newTestOIDCController(t, sign.NewMockJWTKeyManager(t), auth.NewMockUserSessionManager(t), nil)
+	controller := newTestOIDCController(t, sign.NewMockJWTKeyManager(t), usersession.NewMockManager(t), nil)
 
 	recorder := httptest.NewRecorder()
 	controller.GetOpenIDConfig(recorder, httptest.NewRequest(http.MethodGet, "/.well-known/openid-configuration", nil))
@@ -148,7 +149,7 @@ func encodeTestLoginState(t *testing.T, state *loginState) string {
 }
 
 func TestOIDCController_Authorize_ExternalLogin(t *testing.T) {
-	userSessionManager := auth.NewMockUserSessionManager(t)
+	userSessionManager := usersession.NewMockManager(t)
 	oidcLoginClient := NewMockOIDCLoginClient(t)
 
 	userSessionManager.On("GetCurrentSession", mock.Anything).Return(nil, nil)
@@ -239,7 +240,7 @@ func TestOIDCController_Authorize_RejectsInvalidParameters(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			// Rejected before any cookie is set or the identity provider is involved.
-			controller := newTestOIDCController(t, sign.NewMockJWTKeyManager(t), auth.NewMockUserSessionManager(t), NewMockOIDCLoginClient(t))
+			controller := newTestOIDCController(t, sign.NewMockJWTKeyManager(t), usersession.NewMockManager(t), NewMockOIDCLoginClient(t))
 
 			query := cliAuthorizeQuery()
 			query.Set(test.param, test.value)
@@ -274,7 +275,7 @@ func TestOIDCController_FormEndpoints_IgnoreQueryParameters(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			// No credentials are checked: the request is rejected for missing body parameters.
 			router := chi.NewRouter()
-			newTestOIDCController(t, sign.NewMockJWTKeyManager(t), auth.NewMockUserSessionManager(t), nil).RegisterRoutes(router)
+			newTestOIDCController(t, sign.NewMockJWTKeyManager(t), usersession.NewMockManager(t), nil).RegisterRoutes(router)
 
 			req := httptest.NewRequest(http.MethodPost, test.path+"?"+test.query, strings.NewReader(test.body))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -287,7 +288,7 @@ func TestOIDCController_FormEndpoints_IgnoreQueryParameters(t *testing.T) {
 }
 
 func TestOIDCController_Authorize_NoExternalIDPRedirectsToUILogin(t *testing.T) {
-	userSessionManager := auth.NewMockUserSessionManager(t)
+	userSessionManager := usersession.NewMockManager(t)
 	userSessionManager.On("GetCurrentSession", mock.Anything).Return(nil, nil)
 	userSessionManager.On("GetUserSessionRefreshTokenCookieName").Return("tharsis_refresh_token")
 
@@ -304,7 +305,7 @@ func TestOIDCController_Authorize_NoExternalIDPRedirectsToUILogin(t *testing.T) 
 }
 
 func TestOIDCController_Callback_NoExternalIDP(t *testing.T) {
-	controller := newTestOIDCController(t, sign.NewMockJWTKeyManager(t), auth.NewMockUserSessionManager(t), nil)
+	controller := newTestOIDCController(t, sign.NewMockJWTKeyManager(t), usersession.NewMockManager(t), nil)
 
 	recorder := httptest.NewRecorder()
 	controller.Callback(recorder, httptest.NewRequest(http.MethodGet, oauthCallbackPath+"?state=s&code=c", nil))
@@ -569,7 +570,7 @@ func TestOIDCController_Callback(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			userSessionManager := auth.NewMockUserSessionManager(t)
+			userSessionManager := usersession.NewMockManager(t)
 			oidcLoginClient := NewMockOIDCLoginClient(t)
 
 			currentIssuer := test.currentIssuer
@@ -590,25 +591,25 @@ func TestOIDCController_Callback(t *testing.T) {
 			}
 
 			if test.expectCreate {
-				createSession := userSessionManager.On("CreateSession", mock.Anything, mock.MatchedBy(func(input *auth.CreateSessionInput) bool {
+				createSession := userSessionManager.On("CreateSession", mock.Anything, mock.MatchedBy(func(input *usersession.CreateSessionInput) bool {
 					return input.Token != nil && *input.Token == validIDToken
 				}))
 				if test.createErr != nil {
 					createSession.Return(nil, test.createErr)
 				} else {
-					createSession.Return(&auth.CreateSessionResponse{
+					createSession.Return(&usersession.CreateSessionResponse{
 						AccessToken:  "access-token",
 						RefreshToken: "refresh-token",
 						CSRFToken:    "csrf-token",
 						Session:      session,
 					}, nil)
 
-					userSessionManager.On("SetUserSessionCookies", mock.Anything, mock.MatchedBy(func(input *auth.SetUserSessionCookiesInput) bool {
+					userSessionManager.On("SetUserSessionCookies", mock.Anything, mock.MatchedBy(func(input *usersession.SetUserSessionCookiesInput) bool {
 						return input.AccessToken == "access-token" && input.RefreshToken == "refresh-token" &&
 							input.CsrfToken != nil && *input.CsrfToken == "csrf-token"
 					})).Return()
 
-					userSessionManager.On("InitiateSessionOauthCodeFlow", mock.Anything, &auth.InitiateSessionOauthCodeFlowInput{
+					userSessionManager.On("InitiateSessionOauthCodeFlow", mock.Anything, &usersession.InitiateSessionOauthCodeFlowInput{
 						CodeChallenge:       testCLIChallenge,
 						CodeChallengeMethod: "S256",
 						RedirectURI:         testCLIRedirectURI,
@@ -725,6 +726,6 @@ func FuzzOAuthCodeFlowParamsValidate(f *testing.F) {
 
 		// Its query is replaced when the code is returned, so it must still be a loopback URL afterwards.
 		u.RawQuery = url.Values{"code": {"c"}}.Encode()
-		assert.NoError(t, auth.ValidateOAuthRedirectURI(u.String()))
+		assert.NoError(t, usersession.ValidateOAuthRedirectURI(u.String()))
 	})
 }

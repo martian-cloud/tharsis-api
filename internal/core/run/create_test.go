@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/rules"
 	runvariables "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/variables"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/workspace"
@@ -21,6 +23,13 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
+)
+
+// Audit event targets must be record IDs.
+const (
+	createTestRunID       = "0193a1b2-0000-7000-8000-000000000001"
+	createTestWorkspaceID = "0193a1b2-0000-7000-8000-000000000002"
 )
 
 // createTestEnv bundles the collaborators that corerun.Create needs so each test
@@ -39,6 +48,7 @@ type createTestEnv struct {
 	policies          *db.MockPolicies
 	policySets        *db.MockPackages
 	policySetVersions *db.MockPackageVersions
+	audit             *audittest.Recorder
 }
 
 func newCreateTestEnv(t *testing.T) *createTestEnv {
@@ -66,6 +76,7 @@ func newCreateTestEnv(t *testing.T) *createTestEnv {
 		PackageVersions:       env.policySetVersions,
 		ObjectStoreRefs:       env.objectStoreRefs,
 	}
+	env.audit = audittest.Stub(t, env.dbClient)
 	return env
 }
 
@@ -77,7 +88,7 @@ func (e *createTestEnv) create(ctx context.Context, input *CreateRunInput) (*mod
 // event writer attributes the run-creation event.
 func callerCtx() context.Context {
 	return auth.WithCaller(context.Background(),
-		auth.NewServiceAccountCaller("sa-1", "group/sa", nil, nil, nil))
+		auth.NewServiceAccountCaller("0193a1b2-0000-7000-8000-0000000000aa", "group/sa", nil, nil, nil))
 }
 
 // stubNoManagedIdentities assigns no managed identities to the workspace, so rule enforcement
@@ -91,7 +102,7 @@ func (e *createTestEnv) stubNoManagedIdentities(ctx context.Context) {
 // happy-path portion of Create makes after validation succeeds.
 func (e *createTestEnv) stubCreatePersistence(ctx context.Context) {
 	e.runs.On("CreateRun", ctx, mock.Anything).Return(func(_ context.Context, run *models.Run) *models.Run {
-		run.Metadata.ID = "run-1"
+		run.Metadata.ID = createTestRunID
 		run.Metadata.CreationTimestamp = ptr.Time(time.Now().UTC())
 		return run
 	}, nil)
@@ -112,7 +123,7 @@ func TestCreate_HappyPath_NonSpeculative(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.stubNoManagedIdentities(ctx)
 	env.stubCreatePersistence(ctx)
 
@@ -129,6 +140,15 @@ func TestCreate_HappyPath_NonSpeculative(t *testing.T) {
 	// Non-speculative runs get an apply node.
 	require.NotNil(t, run.Apply)
 	assert.Equal(t, models.ApplyCreated, run.Apply.Status)
+
+	require.Equal(t, []audit.Action{audit.ActionRunCreate}, env.audit.Actions())
+	event := env.audit.Event(audit.ActionRunCreate)
+	assert.Equal(t, []audit.Target{
+		{Type: trn.TypeRun, ID: createTestRunID},
+		{Type: trn.TypeWorkspace, ID: createTestWorkspaceID, GroupPath: "group"},
+	}, event.Targets)
+	assert.JSONEq(t, `{"speculative":false,"refresh":false,"terraform_version":"1.5.0"}`, string(event.Details))
+	assert.Equal(t, audit.ActorTypeServiceAccount, event.Actor.Type)
 }
 
 // TestCreate_AttachesPostPlanStageWhenPolicyApplies verifies that when a post_plan policy applies to
@@ -143,7 +163,7 @@ func TestCreate_AttachesPostPlanStageWhenPolicyApplies(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: "ws-1"}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.stubNoManagedIdentities(ctx)
 	// Ancestor group resolution: workspace path "group/ws" → ancestor path "group".
 	env.groups.On("GetGroups", ctx, mock.Anything).Return(&db.GroupsResult{Groups: []models.Group{
@@ -176,7 +196,7 @@ func TestCreate_AttachesPostPlanStageWhenPolicyApplies(t *testing.T) {
 	var capturedRun *models.Run
 	env.runs.On("CreateRun", ctx, mock.Anything).Return(func(_ context.Context, run *models.Run) *models.Run {
 		capturedRun = run
-		run.Metadata.ID = "run-1"
+		run.Metadata.ID = createTestRunID
 		run.Metadata.CreationTimestamp = ptr.Time(time.Now().UTC())
 		return run
 	}, nil)
@@ -228,7 +248,7 @@ func TestCreate_AttachesAllFourStagesWhenPoliciesApply(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: "ws-1"}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.stubNoManagedIdentities(ctx)
 	env.groups.On("GetGroups", ctx, mock.Anything).Return(&db.GroupsResult{Groups: []models.Group{
 		{Metadata: models.ResourceMetadata{ID: "g-ancestor"}, FullPath: "group"},
@@ -262,7 +282,7 @@ func TestCreate_AttachesAllFourStagesWhenPoliciesApply(t *testing.T) {
 	var capturedRun *models.Run
 	env.runs.On("CreateRun", ctx, mock.Anything).Return(func(_ context.Context, run *models.Run) *models.Run {
 		capturedRun = run
-		run.Metadata.ID = "run-1"
+		run.Metadata.ID = createTestRunID
 		run.Metadata.CreationTimestamp = ptr.Time(time.Now().UTC())
 		return run
 	}, nil)
@@ -296,7 +316,7 @@ func TestCreate_SpeculativeRunSkipsApplyPhaseStages(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: "ws-1"}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.stubNoManagedIdentities(ctx)
 	env.groups.On("GetGroups", ctx, mock.Anything).Return(&db.GroupsResult{Groups: []models.Group{
 		{Metadata: models.ResourceMetadata{ID: "g-ancestor"}, FullPath: "group"},
@@ -321,7 +341,7 @@ func TestCreate_SpeculativeRunSkipsApplyPhaseStages(t *testing.T) {
 	var capturedRun *models.Run
 	env.runs.On("CreateRun", ctx, mock.Anything).Return(func(_ context.Context, run *models.Run) *models.Run {
 		capturedRun = run
-		run.Metadata.ID = "run-1"
+		run.Metadata.ID = createTestRunID
 		run.Metadata.CreationTimestamp = ptr.Time(time.Now().UTC())
 		return run
 	}, nil)
@@ -354,7 +374,7 @@ func TestCreate_OPAKindWithNilOPADataFailsRunCreation(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: "ws-1"}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.stubNoManagedIdentities(ctx)
 	env.groups.On("GetGroups", ctx, mock.Anything).Return(&db.GroupsResult{Groups: []models.Group{
 		{Metadata: models.ResourceMetadata{ID: "g-ancestor"}, FullPath: "group"},
@@ -391,7 +411,7 @@ func TestCreate_UnsupportedKindFailsRunCreation(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: "ws-1"}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.stubNoManagedIdentities(ctx)
 	env.groups.On("GetGroups", ctx, mock.Anything).Return(&db.GroupsResult{Groups: []models.Group{
 		{Metadata: models.ResourceMetadata{ID: "g-ancestor"}, FullPath: "group"},
@@ -427,7 +447,7 @@ func TestCreate_UnsupportedKindAtAnUnrelatedStageDoesNotFailRunCreation(t *testi
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: "ws-1"}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.stubNoManagedIdentities(ctx)
 	env.groups.On("GetGroups", ctx, mock.Anything).Return(&db.GroupsResult{Groups: []models.Group{
 		{Metadata: models.ResourceMetadata{ID: "g-ancestor"}, FullPath: "group"},
@@ -450,7 +470,7 @@ func TestCreate_UnsupportedKindAtAnUnrelatedStageDoesNotFailRunCreation(t *testi
 	var capturedRun *models.Run
 	env.runs.On("CreateRun", ctx, mock.Anything).Return(func(_ context.Context, run *models.Run) *models.Run {
 		capturedRun = run
-		run.Metadata.ID = "run-1"
+		run.Metadata.ID = createTestRunID
 		run.Metadata.CreationTimestamp = ptr.Time(time.Now().UTC())
 		return run
 	}, nil)
@@ -481,7 +501,7 @@ func TestCreate_ModuleAttestationKindWithNilDataFailsRunCreation(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: "ws-1"}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.stubNoManagedIdentities(ctx)
 	env.groups.On("GetGroups", ctx, mock.Anything).Return(&db.GroupsResult{Groups: []models.Group{
 		{Metadata: models.ResourceMetadata{ID: "g-ancestor"}, FullPath: "group"},
@@ -512,7 +532,7 @@ func TestCreate_StageWithBothKindsProducesTwoChecksWithDistinctPaths(t *testing.
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: "ws-1"}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.stubNoManagedIdentities(ctx)
 	env.groups.On("GetGroups", ctx, mock.Anything).Return(&db.GroupsResult{Groups: []models.Group{
 		{Metadata: models.ResourceMetadata{ID: "g-ancestor"}, FullPath: "group"},
@@ -549,7 +569,7 @@ func TestCreate_StageWithBothKindsProducesTwoChecksWithDistinctPaths(t *testing.
 	var capturedRun *models.Run
 	env.runs.On("CreateRun", ctx, mock.Anything).Return(func(_ context.Context, run *models.Run) *models.Run {
 		capturedRun = run
-		run.Metadata.ID = "run-1"
+		run.Metadata.ID = createTestRunID
 		run.Metadata.CreationTimestamp = ptr.Time(time.Now().UTC())
 		return run
 	}, nil)
@@ -589,13 +609,13 @@ func TestCreate_NoStageNodeWhenNoPolicies(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.stubNoManagedIdentities(ctx)
 
 	var capturedRun *models.Run
 	env.runs.On("CreateRun", ctx, mock.Anything).Return(func(_ context.Context, run *models.Run) *models.Run {
 		capturedRun = run
-		run.Metadata.ID = "run-1"
+		run.Metadata.ID = createTestRunID
 		run.Metadata.CreationTimestamp = ptr.Time(time.Now().UTC())
 		return run
 	}, nil)
@@ -613,18 +633,17 @@ func TestCreate_NoStageNodeWhenNoPolicies(t *testing.T) {
 	assert.Empty(t, capturedRun.TaskStages, "no task stage should be attached when there are no policies")
 }
 
-func TestCreate_SkipActivityEvent(t *testing.T) {
-	ctx := callerCtx()
+// TestCreate_Scheduled verifies a scheduled assessment, which has no caller on the context, records no audit or
+// activity event.
+func TestCreate_Scheduled(t *testing.T) {
+	ctx := context.Background()
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.stubNoManagedIdentities(ctx)
-
-	// Wire the persistence path without a CreateActivityEvent expectation;
-	// NewMockActivityEvents(t) fails the test if the suppressed event is created anyway.
 	env.runs.On("CreateRun", ctx, mock.Anything).Return(func(_ context.Context, run *models.Run) *models.Run {
-		run.Metadata.ID = "run-1"
+		run.Metadata.ID = createTestRunID
 		run.Metadata.CreationTimestamp = ptr.Time(time.Now().UTC())
 		return run
 	}, nil)
@@ -635,13 +654,17 @@ func TestCreate_SkipActivityEvent(t *testing.T) {
 	env.policies.On("GetPolicies", ctx, mock.Anything).Return(&db.PoliciesResult{Policies: []*models.Policy{}}, nil).Maybe()
 
 	run, err := env.create(ctx, &CreateRunInput{
-		CreatedBy:         models.Actor{Subject: "system"},
-		WorkspaceID:       "ws-1",
-		SkipActivityEvent: true,
+		CreatedBy:       models.SystemActor(),
+		WorkspaceID:     "ws-1",
+		ModuleSource:    ptr.String("example/module/aws"),
+		Speculative:     ptr.Bool(true),
+		IsAssessmentRun: true,
+		Scheduled:       true,
 	})
 	require.NoError(t, err)
 	require.NotNil(t, run)
-	env.activityEvts.AssertNotCalled(t, "CreateActivityEvent", mock.Anything, mock.Anything)
+	assert.Empty(t, env.audit.Actions())
+	assert.Empty(t, env.audit.ActivityEvents())
 }
 
 func TestCreate_Speculative_HasNoApplyNode(t *testing.T) {
@@ -649,7 +672,7 @@ func TestCreate_Speculative_HasNoApplyNode(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.stubNoManagedIdentities(ctx)
 	env.stubCreatePersistence(ctx)
 
@@ -673,7 +696,7 @@ func TestCreate_SpeculativeUsesSpeculativeEnforcementLevel(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: "ws-1"}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.stubNoManagedIdentities(ctx)
 	env.groups.On("GetGroups", ctx, mock.Anything).Return(&db.GroupsResult{Groups: []models.Group{
 		{Metadata: models.ResourceMetadata{ID: "g-ancestor"}, FullPath: "group"},
@@ -704,7 +727,7 @@ func TestCreate_SpeculativeUsesSpeculativeEnforcementLevel(t *testing.T) {
 	var capturedRun *models.Run
 	env.runs.On("CreateRun", ctx, mock.Anything).Return(func(_ context.Context, run *models.Run) *models.Run {
 		capturedRun = run
-		run.Metadata.ID = "run-1"
+		run.Metadata.ID = createTestRunID
 		run.Metadata.CreationTimestamp = ptr.Time(time.Now().UTC())
 		return run
 	}, nil)
@@ -740,7 +763,7 @@ func TestCreate_DestroyOnPreventDestroyWorkspace_Forbidden(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0", PreventDestroyPlan: true}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0", PreventDestroyPlan: true}, nil)
 
 	run, err := env.create(ctx, &CreateRunInput{
 		CreatedBy:   models.Actor{Subject: "user@example.com"},
@@ -804,7 +827,7 @@ func TestCreate_ManagedIdentityRuleDenied(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.managedIDs.On("GetManagedIdentitiesForWorkspace", ctx, "ws-1").
 		Return([]models.ManagedIdentity{{Metadata: models.ResourceMetadata{ID: "mi-1"}}}, nil)
 	env.ruleEnforcer.On("EnforceRules", ctx, mock.Anything, mock.Anything).
@@ -826,7 +849,7 @@ func TestCreate_ManualApplyRunSkipsApplyStageRules(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.managedIDs.On("GetManagedIdentitiesForWorkspace", ctx, "ws-1").
 		Return([]models.ManagedIdentity{{Metadata: models.ResourceMetadata{ID: "mi-1"}}}, nil)
 	// Only the plan stage is expected: a manual apply's rules are checked by StartApply. The mock
@@ -849,7 +872,7 @@ func TestCreate_AutoApplyRunEnforcesApplyStageRules(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.managedIDs.On("GetManagedIdentitiesForWorkspace", ctx, "ws-1").
 		Return([]models.ManagedIdentity{{Metadata: models.ResourceMetadata{ID: "mi-1"}}}, nil)
 	env.ruleEnforcer.On("EnforceRules", ctx, mock.Anything, matchRunStage(models.JobPlanType)).Return([]string{"mi-1"}, nil).Once()
@@ -872,7 +895,7 @@ func TestCreate_AutoApplyRunApplyStageRuleDenied(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.managedIDs.On("GetManagedIdentitiesForWorkspace", ctx, "ws-1").
 		Return([]models.ManagedIdentity{{Metadata: models.ResourceMetadata{ID: "mi-1"}}}, nil)
 	// The caller passes the plan rules but not the apply rules, so an auto-apply run must not be
@@ -911,7 +934,7 @@ func TestCreate_PassesSkippedRulesToRuleEnforcer(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.managedIDs.On("GetManagedIdentitiesForWorkspace", ctx, "ws-1").
 		Return([]models.ManagedIdentity{{Metadata: models.ResourceMetadata{ID: "mi-1"}}}, nil)
 	options := env.captureEnforceOptions(ctx, models.JobPlanType, true)
@@ -931,7 +954,7 @@ func TestCreate_PassesNoOptionsWhenNothingIsSkipped(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.managedIDs.On("GetManagedIdentitiesForWorkspace", ctx, "ws-1").
 		Return([]models.ManagedIdentity{{Metadata: models.ResourceMetadata{ID: "mi-1"}}}, nil)
 	// No options are expected, so the mock fails the test if any are passed.
@@ -950,7 +973,7 @@ func TestCreate_AssessmentRunDoesNotEnforceApplyStageRules(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.managedIDs.On("GetManagedIdentitiesForWorkspace", ctx, "ws-1").
 		Return([]models.ManagedIdentity{{Metadata: models.ResourceMetadata{ID: "mi-1"}}}, nil)
 	// Only a plan-stage call is stubbed, so an apply-stage call fails the test. AutoApply is set
@@ -977,14 +1000,14 @@ func TestCreate_RunLimitExceeded(t *testing.T) {
 	env := newCreateTestEnv(t)
 
 	env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
-		Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: createTestWorkspaceID}, FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
 	env.stubNoManagedIdentities(ctx)
 	// Policy resolution runs before the run is created (to gate the stage node), so it
 	// happens even on the limit-exceeded path.
 	env.groups.On("GetGroups", ctx, mock.Anything).Return(&db.GroupsResult{Groups: []models.Group{}}, nil).Maybe()
 	env.policies.On("GetPolicies", ctx, mock.Anything).Return(&db.PoliciesResult{Policies: []*models.Policy{}}, nil).Maybe()
 	env.runs.On("CreateRun", ctx, mock.Anything).Return(func(_ context.Context, run *models.Run) *models.Run {
-		run.Metadata.ID = "run-1"
+		run.Metadata.ID = createTestRunID
 		run.Metadata.CreationTimestamp = ptr.Time(time.Now().UTC())
 		return run
 	}, nil)

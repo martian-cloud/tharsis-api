@@ -11,12 +11,27 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/store"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
+
+// Audit event targets and actors must be record IDs.
+const (
+	auditTestRunID            = "0193a1b2-0000-7000-8000-000000000001"
+	auditTestServiceAccountID = "0193a1b2-0000-7000-8000-0000000000aa"
+)
+
+// auditedDBClient stubs the audit event writes on dbClient.
+func auditedDBClient(t *testing.T, dbClient *db.Client) *db.Client {
+	audittest.Stub(t, dbClient)
+	return dbClient
+}
 
 // jobWithStatus builds a job already in the given status (the initial assignment
 // from the zero value is always allowed).
@@ -137,7 +152,7 @@ func TestCancelActivePhase(t *testing.T) {
 		mockLogStreams.On("UpdateLogStream", ctx, mock.Anything).Return(&models.LogStream{}, nil)
 
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunPlanQueued,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanQueued, LatestJobID: &planJobID},
 			Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
@@ -160,7 +175,7 @@ func TestCancelActivePhase(t *testing.T) {
 		mockLogStreams.On("UpdateLogStream", ctx, mock.Anything).Return(&models.LogStream{}, nil)
 
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunApplyQueued,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
 			Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyQueued, LatestJobID: &applyJobID},
@@ -179,7 +194,7 @@ func TestCancelActivePhase(t *testing.T) {
 		mockJobs.On("UpdateJob", ctx, job).Return(job, nil)
 
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunPlanning,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanRunning, LatestJobID: &planJobID},
 		}
@@ -192,7 +207,7 @@ func TestCancelActivePhase(t *testing.T) {
 	t.Run("no active phase returns no changes", func(t *testing.T) {
 		mockJobs := db.NewMockJobs(t)
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunPlannedAndFinished,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished},
 		}
@@ -214,7 +229,7 @@ func TestCancelActivePhase(t *testing.T) {
 		mockLogStreams.On("UpdateLogStream", ctx, mock.Anything).Return(&models.LogStream{}, nil)
 
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunPreApplyRunning,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
 			Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
@@ -251,7 +266,7 @@ func TestCancelActivePhase(t *testing.T) {
 		mockLogStreams.On("UpdateLogStream", ctx, mock.Anything).Return(&models.LogStream{}, nil)
 
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunPostApplyRunning,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
 			Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyFinished},
@@ -291,11 +306,11 @@ func TestCancelRun_Execute_InvalidStates(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			run := &models.Run{Metadata: models.ResourceMetadata{ID: "run-1"}, Status: tt.status}
+			run := &models.Run{Metadata: models.ResourceMetadata{ID: auditTestRunID}, Status: tt.status}
 			runStore := store.NewRunStore(&db.Client{})
 			runStore.AddRun(run)
 
-			cmd := &CancelRun{in: &CancelRunInput{RunID: "run-1"}}
+			cmd := &CancelRun{in: &CancelRunInput{RunID: auditTestRunID}}
 			err := cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore})
 			require.Error(t, err)
 			assert.Equal(t, errors.EInvalid, errors.ErrorCode(err))
@@ -307,14 +322,14 @@ func TestCancelRun_Execute_ForceWithoutPriorGraceful(t *testing.T) {
 	ctx := context.Background()
 
 	run := &models.Run{
-		Metadata: models.ResourceMetadata{ID: "run-1"},
+		Metadata: models.ResourceMetadata{ID: auditTestRunID},
 		Status:   models.RunPlanning,
 		Plan:     models.Plan{ID: "plan-1", Status: models.PlanRunning},
 	}
 	runStore := store.NewRunStore(&db.Client{})
 	runStore.AddRun(run)
 
-	cmd := &CancelRun{in: &CancelRunInput{RunID: "run-1", Force: true}}
+	cmd := &CancelRun{in: &CancelRunInput{RunID: auditTestRunID, Force: true}}
 	err := cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore})
 	require.Error(t, err)
 	assert.Equal(t, errors.EInvalid, errors.ErrorCode(err))
@@ -326,7 +341,7 @@ func TestCancelRun_Execute_ForceBeforeWaitElapsed(t *testing.T) {
 
 	future := time.Now().UTC().Add(time.Hour)
 	run := &models.Run{
-		Metadata:               models.ResourceMetadata{ID: "run-1"},
+		Metadata:               models.ResourceMetadata{ID: auditTestRunID},
 		Status:                 models.RunPlanning,
 		Plan:                   models.Plan{ID: "plan-1", Status: models.PlanRunning},
 		ForceCancelAvailableAt: &future,
@@ -334,14 +349,14 @@ func TestCancelRun_Execute_ForceBeforeWaitElapsed(t *testing.T) {
 	runStore := store.NewRunStore(&db.Client{})
 	runStore.AddRun(run)
 
-	cmd := &CancelRun{in: &CancelRunInput{RunID: "run-1", Force: true}}
+	cmd := &CancelRun{in: &CancelRunInput{RunID: auditTestRunID, Force: true}}
 	err := cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore})
 	require.Error(t, err)
 	assert.Equal(t, errors.EInvalid, errors.ErrorCode(err))
 }
 
 func TestCancelRun_Execute_GracefulSetsForceCancelAvailableAt(t *testing.T) {
-	ctx := auth.WithCaller(context.Background(), auth.NewServiceAccountCaller("sa-1", "sa/path", nil, nil, nil))
+	ctx := auth.WithCaller(context.Background(), auth.NewServiceAccountCaller(auditTestServiceAccountID, "sa/path", nil, nil, nil))
 
 	// Graceful cancel of a running plan job: the job moves to canceling, the node is
 	// left running, and force-cancel becomes available after the delay.
@@ -365,16 +380,19 @@ func TestCancelRun_Execute_GracefulSetsForceCancelAvailableAt(t *testing.T) {
 	})).Return(&models.ActivityEvent{}, nil)
 
 	run := &models.Run{
-		Metadata: models.ResourceMetadata{ID: "run-1"},
+		Metadata: models.ResourceMetadata{ID: auditTestRunID},
 		Status:   models.RunPlanning,
 		Plan:     models.Plan{ID: "plan-1", Status: models.PlanRunning, LatestJobID: &planJobID},
 	}
 	runStore := store.NewRunStore(&db.Client{})
 	runStore.AddRun(run)
 
+	dbClient := &db.Client{Jobs: mockJobs, ActivityEvents: mockActivityEvents}
+	rec := audittest.Stub(t, dbClient)
+
 	cmd := &CancelRun{
-		dbClient:      &db.Client{Jobs: mockJobs, ActivityEvents: mockActivityEvents},
-		in:            &CancelRunInput{RunID: "run-1", CanceledBy: models.NewUserActor("8f9a0b1c-2d3e-4f5a-6b7c-8d9e0f1a2b3c").WithSubject("user@example.com")},
+		dbClient:      dbClient,
+		in:            &CancelRunInput{RunID: auditTestRunID, CanceledBy: models.NewUserActor("8f9a0b1c-2d3e-4f5a-6b7c-8d9e0f1a2b3c").WithSubject("user@example.com")},
 		namespacePath: "groupA/ws",
 	}
 
@@ -385,4 +403,10 @@ func TestCancelRun_Execute_GracefulSetsForceCancelAvailableAt(t *testing.T) {
 	// Plan node still running (runner must confirm), job requested to cancel.
 	assert.Equal(t, models.PlanRunning, run.Plan.Status)
 	assert.Equal(t, models.JobCanceling, job.GetStatus())
+
+	require.Equal(t, []audit.Action{audit.ActionRunCancel}, rec.Actions())
+	event := rec.Event(audit.ActionRunCancel)
+	assert.Equal(t, []audit.Target{{Type: trn.TypeRun, ID: auditTestRunID}}, event.Targets)
+	assert.JSONEq(t, `{"run_status":"planning"}`, string(event.Details))
+	assert.Equal(t, "groupA/ws", event.NamespacePathSnapshot)
 }

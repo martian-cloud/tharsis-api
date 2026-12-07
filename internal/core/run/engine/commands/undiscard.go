@@ -3,7 +3,7 @@ package commands
 import (
 	"context"
 
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/statemachine"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
@@ -31,7 +31,7 @@ type UndiscardRun struct {
 	Updated *models.Run
 }
 
-// Prepare resolves the workspace namespace path used for the undiscard activity event. It
+// Prepare resolves the workspace namespace path used for the undiscard audit event. It
 // runs before the transaction is opened.
 func (c *UndiscardRun) Prepare(ctx context.Context) error {
 	run, err := c.dbClient.Runs.GetRunByID(ctx, c.in.RunID)
@@ -76,16 +76,8 @@ func (c *UndiscardRun) Execute(ctx context.Context, input *types.ExecuteInput) e
 		return err
 	}
 
-	if _, err := activity.CreateActivityEvent(ctx, c.dbClient, &activity.CreateActivityEventInput{
-		NamespacePath: &c.namespacePath,
-		Action:        models.ActionUpdate,
-		TargetType:    models.TargetRun,
-		TargetID:      run.Metadata.ID,
-		Payload: &models.ActivityEventUpdateRunPayload{
-			Type: string(models.RunUpdateTypeUndiscard),
-		},
-	}); err != nil {
-		return errors.Wrap(err, "failed to create activity event")
+	if err := audit.CreateAuditEvent(ctx, c.dbClient, audit.RunUndiscard(run, c.namespacePath)); err != nil {
+		return errors.Wrap(err, "failed to create audit event")
 	}
 
 	c.Updated = run

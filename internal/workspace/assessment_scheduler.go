@@ -470,9 +470,8 @@ func (a *AssessmentScheduler) startWorkspaceAssessment(ctx context.Context, work
 		CreatedBy:               models.SystemActor(),
 		WorkspaceID:             workspace.Metadata.ID,
 		LatestAssessmentVersion: latestAssessmentVersion,
-		// Scheduler-triggered assessments run automatically and frequently, so suppress
-		// the run-creation activity event to avoid flooding the activity feed.
-		SkipActivityEvent: true,
+		// Frequent and automatic, so the run's creation isn't audited or put in the activity feed.
+		Scheduled: true,
 	})
 	if err = a.cmdProcessor.ProcessCommand(ctx, cmd); err != nil {
 		// Errors are classified by the caller, which is the single place that decides whether a

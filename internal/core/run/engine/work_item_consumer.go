@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/admission"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/commands"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
@@ -306,12 +307,12 @@ func (s *WorkItemConsumer) handleDiscardStalePlannedRunsForWorkspace(ctx context
 		return err
 	}
 
+	// These discards are the system's: their audit events name it as the actor, and they record no activity event.
+	systemCtx := auth.WithCaller(ctx, &auth.SystemCaller{})
 	for _, run := range result.Runs {
-		// These system-initiated discards aren't attributed to a user, so they record no
-		// activity event (and need no caller on the context). Return any error so the work
-		// item is redelivered rather than acked; discard is idempotent — an already-discarded
-		// run is no longer planned, so the status filter excludes it on the retry.
-		if err := s.processor.ProcessCommand(ctx, s.factory.NewDiscardRun(&commands.DiscardRunInput{
+		// Return any error so the work item is redelivered rather than acked; discard is idempotent — an
+		// already-discarded run is no longer planned, so the status filter excludes it on the retry.
+		if err := s.processor.ProcessCommand(systemCtx, s.factory.NewDiscardRun(&commands.DiscardRunInput{
 			RunID:             run.Metadata.ID,
 			SkipActivityEvent: true,
 		})); err != nil {

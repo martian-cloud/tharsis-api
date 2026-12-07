@@ -11,7 +11,7 @@ import CopyButton from '../common/CopyButton';
 import { Mono } from './AuditEventField';
 import AuditLogLabel from './AuditLogLabel';
 import { useAuditEventTime } from './auditEventTime';
-import { AuditEventListItemFragment_event$data } from './__generated__/AuditEventListItemFragment_event.graphql';
+import { AuditEventCardFragment_event$data } from './__generated__/AuditEventCardFragment_event.graphql';
 import { AuditEventProofVerifyMutation } from './__generated__/AuditEventProofVerifyMutation.graphql';
 
 // CheckpointStatus is whether an event is in its log's latest signed checkpoint, so its inclusion can be proven,
@@ -26,7 +26,7 @@ const CHECKPOINT_LABELS: Record<CheckpointStatus, string> = {
 
 // checkpointStatus reads an event's checkpoint status from its log: a checkpoint covers every position below its
 // size.
-function checkpointStatus(data: AuditEventListItemFragment_event$data): CheckpointStatus {
+function checkpointStatus(data: AuditEventCardFragment_event$data): CheckpointStatus {
     if (!data.auditLog) {
         return 'unknown';
     }
@@ -70,7 +70,7 @@ const verifyMutation = graphql`
 // the server check the event against the log's latest signed checkpoint, which catches an event row, tile or
 // checkpoint changed after it was published. Independent proof, which doesn't rest on the server's word, is
 // verified with the gRPC AuditLogs proofs.
-function AuditEventProof({ data }: { data: AuditEventListItemFragment_event$data }) {
+function AuditEventProof({ data }: { data: AuditEventCardFragment_event$data }) {
     const [commitVerify, verifying] = useMutation<AuditEventProofVerifyMutation>(verifyMutation);
     const [open, setOpen] = useState(false);
     const [verification, setVerification] = useState<Verification>({ status: 'idle' });

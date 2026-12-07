@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/rules"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/statemachine"
@@ -41,7 +42,7 @@ type SetRunGateDecisionInput struct {
 // transaction. Reject: records the decision and leaves the gate pending (advisory only).
 // Override: bypasses approvals, setting the gate to overridden — recording the overriding subject
 // and their comment on the gate, since no approval row is written — and immediately advancing the
-// blocked post-plan stage.
+// blocked post-plan stage. Every decision records its run_gate audit event in the same transaction.
 type SetRunGateDecision struct {
 	dbClient *db.Client
 	in       *SetRunGateDecisionInput
@@ -49,6 +50,9 @@ type SetRunGateDecision struct {
 	// Populated once Execute succeeds.
 	UpdatedGate *models.RunGate
 	Updated     *models.Run
+
+	// coveredRules are the gate rules an approve or reject counted toward, which its audit event records.
+	coveredRules []string
 }
 
 // Execute dispatches to the approve/reject path or the override path based on the decision.
@@ -66,12 +70,31 @@ func (c *SetRunGateDecision) Execute(ctx context.Context, input *types.ExecuteIn
 
 	switch c.in.Decision {
 	case GateDecisionApprove, GateDecisionReject:
-		return c.executeDecision(ctx, gate, input)
+		err = c.executeDecision(ctx, gate, input)
 	case GateDecisionOverride:
-		return c.executeOverride(ctx, gate, input)
+		err = c.executeOverride(ctx, gate, input)
 	default:
 		return errors.New("unsupported gate decision: %s", c.in.Decision, errors.WithErrorCode(errors.EInvalid))
 	}
+	if err != nil {
+		return err
+	}
+
+	workspacePath := c.Updated.GetWorkspacePath()
+	var event *audit.CreateAuditEventInput
+	switch c.in.Decision {
+	case GateDecisionApprove:
+		event = audit.RunGateApprove(c.UpdatedGate, workspacePath, c.in.Comment, c.coveredRules)
+	case GateDecisionReject:
+		event = audit.RunGateReject(c.UpdatedGate, workspacePath, c.in.Comment, c.coveredRules)
+	default:
+		event = audit.RunGateOverride(c.UpdatedGate, workspacePath, c.in.Comment)
+	}
+	if err = audit.CreateAuditEvent(ctx, c.dbClient, event); err != nil {
+		return errors.Wrap(err, "failed to create audit event")
+	}
+
+	return nil
 }
 
 func (c *SetRunGateDecision) executeDecision(ctx context.Context, gate *models.RunGate, input *types.ExecuteInput) error {
@@ -103,6 +126,7 @@ func (c *SetRunGateDecision) executeDecision(ctx context.Context, gate *models.R
 	if len(coveredRules) == 0 {
 		return errors.New("caller is not an eligible approver for this run gate", errors.WithErrorCode(errors.EForbidden))
 	}
+	c.coveredRules = coveredRules
 
 	// Resolve the caller's principal FK for the approval row (nullable so a later deletion is
 	// tolerated); CreatedBy separately records the caller's typed actor.

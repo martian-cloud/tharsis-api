@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/usersession"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 )
 
@@ -79,7 +79,7 @@ func TestValidateCSRFToken(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			sessionManager := auth.NewMockUserSessionManager(t)
+			sessionManager := usersession.NewMockManager(t)
 			sessionManager.On("GetUserSessionCSRFTokenCookieName").Return(csrfCookieName).Maybe()
 			sessionManager.On("GetUserSessionAccessTokenCookieName").Return(accessCookieName).Maybe()
 			if test.expectVerify {
@@ -94,7 +94,7 @@ func TestValidateCSRFToken(t *testing.T) {
 				r.AddCookie(&http.Cookie{Name: csrfCookieName, Value: test.csrfCookie})
 			}
 			if test.csrfHeader != "" {
-				r.Header.Set(auth.CSRFTokenHeader, test.csrfHeader)
+				r.Header.Set(usersession.CSRFTokenHeader, test.csrfHeader)
 			}
 			if test.bearerToken {
 				r.Header.Set("Authorization", "Bearer access-token")

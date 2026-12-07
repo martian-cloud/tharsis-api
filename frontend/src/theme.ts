@@ -230,6 +230,13 @@ export default createTheme({
         }
     },
     components: {
+        MuiCssBaseline: {
+            styleOverrides: {
+                // Thin scrollbars inside nested scroll areas; the page scrollbar keeps its full width.
+                '*': { scrollbarWidth: 'thin' },
+                html: { scrollbarWidth: 'auto' },
+            },
+        },
         MuiPaper: {
             defaultProps: {
                 elevation: 0,

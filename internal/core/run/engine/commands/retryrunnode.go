@@ -3,7 +3,7 @@ package commands
 import (
 	"context"
 
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/statemachine"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
@@ -20,7 +20,7 @@ type RetryRunNodeInput struct {
 // RetryRunNode resets a failed or canceled plan/apply node — or a failed, canceled, or soft-failed
 // policy check node — back to pending. Once the node is pending the existing pipeline takes over: the
 // admission transformer re-queues it and the job-creation transformer creates a new job. Prepare
-// resolves the workspace namespace path used for the retry activity event; the reset itself is an
+// resolves the workspace namespace path used for the retry audit event; the reset itself is an
 // in-transaction state change recorded alongside the event in Execute.
 type RetryRunNode struct {
 	dbClient *db.Client
@@ -33,7 +33,7 @@ type RetryRunNode struct {
 	Updated *models.Run
 }
 
-// Prepare resolves the workspace namespace path used for the retry activity event. It
+// Prepare resolves the workspace namespace path used for the retry audit event. It
 // runs before the transaction is opened (Execute validates the run is in a retryable state).
 func (c *RetryRunNode) Prepare(ctx context.Context) error {
 	run, err := c.dbClient.Runs.GetRunByID(ctx, c.in.RunID)
@@ -71,12 +71,15 @@ func (c *RetryRunNode) Execute(ctx context.Context, input *types.ExecuteInput) e
 	}
 
 	var changes []statemachine.NodeStatusChange
+	// previousStatus is the node's status before the retry, which its audit event records.
+	var previousStatus string
 
 	switch c.in.NodePath {
 	case models.PlanNodePath:
 		if run.Plan.Status != models.PlanErrored && run.Plan.Status != models.PlanCanceled {
 			return errors.New("plan node can only be retried when it is failed or canceled", errors.WithErrorCode(errors.EConflict))
 		}
+		previousStatus = string(run.Plan.Status)
 		changes, err = statemachine.SetPlanStatus(run, models.PlanPending)
 		if err != nil {
 			return err
@@ -89,6 +92,7 @@ func (c *RetryRunNode) Execute(ctx context.Context, input *types.ExecuteInput) e
 		if run.Apply.Status != models.ApplyErrored && run.Apply.Status != models.ApplyCanceled {
 			return errors.New("apply node can only be retried when it is failed or canceled", errors.WithErrorCode(errors.EConflict))
 		}
+		previousStatus = string(run.Apply.Status)
 		changes, err = statemachine.SetApplyStatus(run, models.ApplyPending)
 		if err != nil {
 			return err
@@ -120,6 +124,7 @@ func (c *RetryRunNode) Execute(ctx context.Context, input *types.ExecuteInput) e
 		// is not set straight to queued because that would create the job immediately, and the retried
 		// run has already released its workspace slot — a gated stage returns to pending and must be
 		// re-admitted first.
+		previousStatus = string(check.Status)
 		changes, err = statemachine.SetPolicyCheckStatus(run, check.GetPath(), models.PolicyCheckPending)
 		if err != nil {
 			return err
@@ -150,18 +155,8 @@ func (c *RetryRunNode) Execute(ctx context.Context, input *types.ExecuteInput) e
 		return err
 	}
 
-	nodePath := c.in.NodePath
-	if _, err := activity.CreateActivityEvent(ctx, c.dbClient, &activity.CreateActivityEventInput{
-		NamespacePath: &c.namespacePath,
-		Action:        models.ActionUpdate,
-		TargetType:    models.TargetRun,
-		TargetID:      run.Metadata.ID,
-		Payload: &models.ActivityEventUpdateRunPayload{
-			Type:     string(models.RunUpdateTypeRetry),
-			NodePath: &nodePath,
-		},
-	}); err != nil {
-		return errors.Wrap(err, "failed to create activity event")
+	if err := audit.CreateAuditEvent(ctx, c.dbClient, audit.RunNodeRetry(run, c.namespacePath, c.in.NodePath, previousStatus)); err != nil {
+		return errors.Wrap(err, "failed to create audit event")
 	}
 
 	c.Updated = run

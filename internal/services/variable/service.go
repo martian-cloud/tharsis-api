@@ -9,7 +9,7 @@ import (
 
 	"github.com/aws/smithy-go/ptr"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -367,20 +367,27 @@ func (s *service) GetVariablesByIDs(ctx context.Context, ids []string) ([]models
 		return nil, errors.Wrap(err, "failed to get variables", errors.WithSpan(span))
 	}
 
-	namespacePaths := []string{}
+	// Sensitive values are never populated by the DB layer, so no masking is needed here. Variables the caller
+	// can't view are left out rather than failing the whole request, so one inaccessible ID in a batch doesn't hide
+	// the rest; each namespace is checked once.
+	viewable := map[string]bool{}
+	var variables []models.Variable
 	for _, variable := range resp.Variables {
-		namespacePaths = append(namespacePaths, variable.NamespacePath)
-	}
-
-	// Sensitive values are never populated by the DB layer, so no masking is needed here.
-	// This just verifies the caller can view variables in every namespace involved.
-	for _, namespacePath := range namespacePaths {
-		if err = caller.RequirePermission(ctx, models.ViewVariablePermission, auth.WithNamespacePath(namespacePath)); err != nil {
-			return nil, err
+		allowed, checked := viewable[variable.NamespacePath]
+		if !checked {
+			err = caller.RequirePermission(ctx, models.ViewVariablePermission, auth.WithNamespacePath(variable.NamespacePath))
+			if code := errors.ErrorCode(err); err != nil && code != errors.EForbidden && code != errors.ENotFound {
+				return nil, err
+			}
+			allowed = err == nil
+			viewable[variable.NamespacePath] = allowed
+		}
+		if allowed {
+			variables = append(variables, variable)
 		}
 	}
 
-	return resp.Variables, nil
+	return variables, nil
 }
 
 func (s *service) SetVariables(ctx context.Context, input *SetVariablesInput) error {
@@ -540,29 +547,19 @@ func (s *service) SetVariables(ctx context.Context, input *SetVariablesInput) er
 		}
 	}
 
-	targetType, targetID, err := s.getTargetTypeID(txContext, input.NamespacePath)
+	namespace, err := s.getVariableNamespace(txContext, input.NamespacePath)
 	if err != nil {
-		return errors.Wrap(err, "failed to get target type ID", errors.WithSpan(span))
+		return errors.Wrap(err, "failed to get variable namespace", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &input.NamespacePath,
-			Action:        models.ActionSetVariables,
-			TargetType:    targetType,
-			TargetID:      targetID,
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.VariableSet(namespace, input.Category,
+		len(variablesToCreate), len(variablesToUpdate), len(variablesToDelete))); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Set variables for namespace.",
-		"namespacePath", input.NamespacePath,
-		"category", input.Category,
-	)
 
 	return nil
 }
@@ -666,24 +663,13 @@ func (s *service) CreateVariable(ctx context.Context, input *CreateVariableInput
 		return nil, errors.Wrap(err, "failed to check limit for variables per namespace", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &input.NamespacePath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetVariable,
-			TargetID:      variable.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.VariableCreate(variable)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a new variable.",
-		"namespacePath", input.NamespacePath,
-		"variableID", variable.Metadata.ID,
-	)
 
 	return variable, nil
 }
@@ -741,6 +727,8 @@ func (s *service) UpdateVariable(ctx context.Context, input *UpdateVariableInput
 		}
 	}
 
+	previous := *variable
+
 	// Set updated fields
 	variable.Key = input.Key
 	variable.Hcl = input.Hcl
@@ -775,24 +763,14 @@ func (s *service) UpdateVariable(ctx context.Context, input *UpdateVariableInput
 		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &updatedVariable.NamespacePath,
-			Action:        models.ActionUpdate,
-			TargetType:    models.TargetVariable,
-			TargetID:      updatedVariable.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.VariableUpdate(&previous, updatedVariable)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Updated a variable.",
-		"namespacePath", variable.NamespacePath,
-		"variableID", updatedVariable.Metadata.ID,
-	)
 	return updatedVariable, nil
 }
 
@@ -831,71 +809,40 @@ func (s *service) DeleteVariable(ctx context.Context, input *DeleteVariableInput
 		}
 	}()
 
-	s.logger.WithContextFields(ctx).Infow("Requested deletion of a variable.",
-		"namespacePath", variable.NamespacePath,
-		"variableID", variable.Metadata.ID,
-	)
-
 	err = s.dbClient.Variables.DeleteVariable(txContext, variable)
 	if err != nil {
 		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
 	}
 
-	targetType, targetID, err := s.getTargetTypeID(txContext, variable.NamespacePath)
+	namespace, err := s.getVariableNamespace(txContext, variable.NamespacePath)
 	if err != nil {
-		return errors.Wrap(err, "failed to get target type ID", errors.WithSpan(span))
+		return errors.Wrap(err, "failed to get variable namespace", errors.WithSpan(span))
 	}
 
-	// Record a DeleteChildResource activity event whether the variable was group-level or workspace-level.
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &variable.NamespacePath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    targetType,
-			TargetID:      targetID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				Name: variable.Key,
-				ID:   variable.Metadata.ID,
-				Type: string(models.TargetVariable),
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.VariableDelete(variable, namespace)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Deleted a variable.",
-		"namespacePath", variable.NamespacePath,
-		"variableID", variable.Metadata.ID,
-	)
-
 	return nil
 }
 
-// getTargetTypeID returns the target type and the target ID, whether the target is a group or a workspace.
-func (s *service) getTargetTypeID(ctx context.Context,
-	namespacePath string,
-) (models.ActivityEventTargetType, string, error) {
-	var targetType models.ActivityEventTargetType
-	targetID := ""
+// getVariableNamespace returns the group or workspace at namespacePath.
+func (s *service) getVariableNamespace(ctx context.Context, namespacePath string) (audit.VariableNamespace, error) {
 	group, gErr := s.dbClient.Groups.GetGroupByTRN(ctx, trn.TypeGroup.Build(namespacePath))
 	if (gErr == nil) && (group != nil) {
-		targetType = models.TargetGroup
-		targetID = group.Metadata.ID
-	} else {
-		workspace, wErr := s.dbClient.Workspaces.GetWorkspaceByTRN(ctx, trn.TypeWorkspace.Build(namespacePath))
-		if (wErr == nil) && (workspace != nil) {
-			targetType = models.TargetWorkspace
-			targetID = workspace.Metadata.ID
-		}
-	}
-	if targetID == "" {
-		return "", "", fmt.Errorf("failed to find group or workspace ID with path %s", namespacePath)
+		return audit.VariableNamespace{Group: group}, nil
 	}
 
-	return targetType, targetID, nil
+	workspace, wErr := s.dbClient.Workspaces.GetWorkspaceByTRN(ctx, trn.TypeWorkspace.Build(namespacePath))
+	if (wErr == nil) && (workspace != nil) {
+		return audit.VariableNamespace{Workspace: workspace}, nil
+	}
+
+	return audit.VariableNamespace{}, fmt.Errorf("failed to find group or workspace ID with path %s", namespacePath)
 }
 
 func (s *service) getVariableByID(ctx context.Context, variableID string) (*models.Variable, error) {

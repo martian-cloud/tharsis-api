@@ -137,7 +137,7 @@ type Client struct {
 	AuditLogs                        AuditLogs
 	AuditEventOutbox                 AuditEventOutbox
 	AuditEvents                      AuditEvents
-	AuditPartitions                  AuditPartitions
+	Partitions                       Partitions
 	AuditPIIKeys                     AuditPIIKeys
 	IntermediateDataKeys             IntermediateDataKeys
 	VCSEvents                        VCSEvents
@@ -278,7 +278,7 @@ func NewClient(
 	dbClient.AuditLogs = NewAuditLogs(dbClient)
 	dbClient.AuditEventOutbox = NewAuditEventOutbox(dbClient)
 	dbClient.AuditEvents = NewAuditEvents(dbClient)
-	dbClient.AuditPartitions = NewAuditPartitions(dbClient)
+	dbClient.Partitions = NewPartitions(dbClient)
 	dbClient.AuditPIIKeys = NewAuditPIIKeys(dbClient)
 	dbClient.IntermediateDataKeys = NewIntermediateDataKeys(dbClient)
 	dbClient.VCSEvents = NewVCSEvents(dbClient)

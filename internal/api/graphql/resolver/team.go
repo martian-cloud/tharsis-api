@@ -374,23 +374,32 @@ func RegisterTeamLoader(collection *loader.Collection) {
 	collection.Register(teamLoaderKey, teamBatchFunc)
 }
 
-func loadTeam(ctx context.Context, id string) (*models.Team, error) {
+// queueTeam adds a team to the data loader's next batch and returns a function that waits for it, so
+// several can be queued before waiting and go in one batch.
+func queueTeam(ctx context.Context, id string) func() (*models.Team, error) {
 	ldr, err := loader.Extract(ctx, teamLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.Team, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.Team, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	team, ok := data.(models.Team)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		team, ok := data.(models.Team)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &team, nil
+		return &team, nil
+	}
+}
+
+func loadTeam(ctx context.Context, id string) (*models.Team, error) {
+	return queueTeam(ctx, id)()
 }
 
 func teamBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

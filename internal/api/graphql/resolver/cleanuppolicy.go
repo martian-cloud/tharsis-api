@@ -557,23 +557,32 @@ func RegisterCleanupPolicyLoader(collection *loader.Collection) {
 	collection.Register(cleanupPolicyLoaderKey, cleanupPolicyBatchFunc)
 }
 
-func loadCleanupPolicy(ctx context.Context, id string) (*models.CleanupPolicy, error) {
+// queueCleanupPolicy adds a cleanup policy to the data loader's next batch and returns a function that waits for it,
+// so several can be queued before waiting and go in one batch.
+func queueCleanupPolicy(ctx context.Context, id string) func() (*models.CleanupPolicy, error) {
 	ldr, err := loader.Extract(ctx, cleanupPolicyLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.CleanupPolicy, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.CleanupPolicy, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	policy, ok := data.(*models.CleanupPolicy)
-	if !ok {
-		return nil, errors.New("wrong type")
-	}
+		policy, ok := data.(*models.CleanupPolicy)
+		if !ok {
+			return nil, errors.New("wrong type")
+		}
 
-	return policy, nil
+		return policy, nil
+	}
+}
+
+func loadCleanupPolicy(ctx context.Context, id string) (*models.CleanupPolicy, error) {
+	return queueCleanupPolicy(ctx, id)()
 }
 
 func cleanupPolicyBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

@@ -10,11 +10,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/store"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 func TestDiscardRun_Prepare(t *testing.T) {
@@ -22,41 +25,45 @@ func TestDiscardRun_Prepare(t *testing.T) {
 
 	t.Run("resolves the workspace namespace path", func(t *testing.T) {
 		mockRuns := db.NewMockRuns(t)
-		mockRuns.On("GetRunByID", bg, "run-1").
-			Return(&models.Run{Metadata: models.ResourceMetadata{ID: "run-1"}, WorkspaceID: "ws-1"}, nil)
+		mockRuns.On("GetRunByID", bg, auditTestRunID).
+			Return(&models.Run{Metadata: models.ResourceMetadata{ID: auditTestRunID}, WorkspaceID: "ws-1"}, nil)
 
 		mockWorkspaces := db.NewMockWorkspaces(t)
 		mockWorkspaces.On("GetWorkspaceByID", bg, "ws-1").Return(&models.Workspace{FullPath: "groupA/ws"}, nil)
 
 		cmd := &DiscardRun{
 			dbClient: &db.Client{Runs: mockRuns, Workspaces: mockWorkspaces},
-			in:       &DiscardRunInput{RunID: "run-1"},
+			in:       &DiscardRunInput{RunID: auditTestRunID},
 		}
 
 		require.NoError(t, cmd.Prepare(bg))
 		assert.Equal(t, "groupA/ws", cmd.namespacePath)
 	})
 
-	t.Run("SkipActivityEvent short-circuits without any lookups", func(t *testing.T) {
-		// With the activity event suppressed there is no namespace to resolve, so
-		// Prepare is a no-op. NewMockRuns(t) fails on any unexpected call, so leaving
-		// the db client empty (and never stubbing GetRunByID) verifies nothing is read.
+	t.Run("SkipActivityEvent still resolves the namespace path for the audit event", func(t *testing.T) {
+		mockRuns := db.NewMockRuns(t)
+		mockRuns.On("GetRunByID", bg, auditTestRunID).
+			Return(&models.Run{Metadata: models.ResourceMetadata{ID: auditTestRunID}, WorkspaceID: "ws-1"}, nil)
+
+		mockWorkspaces := db.NewMockWorkspaces(t)
+		mockWorkspaces.On("GetWorkspaceByID", bg, "ws-1").Return(&models.Workspace{FullPath: "groupA/ws"}, nil)
+
 		cmd := &DiscardRun{
-			dbClient: &db.Client{Runs: db.NewMockRuns(t)},
-			in:       &DiscardRunInput{RunID: "run-1", SkipActivityEvent: true},
+			dbClient: &db.Client{Runs: mockRuns, Workspaces: mockWorkspaces},
+			in:       &DiscardRunInput{RunID: auditTestRunID, SkipActivityEvent: true},
 		}
 
 		require.NoError(t, cmd.Prepare(bg))
-		assert.Empty(t, cmd.namespacePath)
+		assert.Equal(t, "groupA/ws", cmd.namespacePath)
 	})
 
 	t.Run("missing run yields not found", func(t *testing.T) {
 		mockRuns := db.NewMockRuns(t)
-		mockRuns.On("GetRunByID", bg, "run-1").Return(nil, nil)
+		mockRuns.On("GetRunByID", bg, auditTestRunID).Return(nil, nil)
 
 		cmd := &DiscardRun{
 			dbClient: &db.Client{Runs: mockRuns},
-			in:       &DiscardRunInput{RunID: "run-1"},
+			in:       &DiscardRunInput{RunID: auditTestRunID},
 		}
 
 		err := cmd.Prepare(bg)
@@ -66,15 +73,15 @@ func TestDiscardRun_Prepare(t *testing.T) {
 
 	t.Run("missing workspace yields not found", func(t *testing.T) {
 		mockRuns := db.NewMockRuns(t)
-		mockRuns.On("GetRunByID", bg, "run-1").
-			Return(&models.Run{Metadata: models.ResourceMetadata{ID: "run-1"}, WorkspaceID: "ws-1"}, nil)
+		mockRuns.On("GetRunByID", bg, auditTestRunID).
+			Return(&models.Run{Metadata: models.ResourceMetadata{ID: auditTestRunID}, WorkspaceID: "ws-1"}, nil)
 
 		mockWorkspaces := db.NewMockWorkspaces(t)
 		mockWorkspaces.On("GetWorkspaceByID", bg, "ws-1").Return(nil, nil)
 
 		cmd := &DiscardRun{
 			dbClient: &db.Client{Runs: mockRuns, Workspaces: mockWorkspaces},
-			in:       &DiscardRunInput{RunID: "run-1"},
+			in:       &DiscardRunInput{RunID: auditTestRunID},
 		}
 
 		err := cmd.Prepare(bg)
@@ -84,7 +91,7 @@ func TestDiscardRun_Prepare(t *testing.T) {
 }
 
 func TestDiscardRun_Execute(t *testing.T) {
-	ctx := auth.WithCaller(context.Background(), auth.NewServiceAccountCaller("sa-1", "sa/path", nil, nil, nil))
+	ctx := auth.WithCaller(context.Background(), auth.NewServiceAccountCaller(auditTestServiceAccountID, "sa/path", nil, nil, nil))
 
 	t.Run("discards a planned run and records an activity event", func(t *testing.T) {
 		mockActivityEvents := db.NewMockActivityEvents(t)
@@ -101,7 +108,7 @@ func TestDiscardRun_Execute(t *testing.T) {
 		})).Return(&models.ActivityEvent{}, nil)
 
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunPlanned,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
 			Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
@@ -109,9 +116,12 @@ func TestDiscardRun_Execute(t *testing.T) {
 		runStore := store.NewRunStore(&db.Client{})
 		runStore.AddRun(run)
 
+		dbClient := &db.Client{ActivityEvents: mockActivityEvents}
+		rec := audittest.Stub(t, dbClient)
+
 		cmd := &DiscardRun{
-			dbClient:      &db.Client{ActivityEvents: mockActivityEvents},
-			in:            &DiscardRunInput{RunID: "run-1"},
+			dbClient:      dbClient,
+			in:            &DiscardRunInput{RunID: auditTestRunID},
 			namespacePath: "groupA/ws",
 		}
 
@@ -120,6 +130,9 @@ func TestDiscardRun_Execute(t *testing.T) {
 		assert.Equal(t, models.RunDiscarded, cmd.Updated.Status)
 		// The never-started apply node is marked skipped.
 		assert.Equal(t, models.ApplySkipped, cmd.Updated.Apply.Status)
+
+		require.Equal(t, []audit.Action{audit.ActionRunDiscard}, rec.Actions())
+		assert.Equal(t, []audit.Target{{Type: trn.TypeRun, ID: auditTestRunID}}, rec.Event(audit.ActionRunDiscard).Targets)
 	})
 
 	t.Run("discards a run awaiting a pre-plan override", func(t *testing.T) {
@@ -129,7 +142,7 @@ func TestDiscardRun_Execute(t *testing.T) {
 		// A run blocked awaiting a pre-plan policy override (the plan has not run) is discardable —
 		// declining the override abandons the run, which is what the terraform CLI does.
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunPrePlanAwaitingDecision,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanCreated, HasChanges: true},
 			Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
@@ -143,8 +156,8 @@ func TestDiscardRun_Execute(t *testing.T) {
 		runStore.AddRun(run)
 
 		cmd := &DiscardRun{
-			dbClient:      &db.Client{ActivityEvents: mockActivityEvents},
-			in:            &DiscardRunInput{RunID: "run-1"},
+			dbClient:      auditedDBClient(t, &db.Client{ActivityEvents: mockActivityEvents}),
+			in:            &DiscardRunInput{RunID: auditTestRunID},
 			namespacePath: "groupA/ws",
 		}
 
@@ -167,7 +180,7 @@ func TestDiscardRun_Execute(t *testing.T) {
 		// A run blocked awaiting a pre-apply policy override (the plan has finished, the apply has not
 		// started) is discardable, the same as one blocked at a pre-plan or post-plan gate.
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunPreApplyAwaitingDecision,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
 			Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
@@ -181,8 +194,8 @@ func TestDiscardRun_Execute(t *testing.T) {
 		runStore.AddRun(run)
 
 		cmd := &DiscardRun{
-			dbClient:      &db.Client{ActivityEvents: mockActivityEvents},
-			in:            &DiscardRunInput{RunID: "run-1"},
+			dbClient:      auditedDBClient(t, &db.Client{ActivityEvents: mockActivityEvents}),
+			in:            &DiscardRunInput{RunID: auditTestRunID},
 			namespacePath: "groupA/ws",
 		}
 
@@ -203,7 +216,7 @@ func TestDiscardRun_Execute(t *testing.T) {
 		mockActivityEvents := db.NewMockActivityEvents(t)
 
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunApplying,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
 			Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyRunning},
@@ -212,8 +225,8 @@ func TestDiscardRun_Execute(t *testing.T) {
 		runStore.AddRun(run)
 
 		cmd := &DiscardRun{
-			dbClient:      &db.Client{ActivityEvents: mockActivityEvents},
-			in:            &DiscardRunInput{RunID: "run-1"},
+			dbClient:      auditedDBClient(t, &db.Client{ActivityEvents: mockActivityEvents}),
+			in:            &DiscardRunInput{RunID: auditTestRunID},
 			namespacePath: "groupA/ws",
 		}
 
@@ -224,12 +237,10 @@ func TestDiscardRun_Execute(t *testing.T) {
 	})
 
 	t.Run("SkipActivityEvent discards without recording an activity event", func(t *testing.T) {
-		// NewMockActivityEvents(t) fails the test on any unexpected call, so a
-		// CreateActivityEvent here would fail — verifying the event is suppressed.
 		mockActivityEvents := db.NewMockActivityEvents(t)
 
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunPlanned,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
 			Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
@@ -237,14 +248,46 @@ func TestDiscardRun_Execute(t *testing.T) {
 		runStore := store.NewRunStore(&db.Client{})
 		runStore.AddRun(run)
 
+		dbClient := &db.Client{ActivityEvents: mockActivityEvents}
+		rec := audittest.Stub(t, dbClient)
+
 		cmd := &DiscardRun{
-			dbClient: &db.Client{ActivityEvents: mockActivityEvents},
-			in:       &DiscardRunInput{RunID: "run-1", SkipActivityEvent: true},
+			dbClient:      dbClient,
+			in:            &DiscardRunInput{RunID: auditTestRunID, SkipActivityEvent: true},
+			namespacePath: "groupA/ws",
 		}
 
 		require.NoError(t, cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore}))
 		require.NotNil(t, cmd.Updated)
 		assert.Equal(t, models.RunDiscarded, cmd.Updated.Status)
 		mockActivityEvents.AssertNotCalled(t, "CreateActivityEvent", mock.Anything, mock.Anything)
+		// Only the activity event is suppressed.
+		assert.Equal(t, []audit.Action{audit.ActionRunDiscard}, rec.Actions())
+	})
+
+	t.Run("a system caller's discard is recorded as the system's", func(t *testing.T) {
+		run := &models.Run{
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
+			Status:   models.RunPlanned,
+			Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
+			Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
+		}
+		runStore := store.NewRunStore(&db.Client{})
+		runStore.AddRun(run)
+
+		dbClient := &db.Client{}
+		rec := audittest.Stub(t, dbClient)
+
+		cmd := &DiscardRun{
+			dbClient:      dbClient,
+			in:            &DiscardRunInput{RunID: auditTestRunID, SkipActivityEvent: true},
+			namespacePath: "groupA/ws",
+		}
+
+		require.NoError(t, cmd.Execute(auth.WithCaller(context.Background(), &auth.SystemCaller{}), &types.ExecuteInput{RunStore: runStore}))
+		event := rec.Event(audit.ActionRunDiscard)
+		require.NotNil(t, event)
+		assert.Equal(t, audit.ActorTypeSystem, event.Actor.Type)
+		assert.Empty(t, rec.ActivityEvents())
 	})
 }

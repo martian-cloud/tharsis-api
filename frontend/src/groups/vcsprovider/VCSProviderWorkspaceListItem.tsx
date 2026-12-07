@@ -2,7 +2,7 @@ import { Box, Link, ListItemButton, Typography } from '@mui/material';
 import graphql from 'babel-plugin-relay/macro';
 import { useFragment } from 'react-relay/hooks';
 import { Link as RouterLink } from 'react-router-dom';
-import NamespaceAvatar from '../../common/NamespaceAvatar';
+import NamespaceIcon from '../../common/NamespaceIcon';
 import Timestamp from '../../common/Timestamp';
 import { VCSProviderWorkspaceListItemFragment_workspace$key } from './__generated__/VCSProviderWorkspaceListItemFragment_workspace.graphql';
 
@@ -25,7 +25,7 @@ function VCSProviderWorkspaceListItem({ fragmentRef, last }: Props) {
 
     return (
         <ListItemButton divider={!last} component={RouterLink} to={`/groups/${data.fullPath}`}>
-            <NamespaceAvatar name={data.name} type="workspace" sx={{ marginRight: 2 }} />
+            <NamespaceIcon type="workspace" sx={{ mr: 1 }} />
             <Box sx={{
                 display: 'flex',
                 flexGrow: 1,

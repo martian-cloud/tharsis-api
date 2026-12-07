@@ -846,23 +846,32 @@ func RegisterJobLoader(collection *loader.Collection) {
 	collection.Register(jobLoaderKey, jobBatchFunc)
 }
 
-func loadJob(ctx context.Context, id string) (*models.Job, error) {
+// queueJob adds a job to the data loader's next batch and returns a function that waits for it,
+// so several can be queued before waiting and go in one batch.
+func queueJob(ctx context.Context, id string) func() (*models.Job, error) {
 	ldr, err := loader.Extract(ctx, jobLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.Job, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.Job, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	job, ok := data.(models.Job)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		job, ok := data.(models.Job)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &job, nil
+		return &job, nil
+	}
+}
+
+func loadJob(ctx context.Context, id string) (*models.Job, error) {
+	return queueJob(ctx, id)()
 }
 
 func jobBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

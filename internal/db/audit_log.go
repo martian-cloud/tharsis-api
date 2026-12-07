@@ -9,6 +9,7 @@ import (
 
 	"github.com/doug-martin/goqu/v9"
 	"github.com/doug-martin/goqu/v9/exp"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -22,6 +23,8 @@ import (
 type AuditLogs interface {
 	// GetAuditLogByID returns the log with the given ID, or nil if there is none.
 	GetAuditLogByID(ctx context.Context, logID string) (*models.AuditLog, error)
+	// GetAuditLogsByIDs returns the logs with the given IDs in one query, leaving out IDs with no log.
+	GetAuditLogsByIDs(ctx context.Context, logIDs []string) ([]models.AuditLog, error)
 	// GetAuditLogByTRN returns the log with the given TRN, or nil if there is none.
 	GetAuditLogByTRN(ctx context.Context, trnValue string) (*models.AuditLog, error)
 	// GetAuditLogForRoot returns the root's open log, or its most recently closed log when it has none. This is
@@ -127,6 +130,51 @@ func (a *auditLogs) GetAuditLogByID(ctx context.Context, logID string) (*models.
 	}
 
 	return a.queryOptionalLog(ctx, sql, args)
+}
+
+func (a *auditLogs) GetAuditLogsByIDs(ctx context.Context, logIDs []string) ([]models.AuditLog, error) {
+	ctx, span := tracer.Start(ctx, "db.GetAuditLogsByIDs")
+	defer span.End()
+
+	// An ID that isn't a UUID would fail the whole query, so it's left out and loads as not found, as it does in
+	// GetAuditLogByID.
+	validIDs := []string{}
+	for _, id := range logIDs {
+		if _, err := uuid.Parse(id); err == nil {
+			validIDs = append(validIDs, id)
+		}
+	}
+	if len(validIDs) == 0 {
+		return []models.AuditLog{}, nil
+	}
+
+	sql, args, err := toSQLWithTag("auditLogs.GetAuditLogsByIDs", dialect.From(goqu.T("audit_logs")).
+		Prepared(true).
+		Select(auditLogFieldList...).
+		Where(goqu.I("id").In(validIDs)))
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to generate SQL", errors.WithSpan(span))
+	}
+
+	rows, err := a.dbClient.getConnection(ctx).Query(ctx, sql, args...)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to execute query", errors.WithSpan(span))
+	}
+	defer rows.Close()
+
+	logs := []models.AuditLog{}
+	for rows.Next() {
+		log, err := scanAuditLog(rows)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to scan row", errors.WithSpan(span))
+		}
+		logs = append(logs, *log)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, errors.Wrap(err, "failed to read rows", errors.WithSpan(span))
+	}
+
+	return logs, nil
 }
 
 func (a *auditLogs) GetAuditLogByTRN(ctx context.Context, trnValue string) (*models.AuditLog, error) {

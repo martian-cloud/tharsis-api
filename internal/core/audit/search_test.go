@@ -29,7 +29,7 @@ func TestSearchFields(t *testing.T) {
 
 func TestSearchFieldsOptional(t *testing.T) {
 	// A system actor's event outside a request, in the system log, with no targets.
-	fields, err := SearchFields([]byte(`{"action":"platform.retention_policy_changed","actor":{"type":"system","auth":{"method":"internal"}},
+	fields, err := SearchFields([]byte(`{"action":"platform.retention_policy_changed","actor":{"type":"system"},
 		"occurred_at":"2026-11-09T12:00:00.000000Z","outcome":{"result":"success"},"targets":[]}`))
 	require.NoError(t, err)
 
@@ -41,11 +41,11 @@ func TestSearchFieldsOptional(t *testing.T) {
 
 func TestSearchFieldsRejectsWhatTheColumnsCantStore(t *testing.T) {
 	for name, event := range map[string]string{
-		"target ID": `{"actor":{"type":"system","auth":{"method":"internal"}},"occurred_at":"2026-11-09T12:00:00Z",
+		"target ID": `{"actor":{"type":"system"},"occurred_at":"2026-11-09T12:00:00Z",
 			"outcome":{"result":"success"},"targets":[{"type":"user","id":"not-a-uuid"}]}`,
-		"actor ID": `{"actor":{"type":"user","id":"not-a-uuid","auth":{"method":"internal"}},"occurred_at":"2026-11-09T12:00:00Z",
+		"actor ID": `{"actor":{"type":"user","id":"not-a-uuid","auth":{"method":"user_session"}},"occurred_at":"2026-11-09T12:00:00Z",
 			"outcome":{"result":"success"},"targets":[]}`,
-		"occurred_at": `{"actor":{"type":"system","auth":{"method":"internal"}},"occurred_at":"yesterday",
+		"occurred_at": `{"actor":{"type":"system"},"occurred_at":"yesterday",
 			"outcome":{"result":"success"},"targets":[]}`,
 	} {
 		t.Run(name, func(t *testing.T) {

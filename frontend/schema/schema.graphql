@@ -1,5 +1,7 @@
 directive @complexity(value: Int!) on FIELD_DEFINITION
 
+directive @listSize(assumedSize: Int!) on FIELD_DEFINITION
+
 input ActivateAdminModeInput {
   clientMutationId: String
   durationMinutes: Int
@@ -522,16 +524,17 @@ type AuditEvent implements Node {
   actor: Actor!
   adminMode: Boolean!
   auditLog: AuditLog
-  authMethod: AuditEventAuthMethod!
+  authMethod: AuditEventAuthMethod
   canonicalJson: String!
   currentNamespacePath: String
-  details: AuditEventDetails
+  details: AuditEventDetails!
   detailsSchema: String
   eventHash: String!
   id: ID!
   logIndex: Int64!
   metadata: ResourceMetadata!
   namespacePathSnapshot: String
+  namespaceType: NamespaceType
   occurredAt: Time!
   outcome: AuditEventOutcome!
   request: AuditEventRequest
@@ -546,20 +549,10 @@ type AuditEventActorPII {
   username: String
 }
 
-type AuditEventAdminModeDetails {
-  expiresAt: Time
-}
-
-type AuditEventAuditLogRecoveredDetails {
-  lostEnd: Int64
-  lostStart: Int64
-}
-
 enum AuditEventAuthMethod {
   CLIENT_SECRET
   FEDERATED_REGISTRY_TOKEN
   IDP_TOKEN
-  INTERNAL
   JOB_TOKEN
   OIDC_TOKEN
   SCIM_TOKEN
@@ -568,32 +561,78 @@ enum AuditEventAuthMethod {
   VCS_LINK_TOKEN
 }
 
+type AuditEventBooleanValue {
+  boolean: Boolean!
+}
+
 type AuditEventConnection {
   edges: [AuditEventEdge]
   pageInfo: PageInfo!
 }
 
-union AuditEventDetails = AuditEventAdminModeDetails | AuditEventAuditLogRecoveredDetails | AuditEventMembershipUpdateDetails | AuditEventServiceAccountLoginDetails | AuditEventUserAuditPIIEraseDetails
+type AuditEventDetailChange {
+  current: AuditEventDetailValue
+  name: String!
+  previous: AuditEventDetailValue
+  summary: Boolean!
+}
+
+type AuditEventDetailField {
+  name: String!
+  value: AuditEventDetailValue
+}
+
+union AuditEventDetailValue = AuditEventBooleanValue | AuditEventEnumValue | AuditEventIntegerValue | AuditEventListValue | AuditEventObjectValue | AuditEventReferenceValue | AuditEventStringValue | AuditEventTimeValue
+
+type AuditEventDetails {
+  changedFields: [String!]!
+  changes: [AuditEventDetailChange!]!
+  fields: [AuditEventDetailField!]!
+}
 
 type AuditEventEdge {
   cursor: String!
   node: AuditEvent
 }
 
-enum AuditEventMemberType {
-  SERVICE_ACCOUNT
-  TEAM
-  USER
+type AuditEventEnumValue {
+  enum: String!
 }
 
-type AuditEventMembershipUpdateDetails {
-  member: Member
-  memberId: ID
-  memberType: AuditEventMemberType
-  previousRole: Role
-  previousRoleId: ID
-  role: Role
-  roleId: ID
+input AuditEventExclusions {
+  actions: [String!]
+  actorId: String
+  actorTypes: [ActorType!]
+  resourceTypes: [AuditEventTargetType!]
+  results: [AuditEventOutcomeResult!]
+}
+
+input AuditEventFilter {
+  actions: [String!]
+  actorId: String
+  actorIp: String
+  actorTypes: [ActorType!]
+  adminModeOnly: Boolean
+  exclude: AuditEventExclusions
+  includeDescendants: Boolean
+  requestId: String
+  resourceTypes: [AuditEventTargetType!]
+  results: [AuditEventOutcomeResult!]
+  targetId: ID
+  timeRangeEnd: Time
+  timeRangeStart: Time
+}
+
+type AuditEventIntegerValue {
+  integer: Int64!
+}
+
+type AuditEventListValue {
+  items: [AuditEventDetailValue!]!
+}
+
+type AuditEventObjectValue {
+  fields: [AuditEventDetailField!]!
 }
 
 type AuditEventOutcome {
@@ -620,26 +659,26 @@ enum AuditEventOutcomeResult {
   SUCCESS
 }
 
+type AuditEventReferenceValue {
+  resource: Node
+  resourceId: ID!
+  resourceType: String!
+}
+
 type AuditEventRequest {
   id: String
   ip: String
   userAgent: String
 }
 
-type AuditEventServiceAccountLoginDetails {
-  expiresAt: Time
-  issuer: String
-  method: AuditEventServiceAccountLoginMethod
-}
-
-enum AuditEventServiceAccountLoginMethod {
-  CLIENT_CREDENTIALS
-  OIDC_FEDERATED
+type AuditEventStringValue {
+  string: String!
 }
 
 type AuditEventTarget {
   groupPath: String
   name: String
+  resource: Node
   resourceId: ID!
   type: AuditEventTargetType!
 }
@@ -688,9 +727,8 @@ enum AuditEventTargetType {
   WORKSPACE_VCS_PROVIDER_LINK
 }
 
-type AuditEventUserAuditPIIEraseDetails {
-  erasureRef: String
-  keyId: String
+type AuditEventTimeValue {
+  time: Time!
 }
 
 type AuditEventVerification {
@@ -1977,7 +2015,7 @@ type GlobalUserPreferences {
 
 type Group implements Namespace & Node {
   activityEvents(actions: [ActivityEventAction!], after: String, before: String, first: Int, includeNested: Boolean, last: Int, serviceAccountId: String, serviceAccountPath: String, sort: ActivityEventSort, targetTypes: [ActivityEventTargetType!], timeRangeEnd: Time, timeRangeStart: Time, userId: String, username: String): ActivityEventConnection!
-  auditEvents(actions: [String!], actorId: String, actorIp: String, actorTypes: [ActorType!], adminModeOnly: Boolean, after: String, first: Int, includeDescendants: Boolean, requestId: String, resourceTypes: [AuditEventTargetType!], results: [AuditEventOutcomeResult!], targetId: ID, timeRangeEnd: Time, timeRangeStart: Time): AuditEventConnection!
+  auditEvents(after: String, filter: AuditEventFilter, first: Int): AuditEventConnection!
   createdBy: String! @deprecated(reason: "Use createdByActor instead.")
   createdByActor: Actor
   descendentGroups(after: String, before: String, first: Int, last: Int, sort: GroupSort): GroupConnection!
@@ -2548,7 +2586,7 @@ type Mutation {
 
 interface Namespace {
   activityEvents(actions: [ActivityEventAction!], after: String, before: String, first: Int, includeNested: Boolean, last: Int, serviceAccountId: String, serviceAccountPath: String, sort: ActivityEventSort, targetTypes: [ActivityEventTargetType!], timeRangeEnd: Time, timeRangeStart: Time, userId: String, username: String): ActivityEventConnection!
-  auditEvents(actions: [String!], actorId: String, actorIp: String, actorTypes: [ActorType!], adminModeOnly: Boolean, after: String, first: Int, includeDescendants: Boolean, requestId: String, resourceTypes: [AuditEventTargetType!], results: [AuditEventOutcomeResult!], targetId: ID, timeRangeEnd: Time, timeRangeStart: Time): AuditEventConnection!
+  auditEvents(after: String, filter: AuditEventFilter, first: Int): AuditEventConnection!
   description: String!
   driftDetectionEnabled: NamespaceDriftDetectionEnabled!
   effectiveCleanupPolicies: [CleanupPolicy!]!
@@ -3158,7 +3196,7 @@ type Query {
   agentTrace(input: AgentTraceInput!): String
   announcements(active: Boolean, after: String, before: String, first: Int, last: Int, sort: AnnouncementSort): AnnouncementConnection!
   auditEventActions: [String!]!
-  auditEvents(actions: [String!], actorId: String, actorIp: String, actorTypes: [ActorType!], adminModeOnly: Boolean, after: String, first: Int, includeDescendants: Boolean, namespacePath: String, requestId: String, resourceTypes: [AuditEventTargetType!], results: [AuditEventOutcomeResult!], targetId: ID, timeRangeEnd: Time, timeRangeStart: Time): AuditEventConnection!
+  auditEvents(after: String, filter: AuditEventFilter, first: Int, namespacePath: String, systemLogOnly: Boolean): AuditEventConnection!
   authSettings: AuthSettings
   availableRolePermissions: [String!]!
   config: Config!
@@ -4967,7 +5005,7 @@ type Workspace implements Namespace & Node {
   assessment: WorkspaceAssessment
   assignedManagedIdentities: [ManagedIdentity!]!
   assignedPolicies: [Policy!]!
-  auditEvents(actions: [String!], actorId: String, actorIp: String, actorTypes: [ActorType!], adminModeOnly: Boolean, after: String, first: Int, includeDescendants: Boolean, requestId: String, resourceTypes: [AuditEventTargetType!], results: [AuditEventOutcomeResult!], targetId: ID, timeRangeEnd: Time, timeRangeStart: Time): AuditEventConnection!
+  auditEvents(after: String, filter: AuditEventFilter, first: Int): AuditEventConnection!
   createdBy: String! @deprecated(reason: "Use createdByActor instead.")
   createdByActor: Actor
   currentApplyRun: Run

@@ -87,6 +87,7 @@ func TestJWTKeyManager_GenerateToken(t *testing.T) {
 			mockAsymSigningKeys := db.NewMockAsymSigningKeys(t)
 			mockDBClient := &db.Client{
 				AsymSigningKeys: mockAsymSigningKeys,
+				Transactions:    passthroughTransactions(t),
 			}
 
 			mockProvider := signingkey.NewMockProvider(t)
@@ -213,6 +214,7 @@ func TestJWTKeyManager_VerifyToken(t *testing.T) {
 			mockAsymSigningKeys := db.NewMockAsymSigningKeys(t)
 			mockDBClient := &db.Client{
 				AsymSigningKeys: mockAsymSigningKeys,
+				Transactions:    passthroughTransactions(t),
 			}
 
 			mockProvider := signingkey.NewMockProvider(t)
@@ -282,6 +284,7 @@ func TestJWTKeyManager_GetKeys(t *testing.T) {
 			mockAsymSigningKeys := db.NewMockAsymSigningKeys(t)
 			mockDBClient := &db.Client{
 				AsymSigningKeys: mockAsymSigningKeys,
+				Transactions:    passthroughTransactions(t),
 			}
 
 			mockProvider := signingkey.NewMockProvider(t)
@@ -349,7 +352,8 @@ func TestNewJWTKeyManager(t *testing.T) {
 				}
 
 				mockAsymSigningKeys.On("GetAsymSigningKeys", mock.Anything, &db.GetAsymSigningKeysInput{
-					Filter: jwsKeyFilter(models.AsymSigningKeyStatusCreating, models.AsymSigningKeyStatusActive),
+					Filter:            jwsKeyFilter(models.AsymSigningKeyStatusActive),
+					PaginationOptions: &pagination.Options{First: ptr.Int32(1)},
 				}).Return(&db.AsymSigningKeysResult{
 					AsymSigningKeys: []models.AsymSigningKey{activeKey},
 				}, nil)
@@ -372,6 +376,7 @@ func TestNewJWTKeyManager(t *testing.T) {
 			mockAsymSigningKeys := db.NewMockAsymSigningKeys(t)
 			mockDBClient := &db.Client{
 				AsymSigningKeys: mockAsymSigningKeys,
+				Transactions:    passthroughTransactions(t),
 			}
 
 			mockProvider := signingkey.NewMockProvider(t)
@@ -379,7 +384,7 @@ func TestNewJWTKeyManager(t *testing.T) {
 
 			tc.setupMocks(mockAsymSigningKeys, mockProvider)
 
-			result, err := newJWTKeyManager(ctx, logger, mockProvider, mockDBClient, mockEventManager, tc.config, nil, false)
+			result, err := newJWTKeyManager(ctx, logger, mockProvider, mockDBClient, mockEventManager, tc.config, nil, nil, false)
 
 			if tc.expectErrorMessage != "" {
 				require.Error(t, err)
@@ -443,6 +448,7 @@ func TestJWTKeyManager_syncKeySet(t *testing.T) {
 			mockAsymSigningKeys := db.NewMockAsymSigningKeys(t)
 			mockDBClient := &db.Client{
 				AsymSigningKeys: mockAsymSigningKeys,
+				Transactions:    passthroughTransactions(t),
 			}
 
 			tc.setupMocks(mockAsymSigningKeys)
@@ -512,6 +518,7 @@ func TestJWTKeyManager_getActiveKey(t *testing.T) {
 			mockAsymSigningKeys := db.NewMockAsymSigningKeys(t)
 			mockDBClient := &db.Client{
 				AsymSigningKeys: mockAsymSigningKeys,
+				Transactions:    passthroughTransactions(t),
 			}
 
 			expectedKey := tc.setupMocks(mockAsymSigningKeys)
@@ -581,6 +588,7 @@ func TestJWTKeyManager_cleanupFailedKeys(t *testing.T) {
 			mockAsymSigningKeys := db.NewMockAsymSigningKeys(t)
 			mockDBClient := &db.Client{
 				AsymSigningKeys: mockAsymSigningKeys,
+				Transactions:    passthroughTransactions(t),
 			}
 
 			tc.setupMocks(mockAsymSigningKeys)
@@ -590,7 +598,7 @@ func TestJWTKeyManager_cleanupFailedKeys(t *testing.T) {
 				logger:   logger,
 			})
 
-			err := manager.lifecycle.cleanupFailedKeys(ctx)
+			err := manager.lifecycle.cleanupFailedKeys(ctx, keyCreationTimeout)
 
 			if tc.expectErrorMessage != "" {
 				require.Error(t, err)
@@ -637,6 +645,7 @@ func TestJWTKeyManager_createKey(t *testing.T) {
 			mockAsymSigningKeys := db.NewMockAsymSigningKeys(t)
 			mockDBClient := &db.Client{
 				AsymSigningKeys: mockAsymSigningKeys,
+				Transactions:    passthroughTransactions(t),
 			}
 			mockProvider := signingkey.NewMockProvider(t)
 
@@ -697,6 +706,7 @@ func TestJWTKeyManager_waitForActiveKey(t *testing.T) {
 			mockAsymSigningKeys := db.NewMockAsymSigningKeys(t)
 			mockDBClient := &db.Client{
 				AsymSigningKeys: mockAsymSigningKeys,
+				Transactions:    passthroughTransactions(t),
 			}
 
 			tc.setupMocks(mockAsymSigningKeys)
@@ -870,6 +880,7 @@ func TestJWTKeyManager_retireDecommissioningKeys(t *testing.T) {
 			mockAsymSigningKeys := db.NewMockAsymSigningKeys(t)
 			mockDBClient := &db.Client{
 				AsymSigningKeys: mockAsymSigningKeys,
+				Transactions:    passthroughTransactions(t),
 			}
 			mockProvider := signingkey.NewMockProvider(t)
 

@@ -19,7 +19,15 @@ const (
 	expiredKeyCheckPeriod = time.Hour
 	// keyCreationTimeout is the duration to wait before considering a key creation failed and cleaning it up
 	keyCreationTimeout = 1 * time.Minute
+	// abandonedKeyCreationAge is how old a creating key must be before the background pass deletes it. Another
+	// instance can be partway through creating a key while the pass runs, and a plugin call such as a KMS create
+	// can outlast keyCreationTimeout, so the pass waits far longer than any creation takes.
+	abandonedKeyCreationAge = expiredKeyCheckPeriod
 )
+
+// KeyStatusChangeRecorder records a key's move from previous to its status, in the transaction on ctx that makes
+// the move; previous is empty for a new key. An error fails the move.
+type KeyStatusChangeRecorder func(ctx context.Context, key *models.AsymSigningKey, previous models.AsymSigningKeyStatus) error
 
 // keyLifecycle manages the asym_signing_keys rows of one key usage: it keeps one active key, rotates it, and
 // retires keys once their decommission period passes. A key moves creating → active → decommissioning →
@@ -36,6 +44,8 @@ type keyLifecycle struct {
 	onDecommissioning func(ctx context.Context, key *models.AsymSigningKey) error
 	// onTick, when set, runs at the end of each background pass.
 	onTick func(ctx context.Context)
+	// recordStatusChange, when set, records every status change in its transaction.
+	recordStatusChange KeyStatusChangeRecorder
 	// description names the keys in log messages, for example "signing key".
 	description string
 	usage       models.AsymSigningKeyUsage
@@ -55,36 +65,17 @@ func (l *keyLifecycle) filter(statuses ...models.AsymSigningKeyStatus) *db.AsymS
 // initialize cleans up failed creations and makes sure an active key exists, creating one or waiting for another
 // instance's creation to finish, and returns it.
 func (l *keyLifecycle) initialize(ctx context.Context) (*models.AsymSigningKey, error) {
-	if err := l.cleanupFailedKeys(ctx); err != nil {
+	if err := l.cleanupFailedKeys(ctx, keyCreationTimeout); err != nil {
 		return nil, err
 	}
 
-	keys, err := l.dbClient.AsymSigningKeys.GetAsymSigningKeys(ctx, &db.GetAsymSigningKeysInput{
-		Filter: l.filter(models.AsymSigningKeyStatusCreating, models.AsymSigningKeyStatusActive),
-	})
+	activeKey, err := l.findActiveKey(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query for existing %ss: %w", l.description, err)
+		return nil, err
 	}
-
-	var activeKey *models.AsymSigningKey
-	if len(keys.AsymSigningKeys) == 0 {
-		// There are no creating or active keys so we will create a new one
-		activeKey, err = l.createKey(ctx)
-		if err != nil {
+	if activeKey == nil {
+		if activeKey, err = l.createKey(ctx); err != nil {
 			return nil, err
-		}
-	} else {
-		for i := range keys.AsymSigningKeys {
-			if keys.AsymSigningKeys[i].Status == models.AsymSigningKeyStatusActive {
-				activeKey = &keys.AsymSigningKeys[i]
-				break
-			}
-		}
-		if activeKey == nil {
-			activeKey, err = l.waitForActiveKey(ctx)
-			if err != nil {
-				return nil, err
-			}
 		}
 	}
 
@@ -116,6 +107,11 @@ func (l *keyLifecycle) startBackgroundTasks(ctx context.Context) {
 // is set, rotates the active key once it is older than the period. Retirement runs whether or not automatic
 // rotation is on, so keys rotated on request are retired too.
 func (l *keyLifecycle) backgroundPass(ctx context.Context) {
+	// A creating row an instance left mid-rotation would otherwise block rotations until a restart.
+	if err := l.cleanupFailedKeys(ctx, abandonedKeyCreationAge); err != nil {
+		l.logger.Errorf("failed to clean up failed %ss: %v", l.description, err)
+	}
+
 	if err := l.retireDecommissioningKeys(ctx); err != nil {
 		l.logger.Errorf("failed to retire decommissioning %s: %v", l.description, err)
 	}
@@ -148,8 +144,6 @@ func (l *keyLifecycle) rotate(ctx context.Context) (*models.AsymSigningKey, erro
 		return nil, err
 	}
 
-	l.logger.WithContextFields(ctx).Infof("rotated %s %q; new key %q", l.description, activeKey.Metadata.ID, newKey.Metadata.ID)
-
 	return newKey, nil
 }
 
@@ -162,7 +156,7 @@ func (l *keyLifecycle) retireDecommissioningKeys(ctx context.Context) error {
 		Filter: l.filter(models.AsymSigningKeyStatusDecommissioning),
 	})
 	if err != nil {
-		return fmt.Errorf("failed to query for decommissioning %ss: %v", l.description, err)
+		return fmt.Errorf("failed to query for decommissioning %ss: %w", l.description, err)
 	}
 
 	for i := range keys.AsymSigningKeys {
@@ -178,18 +172,23 @@ func (l *keyLifecycle) retireDecommissioningKeys(ctx context.Context) error {
 			continue
 		}
 
+		previousStatus := key.Status
 		now := time.Now().UTC()
 		key.Status = models.AsymSigningKeyStatusDecommissioned
 		key.DecommissionedAt = &now
 		// The memory plugin keeps the private key in the plugin data; clearing it is that plugin's deletion.
 		key.PluginData = nil
 
-		if _, err := l.dbClient.AsymSigningKeys.UpdateAsymSigningKey(ctx, &key); err != nil {
+		if err := l.inTransaction(ctx, func(txContext context.Context) error {
+			updatedKey, err := l.dbClient.AsymSigningKeys.UpdateAsymSigningKey(txContext, &key)
+			if err != nil {
+				return err
+			}
+			return l.statusChanged(txContext, updatedKey, previousStatus)
+		}); err != nil {
 			l.logger.Errorf("failed to mark %s %q decommissioned: %v", l.description, key.Metadata.ID, err)
 			continue
 		}
-
-		l.logger.Infof("retired %s %q", l.description, key.Metadata.ID)
 	}
 
 	return nil
@@ -199,7 +198,7 @@ func (l *keyLifecycle) retireDecommissioningKeys(ctx context.Context) error {
 func (l *keyLifecycle) checkForExpiredKey(ctx context.Context) error {
 	activeKey, err := l.getActiveKey(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to get active %s: %v", l.description, err)
+		return fmt.Errorf("failed to get active %s: %w", l.description, err)
 	}
 
 	activatedAt := activeKey.ActivatedAt
@@ -208,62 +207,58 @@ func (l *keyLifecycle) checkForExpiredKey(ctx context.Context) error {
 	}
 
 	if activatedAt != nil && time.Since(*activatedAt) > l.rotationPeriod {
-		if _, err := l.rotateKey(ctx, activeKey); err != nil {
-			if errors.ErrorCode(err) != errors.EOptimisticLock {
-				l.logger.Errorf("failed to rotate expired %s %q: %v", l.description, activeKey.Metadata.ID, err)
-			}
-			return nil
+		// Another instance's rotation is a conflict, which needs no log.
+		if _, err := l.rotateKey(ctx, activeKey); err != nil && errors.ErrorCode(err) != errors.EOptimisticLock {
+			l.logger.Errorf("failed to rotate expired %s %q: %v", l.description, activeKey.Metadata.ID, err)
 		}
-		l.logger.Infof("successfully rotated %s", l.description)
 	}
 
 	return nil
 }
 
-// rotateKey moves the expired key to decommissioning and creates a new active key, in one transaction, and
-// returns the new key.
+// rotateKey creates a new key, then moves the expired key to decommissioning and activates the new one in one
+// transaction, and returns the new key. The new key is created first, outside any transaction; a concurrent
+// rotation fails with EOptimisticLock on its creating row.
 func (l *keyLifecycle) rotateKey(ctx context.Context, expiredKey *models.AsymSigningKey) (*models.AsymSigningKey, error) {
-	txContext, err := l.dbClient.Transactions.BeginTx(ctx)
+	pendingKey, err := l.createPendingKey(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	defer func() {
-		if txErr := l.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
-			l.logger.WithContextFields(ctx).Errorf("failed to rollback tx for rotateKey: %v", txErr)
+	var newKey *models.AsymSigningKey
+	if err := l.inTransaction(ctx, func(txContext context.Context) error {
+		now := time.Now().UTC()
+		decommissioning := *expiredKey
+		decommissioning.Status = models.AsymSigningKeyStatusDecommissioning
+		decommissioning.DecommissioningAt = &now
+		// The old key stops being active first, as only one key of the usage can be.
+		updatedKey, err := l.dbClient.AsymSigningKeys.UpdateAsymSigningKey(txContext, &decommissioning)
+		if err != nil {
+			return fmt.Errorf("failed to mark %s as decommissioning %q: %w", l.description, expiredKey.Metadata.ID, err)
 		}
-	}()
 
-	now := time.Now().UTC()
-	expiredKey.Status = models.AsymSigningKeyStatusDecommissioning
-	expiredKey.DecommissioningAt = &now
-	updatedKey, err := l.dbClient.AsymSigningKeys.UpdateAsymSigningKey(txContext, expiredKey)
-	if err != nil {
-		return nil, fmt.Errorf("failed to mark %s as decommissioning %q: %w", l.description, expiredKey.Metadata.ID, err)
-	}
-
-	// No waiting on another instance's creation here: a unique violation has already aborted the transaction,
-	// so it fails the rotation with EOptimisticLock, which releases the old key's row lock.
-	newKey, err := l.insertKey(txContext)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create new %s: %w", l.description, err)
-	}
-
-	if l.onDecommissioning != nil {
-		if err := l.onDecommissioning(txContext, updatedKey); err != nil {
-			return nil, err
+		if err = l.statusChanged(txContext, updatedKey, expiredKey.Status); err != nil {
+			return err
 		}
-	}
 
-	if err := l.dbClient.Transactions.CommitTx(txContext); err != nil {
-		return nil, fmt.Errorf("failed to commit transaction for key rotation: %w", err)
+		if newKey, err = l.activateKey(txContext, pendingKey); err != nil {
+			return err
+		}
+
+		if l.onDecommissioning != nil {
+			return l.onDecommissioning(txContext, updatedKey)
+		}
+		return nil
+	}); err != nil {
+		l.abandonPendingKey(ctx, pendingKey)
+		return nil, err
 	}
 
 	return newKey, nil
 }
 
-// cleanupFailedKeys deletes rows stuck in creating past the creation timeout. They never signed anything.
-func (l *keyLifecycle) cleanupFailedKeys(ctx context.Context) error {
+// cleanupFailedKeys deletes rows stuck in creating for longer than olderThan. They never signed anything.
+func (l *keyLifecycle) cleanupFailedKeys(ctx context.Context, olderThan time.Duration) error {
 	keys, err := l.dbClient.AsymSigningKeys.GetAsymSigningKeys(ctx, &db.GetAsymSigningKeysInput{
 		Filter: l.filter(models.AsymSigningKeyStatusCreating),
 	})
@@ -273,10 +268,9 @@ func (l *keyLifecycle) cleanupFailedKeys(ctx context.Context) error {
 
 	for i := range keys.AsymSigningKeys {
 		key := keys.AsymSigningKeys[i]
-		// Check if created time is older than creation timeout
-		if time.Since(*key.Metadata.CreationTimestamp) > keyCreationTimeout {
+		if time.Since(*key.Metadata.CreationTimestamp) > olderThan {
 			l.logger.Infof("cleaning up failed %s: %s", l.description, key.Metadata.ID)
-			if err := l.dbClient.AsymSigningKeys.DeleteAsymSigningKey(ctx, &key); err != nil {
+			if err := l.deleteFailedKey(ctx, &key); err != nil {
 				return fmt.Errorf("failed to delete stale %s %s: %w", l.description, key.Metadata.ID, err)
 			}
 		}
@@ -298,17 +292,12 @@ func (l *keyLifecycle) waitForActiveKey(ctx context.Context) (*models.AsymSignin
 	for {
 		select {
 		case <-ticker.C:
-			keys, err := l.dbClient.AsymSigningKeys.GetAsymSigningKeys(ctx, &db.GetAsymSigningKeysInput{
-				Filter: l.filter(models.AsymSigningKeyStatusActive),
-				PaginationOptions: &pagination.Options{
-					First: ptr.Int32(1), // Only one key per usage can be active at a time
-				},
-			})
+			key, err := l.findActiveKey(ctx)
 			if err != nil {
-				return nil, fmt.Errorf("failed to query for existing %ss: %w", l.description, err)
+				return nil, err
 			}
-			if len(keys.AsymSigningKeys) > 0 {
-				return &keys.AsymSigningKeys[0], nil
+			if key != nil {
+				return key, nil
 			}
 		case <-timeoutCh:
 			return nil, fmt.Errorf("timed out waiting for active %s", l.description)
@@ -318,55 +307,152 @@ func (l *keyLifecycle) waitForActiveKey(ctx context.Context) (*models.AsymSignin
 	}
 }
 
-// createKey creates and activates a key outside a transaction, as at startup. If another instance is already
+// createKey creates and activates a key when none is active, as at startup. If another instance is already
 // creating one, it waits for that key to become active instead.
 func (l *keyLifecycle) createKey(ctx context.Context) (*models.AsymSigningKey, error) {
-	key, err := l.insertKey(ctx)
-	if err != nil && errors.ErrorCode(err) == errors.EOptimisticLock {
-		l.logger.Infof("%s already being created by another instance", l.description)
-		return l.waitForActiveKey(ctx)
+	var activeKey *models.AsymSigningKey
+	pendingKey, err := l.createPendingKey(ctx)
+	if err == nil {
+		err = l.inTransaction(ctx, func(txContext context.Context) error {
+			var activateErr error
+			activeKey, activateErr = l.activateKey(txContext, pendingKey)
+			return activateErr
+		})
 	}
-	return key, err
+	if err != nil {
+		if errors.ErrorCode(err) == errors.EOptimisticLock {
+			l.logger.Infof("%s already being created by another instance", l.description)
+			return l.waitForActiveKey(ctx)
+		}
+		return nil, err
+	}
+
+	return activeKey, nil
 }
 
-// insertKey inserts a creating row, creates the key in the plugin, and activates it. It fails with
-// EOptimisticLock when another instance already has a creating or active row of the usage.
-func (l *keyLifecycle) insertKey(ctx context.Context) (*models.AsymSigningKey, error) {
+// createPendingKey commits a creating row with its status change event, then creates the key in the plugin
+// outside any transaction, as the plugin may call a KMS. The committed row stays visible to other instances
+// meanwhile, and the unique index lets only one key of the usage be creating. A failed creation is deleted as
+// failed.
+func (l *keyLifecycle) createPendingKey(ctx context.Context) (*models.AsymSigningKey, error) {
 	l.logger.Infof("creating new %s using plugin %q", l.description, l.pluginType)
 
-	key, err := l.dbClient.AsymSigningKeys.CreateAsymSigningKey(ctx, &models.AsymSigningKey{
-		Status:     models.AsymSigningKeyStatusCreating,
-		PluginType: l.pluginType,
-		KeyUsage:   l.usage,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to create %s: %w", l.description, err)
+	var key *models.AsymSigningKey
+	if err := l.inTransaction(ctx, func(txContext context.Context) error {
+		created, err := l.dbClient.AsymSigningKeys.CreateAsymSigningKey(txContext, &models.AsymSigningKey{
+			Status:     models.AsymSigningKeyStatusCreating,
+			PluginType: l.pluginType,
+			KeyUsage:   l.usage,
+		})
+		if err != nil {
+			return fmt.Errorf("failed to create %s: %w", l.description, err)
+		}
+		key = created
+		return l.statusChanged(txContext, key, "")
+	}); err != nil {
+		return nil, err
 	}
 
-	if err = l.create(ctx, key); err != nil {
-		// Delete the key if we fail to create it in the plugin
-		if delErr := l.dbClient.AsymSigningKeys.DeleteAsymSigningKey(ctx, key); delErr != nil {
+	if err := l.create(ctx, key); err != nil {
+		if delErr := l.deleteFailedKey(ctx, key); delErr != nil {
 			return nil, fmt.Errorf("failed to create %s using plugin %q: %v, failed to delete key: %v", l.description, l.pluginType, err, delErr)
 		}
 		return nil, fmt.Errorf("failed to create %s using plugin %q: %w", l.description, l.pluginType, err)
 	}
 
-	now := time.Now().UTC()
-	key.Status = models.AsymSigningKeyStatusActive
-	key.ActivatedAt = &now
-
-	key, err = l.dbClient.AsymSigningKeys.UpdateAsymSigningKey(ctx, key)
-	if err != nil {
-		return nil, fmt.Errorf("failed to update %s in db: %w", l.description, err)
-	}
-
-	l.logger.Infof("created new %s %q", l.description, key.Metadata.ID)
-
 	return key, nil
 }
 
-// getActiveKey returns the usage's active key.
+// activateKey makes a created key active, in the transaction on ctx, and returns the active key.
+func (l *keyLifecycle) activateKey(ctx context.Context, key *models.AsymSigningKey) (*models.AsymSigningKey, error) {
+	now := time.Now().UTC()
+	toActivate := *key
+	toActivate.Status = models.AsymSigningKeyStatusActive
+	toActivate.ActivatedAt = &now
+
+	activated, err := l.dbClient.AsymSigningKeys.UpdateAsymSigningKey(ctx, &toActivate)
+	if err != nil {
+		return nil, fmt.Errorf("failed to update %s in db: %w", l.description, err)
+	}
+	if err := l.statusChanged(ctx, activated, models.AsymSigningKeyStatusCreating); err != nil {
+		return nil, err
+	}
+	return activated, nil
+}
+
+// abandonPendingKey cleans up a created key that couldn't be activated: it deletes the plugin's key and deletes the
+// row as failed. Both are best effort, since the background pass deletes a stale creating row anyway.
+func (l *keyLifecycle) abandonPendingKey(ctx context.Context, key *models.AsymSigningKey) {
+	if err := l.plugin.Delete(ctx, providerKey(key)); err != nil {
+		l.logger.Errorf("failed to delete private key of abandoned %s %q using plugin %q: %v", l.description, key.Metadata.ID, l.pluginType, err)
+	}
+	if err := l.deleteFailedKey(ctx, key); err != nil {
+		l.logger.Errorf("failed to delete abandoned %s %q: %v", l.description, key.Metadata.ID, err)
+	}
+}
+
+// deleteFailedKey deletes a creating key whose creation failed or was abandoned, recording it as failed so the
+// committed creating event isn't left unexplained.
+func (l *keyLifecycle) deleteFailedKey(ctx context.Context, key *models.AsymSigningKey) error {
+	return l.inTransaction(ctx, func(txContext context.Context) error {
+		if err := l.dbClient.AsymSigningKeys.DeleteAsymSigningKey(txContext, key); err != nil {
+			return err
+		}
+		failed := *key
+		failed.Status = models.AsymSigningKeyStatusFailed
+		return l.statusChanged(txContext, &failed, models.AsymSigningKeyStatusCreating)
+	})
+}
+
+// statusChanged records the key's move from previous to its status, in the transaction on ctx.
+func (l *keyLifecycle) statusChanged(ctx context.Context, key *models.AsymSigningKey, previous models.AsymSigningKeyStatus) error {
+	if l.recordStatusChange == nil {
+		return nil
+	}
+	if err := l.recordStatusChange(ctx, key, previous); err != nil {
+		return fmt.Errorf("failed to record %s %q status change: %w", l.description, key.Metadata.ID, err)
+	}
+	return nil
+}
+
+// inTransaction runs fn in a transaction, which commits only if fn succeeds.
+func (l *keyLifecycle) inTransaction(ctx context.Context, fn func(txContext context.Context) error) error {
+	txContext, err := l.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+
+	defer func() {
+		if txErr := l.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			l.logger.WithContextFields(ctx).Errorf("failed to rollback %s transaction: %v", l.description, txErr)
+		}
+	}()
+
+	if err = fn(txContext); err != nil {
+		return err
+	}
+
+	if err = l.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return fmt.Errorf("failed to commit transaction: %w", err)
+	}
+
+	return nil
+}
+
+// getActiveKey returns the usage's active key, failing when none is active.
 func (l *keyLifecycle) getActiveKey(ctx context.Context) (*models.AsymSigningKey, error) {
+	key, err := l.findActiveKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if key == nil {
+		return nil, fmt.Errorf("no active %s found", l.description)
+	}
+	return key, nil
+}
+
+// findActiveKey returns the usage's active key, or nil when none is active.
+func (l *keyLifecycle) findActiveKey(ctx context.Context) (*models.AsymSigningKey, error) {
 	keys, err := l.dbClient.AsymSigningKeys.GetAsymSigningKeys(ctx, &db.GetAsymSigningKeysInput{
 		Filter: l.filter(models.AsymSigningKeyStatusActive),
 		PaginationOptions: &pagination.Options{
@@ -374,13 +460,11 @@ func (l *keyLifecycle) getActiveKey(ctx context.Context) (*models.AsymSigningKey
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to query for existing %ss: %w", l.description, err)
+		return nil, fmt.Errorf("failed to query for active %ss: %w", l.description, err)
 	}
-
 	if len(keys.AsymSigningKeys) == 0 {
-		return nil, fmt.Errorf("no active %s found", l.description)
+		return nil, nil
 	}
-
 	return &keys.AsymSigningKeys[0], nil
 }
 

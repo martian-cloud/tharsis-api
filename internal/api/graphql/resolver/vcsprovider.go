@@ -464,23 +464,32 @@ func RegisterVCSProviderLoader(collection *loader.Collection) {
 	collection.Register(vcsProviderLoaderKey, vcsProviderBatchFunc)
 }
 
-func loadVCSProvider(ctx context.Context, id string) (*models.VCSProvider, error) {
+// queueVCSProvider adds a VCS provider to the data loader's next batch and returns a function that waits for it,
+// so several can be queued before waiting and go in one batch.
+func queueVCSProvider(ctx context.Context, id string) func() (*models.VCSProvider, error) {
 	ldr, err := loader.Extract(ctx, vcsProviderLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.VCSProvider, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.VCSProvider, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	vp, ok := data.(models.VCSProvider)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		vp, ok := data.(models.VCSProvider)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &vp, nil
+		return &vp, nil
+	}
+}
+
+func loadVCSProvider(ctx context.Context, id string) (*models.VCSProvider, error) {
+	return queueVCSProvider(ctx, id)()
 }
 
 func vcsProviderBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

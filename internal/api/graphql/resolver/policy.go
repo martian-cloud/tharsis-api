@@ -688,23 +688,32 @@ func RegisterPolicyLoader(collection *loader.Collection) {
 	collection.Register(policyLoaderKey, policyBatchFunc)
 }
 
-func loadPolicy(ctx context.Context, id string) (*models.Policy, error) {
+// queuePolicy adds a policy to the data loader's next batch and returns a function that waits for it, so
+// several can be queued before waiting and go in one batch.
+func queuePolicy(ctx context.Context, id string) func() (*models.Policy, error) {
 	ldr, err := loader.Extract(ctx, policyLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.Policy, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.Policy, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	policy, ok := data.(models.Policy)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		policy, ok := data.(models.Policy)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &policy, nil
+		return &policy, nil
+	}
+}
+
+func loadPolicy(ctx context.Context, id string) (*models.Policy, error) {
+	return queuePolicy(ctx, id)()
 }
 
 func policyBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

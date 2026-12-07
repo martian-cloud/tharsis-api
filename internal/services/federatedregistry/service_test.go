@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
@@ -107,11 +109,10 @@ func TestGetFederatedRegistriesByIDs(t *testing.T) {
 			expectErrCode: errors.EUnauthorized,
 		},
 		{
-			name:                      "caller lacks permission to access the group",
+			name:                      "a registry the caller can't view is left out",
 			ids:                       []string{registryID},
 			injectFederatedRegistries: []*models.FederatedRegistry{testRegistry},
 			injectGroupAccessError:    errors.New("no permission to access group", errors.WithErrorCode(errors.EForbidden)),
-			expectErrCode:             errors.EForbidden,
 		},
 		{
 			name: "by registry IDs, neg",
@@ -631,7 +632,8 @@ func TestGetFederatedRegistries(t *testing.T) {
 
 func TestCreateFederatedRegistry(t *testing.T) {
 	groupID := "12345678-1234-1234-1234-123456789abc"
-	registryID := "federated-registry-1"
+	groupPath := "test-group"
+	registryID := "0193a1b2-0000-7000-8000-000000000001"
 	hostname := "test.example.invalid"
 
 	testRegistry := models.FederatedRegistry{
@@ -690,6 +692,7 @@ func TestCreateFederatedRegistry(t *testing.T) {
 			mockLimits := limits.NewMockLimitChecker(t)
 
 			mockDBClient := buildDBClientWithMocks(t)
+			rec := audittest.Stub(t, mockDBClient.Client)
 
 			mockCaller.On("GetActor").Return(mockCallerActor().WithSubject("test-subject")).Maybe()
 
@@ -708,7 +711,8 @@ func TestCreateFederatedRegistry(t *testing.T) {
 				limitChecker: mockLimits,
 			}
 
-			mockDBClient.MockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil).Maybe()
+			// The audit write runs on the transaction's context, so it carries a caller it can record.
+			mockDBClient.MockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, federatedRegistryTestUserCaller()), nil).Maybe()
 			mockDBClient.MockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 			mockDBClient.MockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
 
@@ -741,6 +745,7 @@ func TestCreateFederatedRegistry(t *testing.T) {
 					Metadata: models.ResourceMetadata{
 						ID: groupID,
 					},
+					FullPath: groupPath,
 				}, nil).Maybe()
 
 			testCtx := ctx
@@ -753,6 +758,7 @@ func TestCreateFederatedRegistry(t *testing.T) {
 
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -762,14 +768,29 @@ func TestCreateFederatedRegistry(t *testing.T) {
 
 			require.NotNil(t, actualRegistry)
 			assert.Equal(t, test.expectFederatedRegistry, *actualRegistry)
+
+			require.Equal(t, []audit.Action{audit.ActionFederatedRegistryCreate}, rec.Actions())
+			event := rec.Event(audit.ActionFederatedRegistryCreate)
+			assert.Equal(t, []audit.Target{{
+				Type: trn.TypeFederatedRegistry, ID: registryID, Name: hostname, GroupPath: groupPath,
+			}}, event.Targets)
+			assert.JSONEq(t, `{"hostname":"`+hostname+`","audience":"test-audience"}`, string(event.Details))
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionCreate, activityEvents[0].Action)
+			assert.Equal(t, models.TargetFederatedRegistry, activityEvents[0].TargetType)
+			assert.Equal(t, registryID, activityEvents[0].TargetID)
+			assert.Equal(t, &groupPath, activityEvents[0].NamespacePath)
 		})
 	}
 }
 
 func TestUpdateFederatedRegistry(t *testing.T) {
 	groupID := "12345678-1234-1234-1234-123456789abc"
-	registryID := "federated-registry"
-	otherRegistryID := "other-federated-registry"
+	groupPath := "test-group"
+	registryID := "0193a1b2-0000-7000-8000-000000000001"
+	otherRegistryID := "0193a1b2-0000-7000-8000-000000000002"
 	hostname := "test.example.invalid"
 
 	testRegistry := models.FederatedRegistry{
@@ -833,6 +854,7 @@ func TestUpdateFederatedRegistry(t *testing.T) {
 			mockLimits := limits.NewMockLimitChecker(t)
 
 			mockDBClient := buildDBClientWithMocks(t)
+			rec := audittest.Stub(t, mockDBClient.Client)
 
 			mockCaller.On("GetSubject").Return("test-subject").Maybe()
 
@@ -847,9 +869,15 @@ func TestUpdateFederatedRegistry(t *testing.T) {
 				limitChecker: mockLimits,
 			}
 
-			mockDBClient.MockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil).Maybe()
+			// The audit write runs on the transaction's context, so it carries a caller it can record.
+			mockDBClient.MockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, federatedRegistryTestUserCaller()), nil).Maybe()
 			mockDBClient.MockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 			mockDBClient.MockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
+
+			previous := testRegistry
+			previous.Audience = "previous-audience"
+			mockDBClient.MockFederatedRegistries.On("GetFederatedRegistryByID", mock.Anything, registryID).Return(&previous, nil).Maybe()
+			mockDBClient.MockFederatedRegistries.On("GetFederatedRegistryByID", mock.Anything, otherRegistryID).Return(nil, nil).Maybe()
 
 			mockDBClient.MockFederatedRegistries.On("UpdateFederatedRegistry", mock.Anything, mock.MatchedBy(func(input *models.FederatedRegistry) bool {
 				return input.Metadata.ID == registryID
@@ -878,6 +906,7 @@ func TestUpdateFederatedRegistry(t *testing.T) {
 					Metadata: models.ResourceMetadata{
 						ID: groupID,
 					},
+					FullPath: groupPath,
 				}, nil).Maybe()
 
 			testCtx := ctx
@@ -890,6 +919,7 @@ func TestUpdateFederatedRegistry(t *testing.T) {
 
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -899,14 +929,25 @@ func TestUpdateFederatedRegistry(t *testing.T) {
 
 			require.NotNil(t, actualRegistry)
 			assert.Equal(t, test.expectFederatedRegistry, *actualRegistry)
+
+			require.Equal(t, []audit.Action{audit.ActionFederatedRegistryUpdate}, rec.Actions())
+			assert.JSONEq(t, `{"changed_fields":["audience"],"audience":"test-audience"}`, string(rec.Event(audit.ActionFederatedRegistryUpdate).Details))
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionUpdate, activityEvents[0].Action)
+			assert.Equal(t, models.TargetFederatedRegistry, activityEvents[0].TargetType)
+			assert.Equal(t, registryID, activityEvents[0].TargetID)
+			assert.Equal(t, &groupPath, activityEvents[0].NamespacePath)
 		})
 	}
 }
 
 func TestDeleteFederatedRegistry(t *testing.T) {
 	groupID := "12345678-1234-1234-1234-123456789abc"
-	registryID := "federated-registry"
-	otherRegistryID := "other-federated-registry"
+	groupPath := "test-group"
+	registryID := "0193a1b2-0000-7000-8000-000000000001"
+	otherRegistryID := "0193a1b2-0000-7000-8000-000000000002"
 	hostname := "test.example.invalid"
 
 	testRegistry := models.FederatedRegistry{
@@ -955,6 +996,7 @@ func TestDeleteFederatedRegistry(t *testing.T) {
 			mockLimits := limits.NewMockLimitChecker(t)
 
 			mockDBClient := buildDBClientWithMocks(t)
+			rec := audittest.Stub(t, mockDBClient.Client)
 
 			mockCaller.On("GetSubject").Return("test-subject").Maybe()
 
@@ -969,7 +1011,8 @@ func TestDeleteFederatedRegistry(t *testing.T) {
 				limitChecker: mockLimits,
 			}
 
-			mockDBClient.MockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil).Maybe()
+			// The audit write runs on the transaction's context, so it carries a caller it can record.
+			mockDBClient.MockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, federatedRegistryTestUserCaller()), nil).Maybe()
 			mockDBClient.MockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 			mockDBClient.MockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
 
@@ -1005,6 +1048,7 @@ func TestDeleteFederatedRegistry(t *testing.T) {
 					Metadata: models.ResourceMetadata{
 						ID: groupID,
 					},
+					FullPath: groupPath,
 				}, nil).Maybe()
 
 			testCtx := ctx
@@ -1017,20 +1061,35 @@ func TestDeleteFederatedRegistry(t *testing.T) {
 
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			require.Equal(t, []audit.Action{audit.ActionFederatedRegistryDelete}, rec.Actions())
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionDeleteChildResource, activityEvents[0].Action)
+			assert.Equal(t, models.TargetGroup, activityEvents[0].TargetType)
+			assert.Equal(t, groupID, activityEvents[0].TargetID)
+			assert.Equal(t, &groupPath, activityEvents[0].NamespacePath)
+			assert.JSONEq(t, `{"name":"`+hostname+`","id":"`+registryID+`","type":"FEDERATED_REGISTRY"}`,
+				string(activityEvents[0].Payload))
 		})
 	}
 }
 
 func TestCreateFederatedRegistryTokensForJob(t *testing.T) {
-	jobID := "job-1"
-	workspaceID := "workspace-1"
+	jobID := "0193a1b2-0000-7000-8000-000000000003"
+	runID := "0193a1b2-0000-7000-8000-000000000004"
+	workspaceID := "0193a1b2-0000-7000-8000-000000000004"
+	registryID := "0193a1b2-0000-7000-8000-000000000005"
 	groupPath := "group/path"
+	workspacePath := groupPath + "/workspace-name"
 	hostname1 := "registry1.example.com"
 
 	testCases := []struct {
@@ -1038,6 +1097,7 @@ func TestCreateFederatedRegistryTokensForJob(t *testing.T) {
 		setupMocks      func(*auth.MockCaller, *db.MockJobs, *db.MockWorkspaces, *db.MockFederatedRegistries, *sign.MockJWTKeyManager)
 		expectTokens    []*Token
 		expectErrorCode errors.CodeType
+		auditFails      bool
 	}{
 		{
 			name: "authorization fails",
@@ -1053,10 +1113,13 @@ func TestCreateFederatedRegistryTokensForJob(t *testing.T) {
 				mockCaller.On("RequirePermission", mock.Anything, models.IssueFederatedRegistryTokenPermission, mock.Anything).
 					Return(nil)
 				mockJobs.On("GetJobByID", mock.Anything, jobID).Return(&models.Job{
+					Metadata:    models.ResourceMetadata{ID: jobID},
 					WorkspaceID: workspaceID,
+					RunID:       runID,
+					Type:        models.JobPlanType,
 				}, nil)
 				mockWorkspaces.On("GetWorkspaceByID", mock.Anything, workspaceID).Return(&models.Workspace{
-					FullPath: groupPath + "/workspace-name",
+					FullPath: workspacePath,
 				}, nil)
 
 				mockFederatedRegistries.On("GetFederatedRegistries", mock.Anything, &db.GetFederatedRegistriesInput{
@@ -1067,7 +1130,7 @@ func TestCreateFederatedRegistryTokensForJob(t *testing.T) {
 					FederatedRegistries: []*models.FederatedRegistry{
 						{
 							Metadata: models.ResourceMetadata{
-								ID: "registry1",
+								ID: registryID,
 							},
 							Hostname:  hostname1,
 							GroupID:   "group-1",
@@ -1084,6 +1147,52 @@ func TestCreateFederatedRegistryTokensForJob(t *testing.T) {
 				{Token: "token1", Hostname: hostname1},
 			},
 		},
+		{
+			name: "no federated registries issues no tokens and records nothing",
+			setupMocks: func(mockCaller *auth.MockCaller, mockJobs *db.MockJobs, mockWorkspaces *db.MockWorkspaces, mockFederatedRegistries *db.MockFederatedRegistries, _ *sign.MockJWTKeyManager) {
+				mockCaller.On("RequirePermission", mock.Anything, models.IssueFederatedRegistryTokenPermission, mock.Anything).
+					Return(nil)
+				mockJobs.On("GetJobByID", mock.Anything, jobID).Return(&models.Job{
+					Metadata:    models.ResourceMetadata{ID: jobID},
+					WorkspaceID: workspaceID,
+					RunID:       runID,
+					Type:        models.JobPlanType,
+				}, nil)
+				mockWorkspaces.On("GetWorkspaceByID", mock.Anything, workspaceID).Return(&models.Workspace{
+					FullPath: workspacePath,
+				}, nil)
+				mockFederatedRegistries.On("GetFederatedRegistries", mock.Anything, mock.Anything).
+					Return(&db.FederatedRegistriesResult{}, nil)
+			},
+			expectTokens: []*Token{},
+		},
+		{
+			name: "tokens are not returned when the audit event fails",
+			setupMocks: func(mockCaller *auth.MockCaller, mockJobs *db.MockJobs, mockWorkspaces *db.MockWorkspaces, mockFederatedRegistries *db.MockFederatedRegistries, mockIDP *sign.MockJWTKeyManager) {
+				mockCaller.On("RequirePermission", mock.Anything, models.IssueFederatedRegistryTokenPermission, mock.Anything).
+					Return(nil)
+				mockJobs.On("GetJobByID", mock.Anything, jobID).Return(&models.Job{
+					Metadata:    models.ResourceMetadata{ID: jobID},
+					WorkspaceID: workspaceID,
+					RunID:       runID,
+					Type:        models.JobPlanType,
+				}, nil)
+				mockWorkspaces.On("GetWorkspaceByID", mock.Anything, workspaceID).Return(&models.Workspace{
+					FullPath: workspacePath,
+				}, nil)
+				mockFederatedRegistries.On("GetFederatedRegistries", mock.Anything, mock.Anything).
+					Return(&db.FederatedRegistriesResult{
+						FederatedRegistries: []*models.FederatedRegistry{{
+							Metadata: models.ResourceMetadata{ID: registryID},
+							Hostname: hostname1,
+							GroupID:  "group-1",
+						}},
+					}, nil)
+				mockIDP.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte("token1"), nil).Once()
+			},
+			auditFails:      true,
+			expectErrorCode: errors.EInternal,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -1096,11 +1205,26 @@ func TestCreateFederatedRegistryTokensForJob(t *testing.T) {
 			mockFederatedRegistries := db.NewMockFederatedRegistries(t)
 			mockIDP := sign.NewMockJWTKeyManager(t)
 
+			job := &models.Job{Metadata: models.ResourceMetadata{ID: jobID, TRN: "trn:job:" + workspacePath + "/job-1"}}
+			mockTransactions := db.NewMockTransactions(t)
+			// The audit write records the job the tokens are issued to as the actor.
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.JobCaller{Job: job, JobTRN: job.Metadata.TRN}), nil).Maybe()
+			mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
+			mockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
+
 			mockDBClient := &db.Client{
 				Jobs:                mockJobs,
 				Workspaces:          mockWorkspaces,
 				FederatedRegistries: mockFederatedRegistries,
+				Transactions:        mockTransactions,
 			}
+
+			if tc.auditFails {
+				outbox := db.NewMockAuditEventOutbox(t)
+				outbox.On("CreateOutboxEvent", mock.Anything, mock.Anything).Return(nil, errors.New("outbox unavailable"))
+				mockDBClient.AuditEventOutbox = outbox
+			}
+			rec := audittest.Stub(t, mockDBClient)
 
 			logger, _ := logger.NewForTest()
 			mockLimits := limits.NewMockLimitChecker(t)
@@ -1122,7 +1246,9 @@ func TestCreateFederatedRegistryTokensForJob(t *testing.T) {
 			// Verify results
 			if tc.expectErrorCode != "" {
 				require.Error(t, err)
-				assert.Equal(t, errors.ErrorCode(err), tc.expectErrorCode)
+				assert.Equal(t, tc.expectErrorCode, errors.ErrorCode(err))
+				assert.Nil(t, tokens)
+				assert.Empty(t, rec.Actions())
 			} else {
 				require.NoError(t, err)
 				require.Equal(t, len(tc.expectTokens), len(tokens))
@@ -1140,9 +1266,29 @@ func TestCreateFederatedRegistryTokensForJob(t *testing.T) {
 				}
 
 				assert.Equal(t, expectedMap, actualMap)
+
+				if len(tc.expectTokens) == 0 {
+					assert.Empty(t, rec.Actions())
+					return
+				}
+
+				require.Equal(t, []audit.Action{audit.ActionFederatedRegistryTokensIssue}, rec.Actions())
+				event := rec.Event(audit.ActionFederatedRegistryTokensIssue)
+				assert.Equal(t, []audit.Target{{Type: trn.TypeJob, ID: jobID}, {Type: trn.TypeRun, ID: runID}}, event.Targets)
+				assert.Equal(t, audit.ActorTypeJob, event.Actor.Type)
+				assert.Equal(t, workspacePath, event.NamespacePathSnapshot)
+				assert.JSONEq(t, `{"federated_registry_ids":["`+registryID+`"],"job_type":"plan"}`, string(event.Details))
 			}
 		})
 	}
+}
+
+// federatedRegistryTestUserCaller returns a concrete user caller, which the audit write can record.
+func federatedRegistryTestUserCaller() *auth.UserCaller {
+	return auth.NewUserCaller(&models.User{
+		Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000ff"},
+		Username: "user1",
+	}, nil, nil, nil, nil)
 }
 
 // mockCallerActor returns a valid user actor for mock caller GetActor stubs.

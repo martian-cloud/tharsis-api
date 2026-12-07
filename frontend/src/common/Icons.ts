@@ -22,11 +22,13 @@ import {
     ConsoleLine as JobIcon,
     ServerNetwork as FederatedRegistryIcon,
     DeleteClockOutline as CleanupPolicyIcon,
+    GhostOutline as DeletedUserIcon,
 } from 'mdi-material-ui';
 
 export {
     AuditIcon,
     CleanupPolicyIcon,
+    DeletedUserIcon,
     GroupIcon,
     WorkspaceIcon,
     MemberIcon,

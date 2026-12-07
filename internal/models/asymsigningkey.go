@@ -20,6 +20,9 @@ const (
 	AsymSigningKeyStatusActive          AsymSigningKeyStatus = "active"
 	AsymSigningKeyStatusDecommissioning AsymSigningKeyStatus = "decommissioning"
 	AsymSigningKeyStatusDecommissioned  AsymSigningKeyStatus = "decommissioned"
+	// AsymSigningKeyStatusFailed is never stored: it's the audit-recorded end of a key whose plugin creation
+	// failed, whose row is deleted.
+	AsymSigningKeyStatusFailed AsymSigningKeyStatus = "failed"
 )
 
 // AsymSigningKeyUsage is what a signing key signs. Each usage has its own active key and rotation.

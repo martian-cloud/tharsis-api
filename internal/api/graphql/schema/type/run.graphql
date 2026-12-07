@@ -89,7 +89,8 @@ type RunTaskStage {
   id: String!
   stageName: RunTaskStageName!
   status: RunTaskStageStatus!
-  policyChecks: [PolicyCheck!]! @complexity(value: 0)
+  "One per policy kind at the stage."
+  policyChecks: [PolicyCheck!]! @complexity(value: 0) @listSize(assumedSize: 2)
 }
 
 """
@@ -275,7 +276,8 @@ type Run implements Node {
   configurationVersion: ConfigurationVersion
   plan: Plan! @complexity(value: 0)
   apply: Apply @complexity(value: 0)
-  taskStages: [RunTaskStage!]! @complexity(value: 0)
+  "At most one per stage name."
+  taskStages: [RunTaskStage!]! @complexity(value: 0) @listSize(assumedSize: 4)
   variables: [RunVariable!]!
   sensitiveVariableValues: [RunVariableSensitiveValue!]!
   stateVersion: StateVersion

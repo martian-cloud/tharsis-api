@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
@@ -30,10 +32,22 @@ func TestNewService(t *testing.T) {
 	assert.Equal(t, dbClient, inner.dbClient)
 }
 
+const (
+	cleanupPolicyTestID     = "0193a1b2-0000-7000-8000-000000000311"
+	cleanupPolicyTestUserID = "0193a1b2-0000-7000-8000-000000000312"
+)
+
+// cleanupPolicyTestUserCtx returns ctx with a user caller, as the transaction context, so the audit event also
+// writes its activity event.
+func cleanupPolicyTestUserCtx(ctx context.Context) context.Context {
+	return auth.WithCaller(ctx, auth.NewUserCaller(
+		&models.User{Metadata: models.ResourceMetadata{ID: cleanupPolicyTestUserID}, Username: "jane"}, nil, nil, nil, nil))
+}
+
 // samplePolicy is a reusable policy fixture for service tests.
 var samplePolicy = &models.CleanupPolicy{
 	Metadata: models.ResourceMetadata{
-		ID:      "policy-id-1",
+		ID:      cleanupPolicyTestID,
 		Version: 1,
 		TRN:     trn.TypeCleanupPolicy.Build("test-group", string(models.CleanupRuleKindTerraformModules)),
 	},
@@ -203,7 +217,7 @@ func TestCreateCleanupPolicy(t *testing.T) {
 					Return(nil)
 				m.namespaces.On("GetNamespace", mock.Anything, groupPath).
 					Return(&db.Namespace{Type: models.NamespaceTypeGroup, Group: &models.Group{Metadata: models.ResourceMetadata{ID: groupID}, FullPath: groupPath}}, nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(cleanupPolicyTestUserCtx(ctx), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 				m.policies.On("CreateCleanupPolicy", mock.Anything, mock.Anything).
@@ -220,7 +234,7 @@ func TestCreateCleanupPolicy(t *testing.T) {
 					Return(nil)
 				m.namespaces.On("GetNamespace", mock.Anything, groupPath).
 					Return(&db.Namespace{Type: models.NamespaceTypeGroup, Group: &models.Group{Metadata: models.ResourceMetadata{ID: groupID}, FullPath: groupPath}}, nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(cleanupPolicyTestUserCtx(ctx), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 				m.policies.On("CreateCleanupPolicy", mock.Anything, mock.Anything).
@@ -238,7 +252,7 @@ func TestCreateCleanupPolicy(t *testing.T) {
 					Return(nil)
 				m.namespaces.On("GetNamespace", mock.Anything, groupPath).
 					Return(&db.Namespace{Type: models.NamespaceTypeWorkspace, Workspace: &models.Workspace{Metadata: models.ResourceMetadata{ID: "workspace-id"}, FullPath: groupPath}}, nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(cleanupPolicyTestUserCtx(ctx), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 				m.policies.On("CreateCleanupPolicy", mock.Anything, mock.Anything).
@@ -254,7 +268,7 @@ func TestCreateCleanupPolicy(t *testing.T) {
 					Return(nil)
 				m.namespaces.On("GetNamespace", mock.Anything, groupPath).
 					Return(&db.Namespace{Type: models.NamespaceTypeGroup, Group: &models.Group{Metadata: models.ResourceMetadata{ID: groupID}, FullPath: groupPath}}, nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(cleanupPolicyTestUserCtx(ctx), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 				m.policies.On("CreateCleanupPolicy", mock.Anything, mock.Anything).
@@ -274,7 +288,9 @@ func TestCreateCleanupPolicy(t *testing.T) {
 			test.setupMocks(ctx, mocks)
 
 			testLogger, _ := logger.NewForTest()
-			svc := &service{logger: testLogger, dbClient: mocks.dbClient()}
+			dbClient := mocks.dbClient()
+			rec := audittest.Stub(t, dbClient)
+			svc := &service{logger: testLogger, dbClient: dbClient}
 
 			input := test.input
 			if input == nil {
@@ -291,11 +307,20 @@ func TestCreateCleanupPolicy(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
 			assert.NotNil(t, got)
+			assert.Equal(t, []audit.Action{audit.ActionCleanupPolicyCreate}, rec.Actions())
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionCreate, activityEvents[0].Action)
+			assert.Equal(t, models.TargetCleanupPolicy, activityEvents[0].TargetType)
+			assert.Equal(t, cleanupPolicyTestID, activityEvents[0].TargetID)
+			assert.Equal(t, groupPath, *activityEvents[0].NamespacePath)
 
 			created := mocks.policies.Calls[0].Arguments.Get(1).(*models.CleanupPolicy)
 			assert.Equal(t, test.expectGroupID, created.GroupID)
@@ -308,7 +333,31 @@ func TestUpdateCleanupPolicy(t *testing.T) {
 	type testCase struct {
 		name            string
 		setupMocks      func(context.Context, *cleanupPolicyMocks)
+		input           *UpdateCleanupPolicyInput
+		expectRules     []*models.TerraformModuleCleanupRule
 		expectErrorCode errors.CodeType
+	}
+
+	moduleRules := func(days int32) *models.TerraformModuleCleanupPolicyData {
+		return &models.TerraformModuleCleanupPolicyData{Rules: []*models.TerraformModuleCleanupRule{
+			{Strategy: models.StrategyAge, DeleteAfterDays: days, NameGlob: "*", SystemGlob: "*", VersionGlob: "*"},
+		}}
+	}
+
+	// successMocks returns a fresh copy of samplePolicy, which the update modifies in place.
+	successMocks := func(ctx context.Context, m *cleanupPolicyMocks) {
+		policy := *samplePolicy
+		policy.TerraformModulePolicyData = moduleRules(30)
+		m.policies.On("GetCleanupPolicyByID", mock.Anything, samplePolicy.Metadata.ID).
+			Return(&policy, nil)
+		m.caller.On("RequirePermission", mock.Anything,
+			models.UpdateCleanupPolicyPermission, mock.Anything).
+			Return(nil)
+		m.transactions.On("BeginTx", mock.Anything).Return(cleanupPolicyTestUserCtx(ctx), nil)
+		m.transactions.On("RollbackTx", mock.Anything).Return(nil)
+		m.transactions.On("CommitTx", mock.Anything).Return(nil)
+		m.policies.On("UpdateCleanupPolicy", mock.Anything, mock.Anything).
+			Return(func(_ context.Context, p *models.CleanupPolicy) (*models.CleanupPolicy, error) { return p, nil })
 	}
 
 	testCases := []testCase{
@@ -346,7 +395,7 @@ func TestUpdateCleanupPolicy(t *testing.T) {
 				m.caller.On("RequirePermission", mock.Anything,
 					models.UpdateCleanupPolicyPermission, mock.Anything).
 					Return(nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(cleanupPolicyTestUserCtx(ctx), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 				m.policies.On("UpdateCleanupPolicy", mock.Anything, mock.Anything).
@@ -361,12 +410,24 @@ func TestUpdateCleanupPolicy(t *testing.T) {
 				m.caller.On("RequirePermission", mock.Anything,
 					models.UpdateCleanupPolicyPermission, mock.Anything).
 					Return(nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(cleanupPolicyTestUserCtx(ctx), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 				m.policies.On("UpdateCleanupPolicy", mock.Anything, mock.Anything).
 					Return(samplePolicy, nil)
 			},
+		},
+		{
+			name:        "new rules replace the existing ones",
+			setupMocks:  successMocks,
+			input:       &UpdateCleanupPolicyInput{ID: samplePolicy.Metadata.ID, TerraformModulePolicyData: moduleRules(7)},
+			expectRules: moduleRules(7).Rules,
+		},
+		{
+			name:        "omitted rules are kept",
+			setupMocks:  successMocks,
+			input:       &UpdateCleanupPolicyInput{ID: samplePolicy.Metadata.ID, Disabled: new(true)},
+			expectRules: moduleRules(30).Rules,
 		},
 	}
 
@@ -380,22 +441,36 @@ func TestUpdateCleanupPolicy(t *testing.T) {
 			test.setupMocks(ctx, mocks)
 
 			testLogger, _ := logger.NewForTest()
-			svc := &service{logger: testLogger, dbClient: mocks.dbClient()}
+			dbClient := mocks.dbClient()
+			rec := audittest.Stub(t, dbClient)
+			svc := &service{logger: testLogger, dbClient: dbClient}
 
-			got, err := svc.UpdateCleanupPolicy(ctx, &UpdateCleanupPolicyInput{
-				ID: samplePolicy.Metadata.ID,
-				TerraformModulePolicyData: &models.TerraformModuleCleanupPolicyData{Rules: []*models.TerraformModuleCleanupRule{
-					{Strategy: models.StrategyAge, DeleteAfterDays: 30, NameGlob: "*", SystemGlob: "*", VersionGlob: "*"},
-				}},
-			})
+			input := test.input
+			if input == nil {
+				input = &UpdateCleanupPolicyInput{ID: samplePolicy.Metadata.ID, TerraformModulePolicyData: moduleRules(30)}
+			}
+			got, err := svc.UpdateCleanupPolicy(ctx, input)
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
 			assert.NotNil(t, got)
+			assert.Equal(t, []audit.Action{audit.ActionCleanupPolicyUpdate}, rec.Actions())
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionUpdate, activityEvents[0].Action)
+			assert.Equal(t, models.TargetCleanupPolicy, activityEvents[0].TargetType)
+			assert.Equal(t, cleanupPolicyTestID, activityEvents[0].TargetID)
+			assert.Equal(t, "test-group", *activityEvents[0].NamespacePath)
+
+			if test.expectRules != nil {
+				assert.Equal(t, test.expectRules, got.TerraformModulePolicyData.Rules)
+			}
 		})
 	}
 }
@@ -440,7 +515,7 @@ func TestDeleteCleanupPolicy(t *testing.T) {
 				m.caller.On("RequirePermission", mock.Anything,
 					models.DeleteCleanupPolicyPermission, mock.Anything).
 					Return(nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(cleanupPolicyTestUserCtx(ctx), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 				m.policies.On("DeleteCleanupPolicy", mock.Anything, mock.Anything).
@@ -459,7 +534,9 @@ func TestDeleteCleanupPolicy(t *testing.T) {
 			test.setupMocks(ctx, mocks)
 
 			testLogger, _ := logger.NewForTest()
-			svc := &service{logger: testLogger, dbClient: mocks.dbClient()}
+			dbClient := mocks.dbClient()
+			rec := audittest.Stub(t, dbClient)
+			svc := &service{logger: testLogger, dbClient: dbClient}
 
 			err := svc.DeleteCleanupPolicy(ctx, &DeleteCleanupPolicyInput{
 				ID: samplePolicy.Metadata.ID,
@@ -467,10 +544,21 @@ func TestDeleteCleanupPolicy(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+			assert.Equal(t, []audit.Action{audit.ActionCleanupPolicyDelete}, rec.Actions())
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionDeleteChildResource, activityEvents[0].Action)
+			assert.Equal(t, models.TargetGroup, activityEvents[0].TargetType)
+			assert.Equal(t, "group-id-1", activityEvents[0].TargetID)
+			assert.Equal(t, "test-group", *activityEvents[0].NamespacePath)
+			assert.JSONEq(t, `{"name":"terraform_modules","id":"`+cleanupPolicyTestID+`","type":"CLEANUP_POLICY"}`,
+				string(activityEvents[0].Payload))
 		})
 	}
 }

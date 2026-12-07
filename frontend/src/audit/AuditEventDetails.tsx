@@ -1,169 +1,110 @@
-import { alpha, Box, Typography } from '@mui/material';
+import { alpha, Box, Chip, Link, Tooltip, Typography } from '@mui/material';
 import graphql from 'babel-plugin-relay/macro';
+import { ReactNode, useContext, useMemo } from 'react';
 import { useFragment } from 'react-relay/hooks';
-import { AuditEventTime, useAuditEventTime } from './auditEventTime';
+import { Link as RouterLink } from 'react-router-dom';
 import CopyButton from '../common/CopyButton';
-import { humanize, isUUID, Mono, SectionLabel, shortID } from './AuditEventField';
-import { AuditEventDetailsFragment_details$data, AuditEventDetailsFragment_details$key } from './__generated__/AuditEventDetailsFragment_details.graphql';
+import { auditEventPath, AuditEventsPathContext } from './auditEventLinks';
+import { useAuditEventTime } from './auditEventTime';
+import { Mono, SectionLabel, shortID } from './AuditEventField';
+import {
+    AuditEventChange, AuditEventDetailList, AuditEventDetailRow, AuditEventDetailsView, Details, detailsView,
+} from './auditEventDetailsFormat';
+import { AuditEventDetailsFragment_details$key } from './__generated__/AuditEventDetailsFragment_details.graphql';
+import { AuditEventDetailsFragment_summary$key } from './__generated__/AuditEventDetailsFragment_summary.graphql';
 
-// AuditEventSummary is what an event's row says the actor did: "{actor} {verb} {object}{rest}". The verb has a
-// past form for an action that happened and a present form for one that failed or was denied.
-export interface AuditEventSummary {
-    past: string
-    present: string
-    object: string
-    rest?: string
-}
+export type { AuditEventChange, AuditEventDetailRow, AuditEventDetailsView } from './auditEventDetailsFormat';
 
-// AuditEventChange is one row of an event's before and after table.
-export interface AuditEventChange {
-    field: string
-    from: string
-    fromId?: string | null
-    to: string
-    toId?: string | null
-}
-
-// AuditEventDetailRow is one labelled value of an event's details, with the ID it was resolved from. kind says
-// what sort of thing the value names, such as a user or a team, and is shown apart from it.
-export interface AuditEventDetailRow {
-    label: string
-    value: string
-    kind?: string
-    id?: string | null
-}
-
-// AuditEventDetailsView is an event's details as the UI shows them. A details schema the UI has a type for
-// gives a summary and its references resolved to current names; any other schema, such as one newer than this
-// UI, is shown from the recorded details.
-export interface AuditEventDetailsView {
-    summary?: AuditEventSummary
-    changes: AuditEventChange[]
-    rows: AuditEventDetailRow[]
-}
-
-type MembershipUpdateDetails = Extract<AuditEventDetailsFragment_details$data, { __typename: 'AuditEventMembershipUpdateDetails' }>;
-
-function memberName(details: MembershipUpdateDetails): string | undefined {
-    const member = details.member;
-    switch (member?.__typename) {
-        case 'User':
-            return member.username;
-        case 'ServiceAccount':
-            return member.resourcePath;
-        case 'Team':
-            return member.name;
+// The selection of a value that isn't a list or an object, which the details fragment repeats at each level of
+// nesting the catalog's schemas use.
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions
+graphql`
+    fragment AuditEventDetailsFragment_scalar on AuditEventDetailValue {
+        __typename
+        ... on AuditEventStringValue { string }
+        ... on AuditEventBooleanValue { boolean }
+        ... on AuditEventIntegerValue { integer }
+        ... on AuditEventTimeValue { time }
+        ... on AuditEventEnumValue { enum }
+        ... on AuditEventReferenceValue {
+            resourceType
+            resourceId
+            resource {
+                __typename
+                ... on User { username }
+                ... on ServiceAccount { resourcePath }
+                ... on Team { name }
+                ... on Group { fullPath }
+                ... on Role { name }
+                ... on Policy { name }
+                ... on FederatedRegistry { hostname }
+                ... on ManagedIdentity { resourcePath }
+            }
+        }
     }
-    return undefined;
-}
+`;
 
-function membershipUpdateView(details: MembershipUpdateDetails): AuditEventDetailsView {
-    const memberType = details.memberType ? humanize(details.memberType.toLowerCase()) : 'Member';
-    // A member that has been deleted or can't be viewed is known only by its ID.
-    const member = memberName(details) ?? (details.memberId ? shortID(details.memberId) : 'unknown member');
-    const previousRole = details.previousRole?.name ?? (details.previousRoleId ? 'Unknown role' : '?');
-    const role = details.role?.name ?? (details.roleId ? 'Unknown role' : '?');
-
-    return {
-        summary: {
-            past: 'changed the role of',
-            present: 'change the role of',
-            object: `${memberType.toLowerCase()} ${member}`,
-            rest: ` — ${previousRole} → ${role}`,
-        },
-        changes: [{ field: 'Role', from: previousRole, fromId: details.previousRoleId, to: role, toId: details.roleId }],
-        rows: [{ label: 'Member', value: member, kind: memberType.toLowerCase(), id: details.memberId }],
-    };
-}
-
-type AdminModeDetails = Extract<AuditEventDetailsFragment_details$data, { __typename: 'AuditEventAdminModeDetails' }>;
-
-function adminModeView(details: AdminModeDetails, { at, clock }: AuditEventTime): AuditEventDetailsView {
-    const expiresAt = details.expiresAt ? at(details.expiresAt) : null;
-    return {
-        summary: {
-            past: 'activated',
-            present: 'activate',
-            object: 'admin mode',
-            rest: expiresAt ? ` until ${expiresAt.format(clock())}` : undefined,
-        },
-        changes: [],
-        rows: expiresAt ? [{ label: 'Expires', value: expiresAt.format(`MMM D, YYYY · ${clock(true)} z`) }] : [],
-    };
-}
-
-// formatRecordedValue renders one recorded details value. Details are closed, catalog-validated objects of IDs,
-// enums, labels and flags, so a flat rendering is enough.
-function formatRecordedValue(value: unknown): string {
-    if (Array.isArray(value)) {
-        return value.map(formatRecordedValue).join(', ');
-    }
-    if (value !== null && typeof value === 'object') {
-        return JSON.stringify(value);
-    }
-    return String(value);
-}
-
-function recordedView(recorded: Record<string, unknown> | undefined): AuditEventDetailsView {
-    const rows = Object.entries(recorded ?? {}).map(([key, value]) => {
-        const text = formatRecordedValue(value);
-        // UUIDs are shortened, with the full ID behind a copy button.
-        return isUUID(text)
-            ? { label: humanize(key.replace(/_id$/, '')), value: shortID(text), id: text }
-            : { label: humanize(key), value: text };
-    });
-    return { changes: [], rows };
-}
-
-// useAuditEventDetails reads an event's details into the view the UI shows. recorded is the details object from
-// the event's canonical JSON, used when the API has no type for the event's details schema.
-export function useAuditEventDetails(
-    fragmentRef: AuditEventDetailsFragment_details$key | null | undefined,
-    recorded: Record<string, unknown> | undefined,
-): AuditEventDetailsView {
+// useAuditEventDetails reads an event's recorded details into the sections the UI shows, with times in the
+// viewer's time zone.
+export function useAuditEventDetails(fragmentRef: AuditEventDetailsFragment_details$key): AuditEventDetailsView {
     const data = useFragment<AuditEventDetailsFragment_details$key>(graphql`
         fragment AuditEventDetailsFragment_details on AuditEventDetails {
-            __typename
-            ... on AuditEventAdminModeDetails {
-                expiresAt
+            changedFields
+            changes {
+                name
+                summary
+                previous { ...AuditEventDetailsFragment_scalar @relay(mask: false) ... on AuditEventListValue { items { ...AuditEventDetailsFragment_scalar @relay(mask: false) } } }
+                current { ...AuditEventDetailsFragment_scalar @relay(mask: false) ... on AuditEventListValue { items { ...AuditEventDetailsFragment_scalar @relay(mask: false) } } }
             }
-            ... on AuditEventMembershipUpdateDetails {
-                memberType
-                memberId
-                member {
-                    __typename
-                    ... on User {
-                        username
+            fields {
+                name
+                value {
+                    ...AuditEventDetailsFragment_scalar @relay(mask: false)
+                    ... on AuditEventListValue {
+                        items {
+                            ...AuditEventDetailsFragment_scalar @relay(mask: false)
+                            ... on AuditEventObjectValue {
+                                fields {
+                                    name
+                                    value {
+                                        ...AuditEventDetailsFragment_scalar @relay(mask: false)
+                                        ... on AuditEventListValue { items { ...AuditEventDetailsFragment_scalar @relay(mask: false) } }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    ... on ServiceAccount {
-                        resourcePath
+                    ... on AuditEventObjectValue {
+                        fields {
+                            name
+                            value {
+                                ...AuditEventDetailsFragment_scalar @relay(mask: false)
+                                ... on AuditEventListValue { items { ...AuditEventDetailsFragment_scalar @relay(mask: false) } }
+                                ... on AuditEventObjectValue { fields { name value { ...AuditEventDetailsFragment_scalar @relay(mask: false) } } }
+                            }
+                        }
                     }
-                    ... on Team {
-                        name
-                    }
-                }
-                previousRoleId
-                previousRole {
-                    name
-                }
-                roleId
-                role {
-                    name
                 }
             }
         }
     `, fragmentRef);
-    const time = useAuditEventTime();
+    const { at, clock } = useAuditEventTime();
 
-    if (data?.__typename === 'AuditEventMembershipUpdateDetails') {
-        return membershipUpdateView(data);
-    }
+    // The generated types are a union per level of nesting; Details is their common shape.
+    return useMemo(
+        () => detailsView(data as unknown as Details, time => at(time).format(`MMM D, YYYY · ${clock(true)} z`)),
+        [data, at, clock],
+    );
+}
 
-    if (data?.__typename === 'AuditEventAdminModeDetails') {
-        return adminModeView(data, time);
-    }
-
-    return recordedView(recorded);
+// Section is one block of an expanded event's details: a small heading over a bordered panel.
+export function Section({ label, action, children }: { label: string, action?: ReactNode, children: ReactNode }) {
+    return (
+        <Box>
+            <SectionLabel action={action}>{label}</SectionLabel>
+            <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}>{children}</Box>
+        </Box>
+    );
 }
 
 function IdNote({ id }: { id?: string | null }) {
@@ -177,49 +118,72 @@ function IdNote({ id }: { id?: string | null }) {
     );
 }
 
+// ChangeValue is one side of a before and after row: red for what was, green for what is.
+function ChangeValue({ value, id, side }: { value: string, id?: string | null, side: 'from' | 'to' }) {
+    return (
+        <Box sx={{ minWidth: 0 }}>
+            <Typography component="span" variant="body2" sx={theme => {
+                const color = side === 'from' ? theme.palette.error : theme.palette.success;
+                return { px: 0.75, py: 0.125, borderRadius: 0.5, bgcolor: alpha(color.main, 0.15), color: color.light, overflowWrap: 'anywhere' };
+            }}>
+                {value}
+            </Typography>
+            <IdNote id={id} />
+        </Box>
+    );
+}
+
 // AuditEventChanges renders the before and after table of an event's details.
 export function AuditEventChanges({ changes }: { changes: AuditEventChange[] }) {
     if (changes.length === 0) {
         return null;
     }
 
-    const columns = { display: 'grid', gridTemplateColumns: '100px minmax(0, 1fr) minmax(0, 1fr)', gap: 1.5, px: 1.5 };
+    const columns = { display: 'grid', gridTemplateColumns: '120px minmax(0, 1fr) minmax(0, 1fr)', gap: 1.5, px: 1.5 };
 
     return (
-        <Box>
-            <SectionLabel>What changed</SectionLabel>
-            <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}>
-                <Box sx={{ ...columns, py: 0.75, bgcolor: 'action.hover' }}>
-                    {['Field', 'Before', 'After'].map(heading => (
-                        <Typography key={heading} variant="caption" color="textSecondary" sx={{ textTransform: 'uppercase', letterSpacing: 0.6 }}>{heading}</Typography>
-                    ))}
-                </Box>
-                {changes.map(change => (
-                    <Box key={change.field} sx={{ ...columns, py: 1.25, borderTop: 1, borderColor: 'divider', alignItems: 'start' }}>
-                        <Typography variant="body2" color="textSecondary">{change.field}</Typography>
-                        <Box sx={{ minWidth: 0 }}>
-                            <Typography component="span" variant="body2" sx={theme => ({ px: 0.75, py: 0.125, borderRadius: 0.5, bgcolor: alpha(theme.palette.error.main, 0.15), color: 'error.light' })}>
-                                {change.from}
-                            </Typography>
-                            <IdNote id={change.fromId} />
-                        </Box>
-                        <Box sx={{ minWidth: 0 }}>
-                            <Typography component="span" variant="body2" sx={theme => ({ px: 0.75, py: 0.125, borderRadius: 0.5, bgcolor: alpha(theme.palette.success.main, 0.15), color: 'success.light' })}>
-                                {change.to}
-                            </Typography>
-                            <IdNote id={change.toId} />
-                        </Box>
-                    </Box>
+        <Section label="What changed">
+            <Box sx={{ ...columns, py: 0.75, bgcolor: 'action.hover' }}>
+                {['Field', 'Before', 'After'].map(heading => (
+                    <Typography key={heading} variant="caption" color="textSecondary" sx={{ textTransform: 'uppercase', letterSpacing: 0.6 }}>{heading}</Typography>
                 ))}
             </Box>
-        </Box>
+            {changes.map(change => (
+                <Box key={change.field} sx={{ ...columns, py: 1.25, borderTop: 1, borderColor: 'divider', alignItems: 'start' }}>
+                    <Typography variant="body2" color="textSecondary">{change.field}</Typography>
+                    <ChangeValue value={change.from} id={change.fromId} side="from" />
+                    <ChangeValue value={change.to} id={change.toId} side="to" />
+                </Box>
+            ))}
+        </Section>
+    );
+}
+
+// AuditEventChangedFields names the fields an update changed. The audit log records which fields changed, never
+// their values, which the note says so the missing values don't read as a gap.
+export function AuditEventChangedFields({ fields }: { fields: string[] }) {
+    if (fields.length === 0) {
+        return null;
+    }
+
+    return (
+        <Section label={fields.length === 1 ? 'Changed field' : 'Changed fields'}>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, p: 1.5 }}>
+                {fields.map(field => (
+                    <Chip key={field} size="small" variant="outlined" label={field} />
+                ))}
+            </Box>
+            <Typography variant="caption" color="textSecondary" component="div" sx={{ px: 1.5, py: 0.75, borderTop: 1, borderColor: 'divider', bgcolor: 'action.hover' }}>
+                The audit log records which fields changed, not their values.
+            </Typography>
+        </Section>
     );
 }
 
 // DetailRowCaption is the line under a details value: what kind of thing it names and its ID, as the card's
 // targets show them. An ID that is already the value, shortened, isn't repeated.
 function DetailRowCaption({ row }: { row: AuditEventDetailRow }) {
-    const id = row.id && shortID(row.id) !== row.value ? shortID(row.id) : null;
+    const id = row.resourceId && shortID(row.resourceId) !== row.value ? shortID(row.resourceId) : null;
     if (!row.kind && !id) {
         return null;
     }
@@ -230,25 +194,122 @@ function DetailRowCaption({ row }: { row: AuditEventDetailRow }) {
     );
 }
 
-// AuditEventDetailRows renders an event's labelled details values.
+function DetailRowValue({ row }: { row: AuditEventDetailRow }) {
+    const eventsPath = useContext(AuditEventsPathContext);
+    const sx = { overflowWrap: 'anywhere', ...(row.mono && { fontFamily: 'monospace', fontSize: 13 }) };
+    if (row.eventId && eventsPath) {
+        return (
+            <Link component={RouterLink} to={auditEventPath(eventsPath, row.eventId)} variant="body2" underline="hover" sx={sx}>
+                {row.value}
+            </Link>
+        );
+    }
+    return <Typography variant="body2" sx={sx}>{row.value}</Typography>;
+}
+
+// AuditEventDetailRows renders an event's labelled details values as a two-column table, with a copy button for
+// values that are IDs or identifiers.
 export function AuditEventDetailRows({ rows }: { rows: AuditEventDetailRow[] }) {
     if (rows.length === 0) {
         return null;
     }
 
     return (
-        <Box>
-            <SectionLabel>Details</SectionLabel>
-            {rows.map(row => (
-                <Box key={row.label} sx={{ display: 'grid', gridTemplateColumns: '100px minmax(0, 1fr) auto', gap: 1.5, py: 1, borderBottom: 1, borderColor: 'divider', alignItems: 'start' }}>
-                    <Typography variant="body2" color="textSecondary">{row.label}</Typography>
-                    <Box sx={{ minWidth: 0 }}>
-                        <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{row.value}</Typography>
-                        <DetailRowCaption row={row} />
+        <Section label="Details">
+            {rows.map((row, i) => {
+                const copy = row.copy ?? row.resourceId;
+                return (
+                    <Box key={row.label} sx={{
+                        display: 'grid',
+                        gridTemplateColumns: '140px minmax(0, 1fr) 28px',
+                        gap: 1.5,
+                        px: 1.5,
+                        py: 1,
+                        borderTop: i === 0 ? 0 : 1,
+                        borderColor: 'divider',
+                        alignItems: 'center',
+                    }}>
+                        <Typography variant="body2" color="textSecondary">{row.label}</Typography>
+                        <Box sx={{ minWidth: 0 }}>
+                            <DetailRowValue row={row} />
+                            <DetailRowCaption row={row} />
+                        </Box>
+                        {copy ? <CopyButton data={copy} toolTip={row.resourceId ? 'Copy ID' : 'Copy value'} size="small" /> : <span />}
                     </Box>
-                    {row.id ? <CopyButton data={row.id} toolTip="Copy ID" size="small" /> : <span />}
-                </Box>
-            ))}
+                );
+            })}
+        </Section>
+    );
+}
+
+// ListChip is one entry of a details list, with the full ID of a reference behind it.
+function ListChip({ item }: { item: AuditEventDetailList['items'][number] }) {
+    const chip = (
+        <Chip
+            size="small"
+            variant="outlined"
+            label={item.value}
+            sx={{ maxWidth: '100%', ...(item.mono && { fontFamily: 'monospace' }) }}
+        />
+    );
+
+    if (!item.resourceId || item.resourceId === item.value) {
+        return chip;
+    }
+    return (
+        <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', maxWidth: '100%' }}>
+            <Tooltip title={item.resourceId}>{chip}</Tooltip>
+            <CopyButton data={item.resourceId} toolTip="Copy ID" size="small" />
         </Box>
     );
+}
+
+// AuditEventDetailLists renders the lists in an event's details, such as a role's permissions, as chips.
+export function AuditEventDetailLists({ lists }: { lists: AuditEventDetailList[] }) {
+    return (
+        <>
+            {lists.filter(list => list.items.length > 0).map(list => (
+                <Section key={list.label} label={`${list.label} (${list.items.length})`}>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, p: 1.5 }}>
+                        {list.items.map((item, i) => <ListChip key={`${i}:${item.resourceId ?? item.value}`} item={item} />)}
+                    </Box>
+                </Section>
+            ))}
+        </>
+    );
+}
+
+// AuditEventDetailSections renders every section of an event's details, most specific first: what changed, then
+// the values recorded, then the lists.
+export function AuditEventDetailSections({ details }: { details: AuditEventDetailsView }) {
+    return (
+        <>
+            <AuditEventChanges changes={details.changes} />
+            <AuditEventChangedFields fields={details.changedFields} />
+            <AuditEventDetailRows rows={details.rows} />
+            <AuditEventDetailLists lists={details.lists} />
+        </>
+    );
+}
+
+// useAuditEventSummaryChange returns the change an event's row shows, such as a membership's new role: the first
+// of its changes to a field the catalog marks as summarizing the event.
+export function useAuditEventSummaryChange(fragmentRef: AuditEventDetailsFragment_summary$key): AuditEventChange | undefined {
+    const data = useFragment<AuditEventDetailsFragment_summary$key>(graphql`
+        fragment AuditEventDetailsFragment_summary on AuditEventDetails {
+            changes {
+                name
+                summary
+                previous { ...AuditEventDetailsFragment_scalar @relay(mask: false) }
+                current { ...AuditEventDetailsFragment_scalar @relay(mask: false) }
+            }
+        }
+    `, fragmentRef);
+    const { at, clock } = useAuditEventTime();
+
+    return useMemo(() => {
+        const summary = (data as unknown as Pick<Details, 'changes'>).changes.filter(change => change.summary);
+        const view = detailsView({ fields: [], changedFields: [], changes: summary }, time => at(time).format(`MMM D, YYYY · ${clock(true)} z`));
+        return view.changes[0];
+    }, [data, at, clock]);
 }

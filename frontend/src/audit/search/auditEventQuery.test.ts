@@ -14,7 +14,7 @@ const parse = (query: string, context: Partial<SearchContext> = {}) =>
 
 describe('parseAuditEventQuery', () => {
     it('sets a filter for each key', () => {
-        const { filters, errors } = parse(`result:denied result:failure type:service_account resource:user admin:true request:req-1 target:${WORKSPACE_ID} actor:${USER_ID}`);
+        const { filters, errors } = parse(`result:denied result:failure type:service_account resource_type:user admin:true request:req-1 target:${WORKSPACE_ID} actor:${USER_ID}`);
         expect(errors).toEqual([]);
         expect(filters.results).toEqual(['DENIED', 'FAILURE']);
         expect(filters.actorTypes).toEqual(['SERVICE_ACCOUNT']);
@@ -26,8 +26,13 @@ describe('parseAuditEventQuery', () => {
     });
 
     it('sets the namespace only where descendants can be left out', () => {
-        expect(parse('namespace:own', { descendantsLabel: "Only this group's own events" }).filters.includeDescendants).toBe(false);
-        expect(parse('namespace:own').errors).toEqual(["Namespace isn't available here"]);
+        expect(parse('scope:own', { descendantsLabel: "Only this group's own events" }).filters.includeDescendants).toBe(false);
+        expect(parse('scope:own').errors).toEqual(["Scope isn't available here"]);
+    });
+
+    it('sets the namespace only where the view can narrow to one, with its type unknown', () => {
+        expect(parse('namespace:acme/prod', { namespaceFilter: true }).filters.namespace).toEqual({ fullPath: 'acme/prod', type: null });
+        expect(parse('namespace:acme/prod').errors).toEqual(["Namespace isn't available here"]);
     });
 
     it('takes an actor or target by global ID or TRN, never by UUID', () => {
@@ -73,9 +78,33 @@ describe('parseAuditEventQuery', () => {
     });
 
     it('reports terms it cannot use and keeps the rest', () => {
-        const { filters, errors } = parse('nothing result:maybe colour:blue resource:widget result:success');
+        const { filters, errors } = parse('nothing result:maybe colour:blue resource_type:widget result:success');
         expect(errors).toHaveLength(4);
         expect(filters.results).toEqual(['SUCCESS']);
+    });
+
+    it('excludes the values of a term with a leading -', () => {
+        const { filters, errors } = parse(`-type:service_account -admin_mode -actor:${USER_ID}`);
+        expect(errors).toEqual([]);
+        expect(filters.actorTypes).toEqual(['SERVICE_ACCOUNT']);
+        expect(filters.actions).toEqual(['user.admin_mode_activate', 'user.admin_mode_deactivate']);
+        expect(filters.actor?.principalId).toBe(USER_ID);
+        expect(filters.excluded).toEqual(['actorType', 'action', 'actor']);
+        expect(parse('-request:req-1').errors).toEqual(["Request can't be excluded"]);
+    });
+
+    it('holds a field one way, removing excluded values from those it includes', () => {
+        const narrowed = parse('user -user.admin_mode_deactivate');
+        expect(narrowed.errors).toEqual([]);
+        expect(narrowed.filters.actions).toEqual(['user.admin_mode_activate']);
+        expect(narrowed.filters.excluded).toEqual([]);
+
+        expect(parse('result:denied -result:success').filters).toMatchObject({ results: ['DENIED'], excluded: [] });
+        expect(parse('result:denied -result:denied').errors).toEqual(['Result is only denied, so excluding it leaves nothing']);
+
+        // Including a value replaces the values excluded, unless it is one of them.
+        expect(parse('-result:success result:denied').filters).toMatchObject({ results: ['DENIED'], excluded: [] });
+        expect(parse('-result:success result:success').errors).toEqual(['Result already excludes success']);
     });
 
     it('adds to the filters already set without duplicates', () => {

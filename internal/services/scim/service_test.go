@@ -14,6 +14,8 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/apikey"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
@@ -30,7 +32,24 @@ const (
 
 	// Used as SCIMExternalID.
 	externalID = "a1ef8922-aa06-4445-8d1e-9957e6c90ace"
+
+	// scimTestAdminID is the admin who creates SCIM tokens.
+	scimTestAdminID = "0193a1b2-0000-7000-8000-000000000401"
 )
+
+// scimTestBeginTx begins a mocked transaction on the caller's context, so the audit writer sees the caller.
+func scimTestBeginTx(ctx context.Context) (context.Context, error) {
+	return ctx, nil
+}
+
+// scimTestTransactions returns transactions on the caller's context, for tests that may not reach them.
+func scimTestTransactions(t *testing.T) *db.MockTransactions {
+	mockTransactions := db.NewMockTransactions(t)
+	mockTransactions.On("BeginTx", mock.Anything).Return(scimTestBeginTx).Maybe()
+	mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
+	mockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
+	return mockTransactions
+}
 
 func TestGetSCIMToken(t *testing.T) {
 	existingToken := models.SCIMToken{CreatedBy: models.Actor{Subject: "test-user"}, Metadata: models.ResourceMetadata{ID: resourceUUID}}
@@ -111,7 +130,7 @@ func TestCreateSCIMToken(t *testing.T) {
 			caller: &auth.UserCaller{
 				User: &models.User{
 					Metadata: models.ResourceMetadata{
-						ID: "user-1",
+						ID: scimTestAdminID,
 					},
 					Email:               "user-1@example.com",
 					Admin:               true,
@@ -157,7 +176,7 @@ func TestCreateSCIMToken(t *testing.T) {
 			caller: &auth.UserCaller{
 				User: &models.User{
 					Metadata: models.ResourceMetadata{
-						ID: "user-1",
+						ID: scimTestAdminID,
 					},
 					Email:               "user-1@example.com",
 					Admin:               true,
@@ -174,7 +193,7 @@ func TestCreateSCIMToken(t *testing.T) {
 			caller: &auth.UserCaller{
 				User: &models.User{
 					Metadata: models.ResourceMetadata{
-						ID: "user-1",
+						ID: scimTestAdminID,
 					},
 					Email:               "user-1@example.com",
 					Admin:               true,
@@ -190,7 +209,7 @@ func TestCreateSCIMToken(t *testing.T) {
 			caller: &auth.UserCaller{
 				User: &models.User{
 					Metadata: models.ResourceMetadata{
-						ID: "user-1",
+						ID: scimTestAdminID,
 					},
 					Email:               "user-1@example.com",
 					Admin:               true,
@@ -207,7 +226,7 @@ func TestCreateSCIMToken(t *testing.T) {
 			caller: &auth.UserCaller{
 				User: &models.User{
 					Metadata: models.ResourceMetadata{
-						ID: "user-1",
+						ID: scimTestAdminID,
 					},
 					Email:               "user-1@example.com",
 					Admin:               true,
@@ -224,7 +243,7 @@ func TestCreateSCIMToken(t *testing.T) {
 			caller: &auth.UserCaller{
 				User: &models.User{
 					Metadata: models.ResourceMetadata{
-						ID: "user-1",
+						ID: scimTestAdminID,
 					},
 					Email:               "user-1@example.com",
 					Admin:               true,
@@ -250,14 +269,17 @@ func TestCreateSCIMToken(t *testing.T) {
 			mockTransactions := db.MockTransactions{}
 			mockTransactions.Test(t)
 
-			mockScimTokens.On("GetTokens", ctx).Return(test.existingTokens, nil)
+			mockScimTokens.On("GetTokens", mock.Anything).Return(test.existingTokens, nil)
 			if len(test.existingTokens) > 0 {
-				mockScimTokens.On("DeleteToken", ctx, &test.existingTokens[0]).Return(nil)
+				mockScimTokens.On("DeleteToken", mock.Anything, &test.existingTokens[0]).Return(nil)
 			}
 			// Echo the input so the assertion below checks the creator the service recorded.
-			mockScimTokens.On("CreateToken", ctx, mock.Anything).Return(func(_ context.Context, token *models.SCIMToken) *models.SCIMToken { return token }, nil)
+			mockScimTokens.On("CreateToken", mock.Anything, mock.Anything).Return(func(_ context.Context, token *models.SCIMToken) *models.SCIMToken {
+				token.Metadata.ID = "scim-token-1"
+				return token
+			}, nil)
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+			mockTransactions.On("BeginTx", mock.Anything).Return(scimTestBeginTx)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -270,6 +292,8 @@ func TestCreateSCIMToken(t *testing.T) {
 				Users:        mockUsers,
 			}
 
+			rec := audittest.Stub(t, dbClient)
+
 			caller := auth.NewUserCaller(test.caller.User, nil, dbClient, nil, nil)
 
 			logger, _ := logger.NewForTest()
@@ -281,6 +305,7 @@ func TestCreateSCIMToken(t *testing.T) {
 			if test.expectErrorCode != "" {
 				// Negative case.
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 			} else if err != nil {
 				t.Fatal(err)
 			} else {
@@ -290,6 +315,13 @@ func TestCreateSCIMToken(t *testing.T) {
 				assert.Equal(t, test.idpIssuerURL, output.SCIMToken.IDPIssuerURL)
 				assert.Equal(t, test.expiresAt, output.SCIMToken.ExpiresAt)
 				assert.Equal(t, models.NewUserActor(test.caller.User.Metadata.ID).WithSubject(test.caller.User.Email), output.SCIMToken.CreatedBy)
+
+				expectDetails := `{"token_id":"scim-token-1"}`
+				if test.expiresAt != nil {
+					expectDetails = `{"token_id":"scim-token-1","expires_at":"` + test.expiresAt.UTC().Format("2006-01-02T15:04:05.000000Z") + `"}`
+				}
+				assert.Equal(t, []audit.Action{audit.ActionSCIMTokenCreate}, rec.Actions())
+				assert.JSONEq(t, expectDetails, string(rec.Event(audit.ActionSCIMTokenCreate).Details))
 			}
 		})
 	}
@@ -459,6 +491,10 @@ func TestCreateSCIMUser(t *testing.T) {
 		Active:         true,
 	}
 
+	// storedUser is sampleUser as the database returns it, with its ID.
+	storedUser := *sampleUser
+	storedUser.Metadata.ID = resourceUUID
+
 	testCases := []struct {
 		input                  *CreateSCIMUserInput
 		existingEmailUser      *models.User
@@ -468,6 +504,8 @@ func TestCreateSCIMUser(t *testing.T) {
 		userLinked             bool
 		expectLink             bool
 		expectedErrorCode      errors.CodeType
+		expectAction           audit.Action
+		expectDetails          string
 	}{
 		{
 			name:  "positive: user signed in through this IDP exists without a scimExternalID; expect adopted user without a new login link.",
@@ -480,7 +518,9 @@ func TestCreateSCIMUser(t *testing.T) {
 				Active:   true,
 			},
 			userLinked:       true,
-			returnedSCIMUser: sampleUser,
+			returnedSCIMUser: &storedUser,
+			expectAction:     audit.ActionUserUpdate,
+			expectDetails:    `{"changed_fields":["scim_external_id","scim_idp_issuer_url"],"active":true}`,
 		},
 		{
 			name:  "negative: user exists but has not signed in through this IDP; expect EConflict.",
@@ -517,7 +557,9 @@ func TestCreateSCIMUser(t *testing.T) {
 				Active:   true,
 			},
 			userLinked:       true,
-			returnedSCIMUser: sampleUser,
+			returnedSCIMUser: &storedUser,
+			expectAction:     audit.ActionUserUpdate,
+			expectDetails:    `{"changed_fields":["scim_external_id","scim_idp_issuer_url"],"active":true}`,
 		},
 		{
 			name:  "negative: user linked by external ID is managed by another IDP's SCIM client; expect EConflict.",
@@ -556,10 +598,21 @@ func TestCreateSCIMUser(t *testing.T) {
 			expectedErrorCode: errors.EInvalid,
 		},
 		{
+			name: "negative: external id too long; expect EInvalid.",
+			input: &CreateSCIMUserInput{
+				Email:          "input-user@example.com",
+				SCIMExternalID: strings.Repeat("a", maxSCIMExternalIDLength+1),
+				Active:         true,
+			},
+			expectedErrorCode: errors.EInvalid,
+		},
+		{
 			name:             "positive: user does not already exist in the system; expect user to be created and linked.",
 			input:            input,
-			returnedSCIMUser: sampleUser,
+			returnedSCIMUser: &storedUser,
 			expectLink:       true,
+			expectAction:     audit.ActionUserCreate,
+			expectDetails:    `{"source":"scim","admin":false}`,
 		},
 	}
 
@@ -585,7 +638,7 @@ func TestCreateSCIMUser(t *testing.T) {
 			mockUsers.On("CreateUser", mock.Anything, sampleUser).Return(test.returnedSCIMUser, nil).Maybe()
 			mockUsers.On("LinkUserWithExternalID", mock.Anything, issuer, externalID, mock.AnythingOfType("string")).Return(nil).Maybe()
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil).Maybe()
+			mockTransactions.On("BeginTx", mock.Anything).Return(scimTestBeginTx).Maybe()
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
 
@@ -593,6 +646,7 @@ func TestCreateSCIMUser(t *testing.T) {
 				Users:        &mockUsers,
 				Transactions: &mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			scimCaller := auth.NewSCIMCaller(mockMaintenanceMonitor, issuer)
 
@@ -610,11 +664,20 @@ func TestCreateSCIMUser(t *testing.T) {
 			if test.expectedErrorCode != "" {
 				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
 				mockUsers.AssertNotCalled(t, "UpdateUser", mock.Anything, mock.Anything)
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.Nil(t, err)
 			assert.Equal(t, test.returnedSCIMUser, user)
+
+			// The SCIM caller is the actor, and writes no activity event.
+			assert.Equal(t, []audit.Action{test.expectAction}, rec.Actions())
+			event := rec.Event(test.expectAction)
+			assert.Equal(t, audit.ActorTypeSCIM, event.Actor.Type)
+			assert.Equal(t, []audit.Target{{Type: trn.TypeUser, ID: resourceUUID}}, event.Targets)
+			assert.JSONEq(t, test.expectDetails, string(event.Details))
+			assert.Empty(t, rec.ActivityEvents())
 
 			// Whichever path the user took (linked, adopted or created), it is now managed by this IDP.
 			if test.existingEmailUser != nil || test.existingExternalIDUser != nil {
@@ -637,12 +700,13 @@ func TestUpdateSCIMUser(t *testing.T) {
 	}
 
 	testCases := []struct {
-		input             *UpdateResourceInput
-		existingUser      *models.User // User already in the system.
-		expectedSCIMUser  *models.User // Updates user.
-		name              string
-		notLinked         bool // User is managed by another IDP's SCIM client.
-		expectedErrorCode errors.CodeType
+		input               *UpdateResourceInput
+		existingUser        *models.User // User already in the system.
+		expectedSCIMUser    *models.User // Updates user.
+		name                string
+		notLinked           bool // User is managed by another IDP's SCIM client.
+		expectedErrorCode   errors.CodeType
+		expectChangedFields string
 	}{
 		{
 			// Only the SCIM external ID changes; the login identity stays linked (asserted below).
@@ -663,6 +727,7 @@ func TestUpdateSCIMUser(t *testing.T) {
 				Username:       "input-user",
 				SCIMExternalID: "new-external-id",
 			},
+			expectChangedFields: `["scim_external_id"]`,
 		},
 		{
 			name: "positive: 'replace' operation with the current externalId; expect no change.",
@@ -676,8 +741,9 @@ func TestUpdateSCIMUser(t *testing.T) {
 					},
 				},
 			},
-			existingUser:     sampleUser,
-			expectedSCIMUser: sampleUser,
+			existingUser:        sampleUser,
+			expectedSCIMUser:    sampleUser,
+			expectChangedFields: `[]`,
 		},
 		{
 			name: "positive: valid 'replace' operation on email; expect email and username to be updated.",
@@ -707,6 +773,7 @@ func TestUpdateSCIMUser(t *testing.T) {
 				Email:          "new.user@example.com",
 				SCIMExternalID: externalID,
 			},
+			expectChangedFields: `["email"]`,
 		},
 		{
 			name: "negative: user not managed by SCIM; expect error ENotFound",
@@ -824,10 +891,15 @@ func TestUpdateSCIMUser(t *testing.T) {
 			mockUsers.On("UpdateUser", mock.Anything, expectedSCIMUser).Return(expectedSCIMUser, nil).Maybe()
 			mockUsers.On("GetUserByID", mock.Anything, test.input.ID).Return(existingUser, nil).Maybe()
 
+			mockTransactions.On("BeginTx", mock.Anything).Return(scimTestBeginTx).Maybe()
+			mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
+			mockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
+
 			dbClient := &db.Client{
 				Users:        &mockUsers,
 				Transactions: &mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			scimCaller := auth.NewSCIMCaller(mockMaintenanceMonitor, issuer)
 
@@ -842,11 +914,14 @@ func TestUpdateSCIMUser(t *testing.T) {
 			if test.expectedErrorCode != "" {
 				// Negative cases.
 				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 			} else if err != nil {
 				t.Fatal(err)
 			} else {
 				// Positive case.
 				assert.Equal(t, expectedSCIMUser, user)
+				assert.Equal(t, []audit.Action{audit.ActionUserUpdate}, rec.Actions())
+				assert.JSONEq(t, `{"active":false,"changed_fields":`+test.expectChangedFields+`}`, string(rec.Event(audit.ActionUserUpdate).Details))
 			}
 		})
 	}
@@ -904,15 +979,20 @@ func TestDeleteSCIMUser(t *testing.T) {
 				mockUsers.On("DeleteUser", mock.Anything, test.existingUser).Return(nil)
 			}
 
+			dbClient := &db.Client{Users: mockUsers, Transactions: scimTestTransactions(t)}
+			rec := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
-			service := NewService(logger, &db.Client{Users: mockUsers}, []config.IdpConfig{}, 0)
+			service := NewService(logger, dbClient, []config.IdpConfig{}, 0)
 
 			err := service.DeleteSCIMUser(ctx, &DeleteSCIMResourceInput{ID: resourceUUID})
 			if test.expectedErrorCode != "" {
 				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 			assert.Nil(t, err)
+			assert.Equal(t, []audit.Action{audit.ActionUserDelete}, rec.Actions())
 		})
 	}
 }
@@ -1013,17 +1093,31 @@ func TestCreateSCIMGroup(t *testing.T) {
 		SCIMIDPIssuerURL: issuerURL,
 	}
 
+	// storedSCIMGroup is sampleSCIMGroup as the database returns it, with its ID.
+	storedSCIMGroup := *sampleSCIMGroup
+	storedSCIMGroup.Metadata.ID = resourceUUID
+
 	testCases := []struct {
 		input             *CreateSCIMGroupInput
 		existingSCIMGroup *models.Team
 		returnedSCIMGroup *models.Team
 		name              string
 		expectedErrorCode errors.CodeType
+		expectAction      audit.Action
+		expectDetails     string
 	}{
 		{
 			name: "negative: empty external id; expect EInvalid.",
 			input: &CreateSCIMGroupInput{
 				Name: sampleSCIMGroup.Name,
+			},
+			expectedErrorCode: errors.EInvalid,
+		},
+		{
+			name: "negative: external id too long; expect EInvalid.",
+			input: &CreateSCIMGroupInput{
+				Name:           sampleSCIMGroup.Name,
+				SCIMExternalID: strings.Repeat("a", maxSCIMExternalIDLength+1),
 			},
 			expectedErrorCode: errors.EInvalid,
 		},
@@ -1045,11 +1139,14 @@ func TestCreateSCIMGroup(t *testing.T) {
 				SCIMExternalID: sampleSCIMGroup.SCIMExternalID,
 			},
 			existingSCIMGroup: &models.Team{
+				Metadata:         models.ResourceMetadata{ID: resourceUUID},
 				Name:             sampleSCIMGroup.Name,
 				SCIMExternalID:   "previous-external-id",
 				SCIMIDPIssuerURL: issuerURL,
 			},
-			returnedSCIMGroup: sampleSCIMGroup,
+			returnedSCIMGroup: &storedSCIMGroup,
+			expectAction:      audit.ActionTeamUpdate,
+			expectDetails:     `{"changed_fields":["scim_external_id"]}`,
 		},
 		{
 			name: "negative: another IDP's team with the same name exists; expect EConflict.",
@@ -1083,7 +1180,9 @@ func TestCreateSCIMGroup(t *testing.T) {
 				Name:           sampleSCIMGroup.Name,
 				SCIMExternalID: sampleSCIMGroup.SCIMExternalID,
 			},
-			returnedSCIMGroup: sampleSCIMGroup,
+			returnedSCIMGroup: &storedSCIMGroup,
+			expectAction:      audit.ActionTeamCreate,
+			expectDetails:     `{}`,
 		},
 	}
 
@@ -1104,8 +1203,10 @@ func TestCreateSCIMGroup(t *testing.T) {
 			mockTeams.On("CreateTeam", mock.Anything, sampleSCIMGroup).Return(test.returnedSCIMGroup, nil).Maybe()
 
 			dbClient := &db.Client{
-				Teams: &mockTeams,
+				Teams:        &mockTeams,
+				Transactions: scimTestTransactions(t),
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient, []config.IdpConfig{}, 0)
@@ -1114,11 +1215,19 @@ func TestCreateSCIMGroup(t *testing.T) {
 			if test.expectedErrorCode != "" {
 				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
 				mockTeams.AssertNotCalled(t, "UpdateTeam", mock.Anything, mock.Anything)
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.Nil(t, err)
 			assert.Equal(t, test.returnedSCIMGroup, group)
+
+			// The SCIM caller is the actor, and writes no activity event.
+			assert.Equal(t, []audit.Action{test.expectAction}, rec.Actions())
+			event := rec.Event(test.expectAction)
+			assert.Equal(t, audit.ActorTypeSCIM, event.Actor.Type)
+			assert.JSONEq(t, test.expectDetails, string(event.Details))
+			assert.Empty(t, rec.ActivityEvents())
 		})
 	}
 }
@@ -1170,6 +1279,7 @@ func TestUpdateSCIMGroup(t *testing.T) {
 		name                    string
 		expectedErrorCode       errors.CodeType
 		operations              []Operation
+		expectActions           []audit.Action
 	}{
 		{
 			name:              "positive: valid 'replace' operation; expect SCIM group name to be updated.",
@@ -1190,7 +1300,26 @@ func TestUpdateSCIMGroup(t *testing.T) {
 				SCIMExternalID:   externalID,
 				SCIMIDPIssuerURL: issuerURL,
 			},
+			expectActions: []audit.Action{audit.ActionTeamUpdate},
 			// We expect no error from this.
+		},
+		{
+			name:              "positive: valid 'add' operation for a new member; expect SCIM group member to be added.",
+			inputID:           scimGroupID,
+			existingSCIMGroup: sampleSCIMGroup,
+			operations: []Operation{
+				{
+					OP:   addOPType,
+					Path: "members",
+					Value: []interface{}{
+						map[string]interface{}{
+							"value": gid.ToGlobalID(types.UserModelType, resourceUUID),
+						},
+					},
+				},
+			},
+			expectedSCIMGroup: sampleSCIMGroup,
+			expectActions:     []audit.Action{audit.ActionTeamMemberAdd},
 		},
 		{
 			name:                    "positive: valid 'add' operation; expect SCIM group member to be added to SCIM group.",
@@ -1279,6 +1408,7 @@ func TestUpdateSCIMGroup(t *testing.T) {
 				},
 			},
 			expectedSCIMGroup: sampleSCIMGroup, // Team model does not update for modifying team members.
+			expectActions:     []audit.Action{audit.ActionTeamMemberRemove},
 		},
 		{
 			name:                    "positive: valid 'remove' operation with no value; expect ALL SCIM group member to be removed from SCIM group.",
@@ -1293,6 +1423,7 @@ func TestUpdateSCIMGroup(t *testing.T) {
 				},
 			},
 			expectedSCIMGroup: sampleSCIMGroup, // Team model does not update for modifying team members.
+			expectActions:     []audit.Action{audit.ActionTeamMemberRemove},
 		},
 		{
 			name:              "negative: invalid Metadata ID; expect error ENotFound",
@@ -1383,13 +1514,19 @@ func TestUpdateSCIMGroup(t *testing.T) {
 
 			scimCaller := auth.NewSCIMCaller(mockMaintenanceMonitor, issuerURL)
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+			mockTransactions.On("BeginTx", mock.Anything).Return(scimTestBeginTx)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
 			// Team function mocks.
 			mockTeams.On("UpdateTeam", mock.Anything, test.expectedSCIMGroup).Return(test.expectedSCIMGroup, nil)
-			mockTeams.On("GetTeamByID", mock.Anything, test.inputID).Return(test.existingSCIMGroup, nil)
+			// A copy, since the update changes the team in place and the cases share team models.
+			var existingSCIMGroup *models.Team
+			if test.existingSCIMGroup != nil {
+				teamCopy := *test.existingSCIMGroup
+				existingSCIMGroup = &teamCopy
+			}
+			mockTeams.On("GetTeamByID", mock.Anything, test.inputID).Return(existingSCIMGroup, nil)
 
 			getTeamMembersInput := &db.GetTeamMembersInput{
 				Filter: &db.TeamMemberFilter{
@@ -1414,7 +1551,7 @@ func TestUpdateSCIMGroup(t *testing.T) {
 			// TeamMember function mocks.
 			mockTeamMembers.On("GetTeamMember", mock.Anything, sampleUser.Metadata.ID, test.inputID).Return(sampleSCIMGroupMember, nil)
 			mockTeamMembers.On("GetTeamMembers", mock.Anything, getTeamMembersInput).Return(sampleSCIMGroupMembers, nil)
-			mockTeamMembers.On("AddUserToTeam", mock.Anything, addTeamMemberInput).Return(nil, nil)
+			mockTeamMembers.On("AddUserToTeam", mock.Anything, addTeamMemberInput).Return(addTeamMemberInput, nil)
 			mockTeamMembers.On("RemoveUserFromTeam", mock.Anything, test.existingSCIMGroupMember).Return(nil)
 
 			// User function mocks.
@@ -1430,6 +1567,7 @@ func TestUpdateSCIMGroup(t *testing.T) {
 				Users:        &mockUsers,
 				Transactions: &mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient, []config.IdpConfig{}, 0)
@@ -1447,6 +1585,24 @@ func TestUpdateSCIMGroup(t *testing.T) {
 				t.Fatal(err)
 			} else {
 				assert.Equal(t, test.expectedSCIMGroup, group)
+			}
+
+			// A failed or no-op update records nothing.
+			if test.expectActions == nil {
+				assert.Empty(t, rec.Actions())
+			} else {
+				assert.Equal(t, test.expectActions, rec.Actions())
+			}
+			for _, action := range test.expectActions {
+				if action == audit.ActionTeamUpdate {
+					assert.JSONEq(t, `{"changed_fields":["name"]}`, string(rec.Event(action).Details))
+					continue
+				}
+				// Member events name the team and the user.
+				assert.Equal(t, []audit.Target{
+					{Type: trn.TypeTeam, ID: scimGroupID, Name: "input-team"},
+					{Type: trn.TypeUser, ID: resourceUUID},
+				}, rec.Event(action).Targets)
 			}
 		})
 	}
@@ -1504,15 +1660,20 @@ func TestDeleteSCIMGroup(t *testing.T) {
 				mockTeams.On("DeleteTeam", mock.Anything, test.existingSCIMGroup).Return(nil)
 			}
 
+			dbClient := &db.Client{Teams: mockTeams, Transactions: scimTestTransactions(t)}
+			rec := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
-			service := NewService(logger, &db.Client{Teams: mockTeams}, []config.IdpConfig{}, 0)
+			service := NewService(logger, dbClient, []config.IdpConfig{}, 0)
 
 			err := service.DeleteSCIMGroup(ctx, &DeleteSCIMResourceInput{ID: resourceUUID})
 			if test.expectedErrorCode != "" {
 				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 			assert.Nil(t, err)
+			assert.Equal(t, []audit.Action{audit.ActionTeamDelete}, rec.Actions())
 		})
 	}
 }

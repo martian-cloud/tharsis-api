@@ -67,7 +67,7 @@ func (f *FederatedRegistryAuth) Use(token jwt.Token) bool {
 func (f *FederatedRegistryAuth) Authenticate(ctx context.Context, token string, _ bool) (Caller, error) {
 	decodedToken, err := f.tokenVerifier.VerifyToken(ctx, token, []jwt.ValidateOption{jwt.WithAcceptableSkew(federatedRegistryAcceptableTokenSkew)})
 	if err != nil {
-		return nil, errors.New(errorReason(err), errors.WithErrorCode(errors.EUnauthorized))
+		return nil, errors.New(ErrorReason(err), errors.WithErrorCode(errors.EUnauthorized))
 	}
 	// Verify that decoded token matches aud and sub from one of the trust policies
 	issuer := decodedToken.Issuer()

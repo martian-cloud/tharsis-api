@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +19,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 const (
@@ -231,16 +235,17 @@ func TestCreateAuditEvent(t *testing.T) {
 
 			assert.Equal(t, SchemaVersion, event.SchemaVersion)
 			assert.Equal(t, ActionNamespaceMembershipUpdate, event.Action)
-			assert.Equal(t, DetailsSchemaMembershipUpdate, event.DetailsSchema)
+			assert.Equal(t, DetailsSchemaMembership, event.DetailsSchema)
 			assert.Equal(t, rootGroupID, event.RootGroupID)
 			assert.Equal(t, test.wantGroupID, event.GroupID)
 			assert.Equal(t, test.namespacePath, event.NamespacePathSnapshot)
 			assert.Equal(t, test.wantActor, event.Actor)
-			assert.Equal(t, []Target{{Type: TargetTypeNamespaceMembership, ID: membershipID}}, event.Targets)
+			// The fixture's namespace has no group or workspace ID, so only the member joins the membership.
+			assert.Equal(t, []Target{{Type: trn.TypeNamespaceMembership, ID: membershipID}, {Type: trn.TypeUser, ID: memberUserID}}, event.Targets)
 			assert.Equal(t, Outcome{Result: OutcomeResultSuccess}, event.Outcome)
 			assert.Equal(t, "request-1", event.RequestID)
 			assert.Equal(t, test.wantRequest, event.Request)
-			assert.JSONEq(t, `{"member_type":"user","member_id":"`+memberUserID+`","previous_role_id":"`+ownerRoleID+`","role_id":"`+viewerRoleID+`"}`, string(event.Details))
+			assert.JSONEq(t, `{"member_type":"user","member_id":"`+memberUserID+`","role_id":"`+viewerRoleID+`","previous":{"role_id":"`+ownerRoleID+`"}}`, string(event.Details))
 
 			occurredAt, err := time.Parse(time.RFC3339Nano, event.OccurredAt)
 			require.NoError(t, err)
@@ -258,7 +263,7 @@ func TestCreateAuditEvent(t *testing.T) {
 			assert.Equal(t, string(test.wantActor.Type), fields.ActorType)
 			assert.Equal(t, "success", fields.OutcomeResult)
 			assert.Equal(t, "request-1", *fields.RequestID)
-			assert.Equal(t, []string{membershipID}, fields.TargetIDs)
+			assert.Equal(t, []string{membershipID, memberUserID}, fields.TargetIDs)
 			assert.True(t, occurredAt.Equal(fields.OccurredAt))
 
 			// A user's IP and user agent are personal data and never appear in plaintext.
@@ -270,13 +275,39 @@ func TestCreateAuditEvent(t *testing.T) {
 	}
 }
 
-func TestCreateAuditEventRejectsActivityMismatch(t *testing.T) {
-	input := membershipUpdate("root/sub")
-	input.activity = nil
+func TestCreateAuditEventRejectsMismatchedActivity(t *testing.T) {
+	team := &models.Team{Metadata: models.ResourceMetadata{ID: callerUserID}}
+	withActivity := func(input *CreateAuditEventInput) *CreateAuditEventInput {
+		input.activity = &activityEvent{action: models.ActionUpdate, targetType: models.TargetTeam, targetID: callerUserID}
+		return input
+	}
+	withoutActivity := func(input *CreateAuditEventInput) *CreateAuditEventInput {
+		input.activity = nil
+		return input
+	}
+	markedNoActivity := func(input *CreateAuditEventInput) *CreateAuditEventInput {
+		input.noActivity = true
+		return input
+	}
 
-	err := CreateAuditEvent(context.Background(), &db.Client{}, input)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "activity event")
+	for name, input := range map[string]*CreateAuditEventInput{
+		"an activity for an action that writes none": withActivity(UserAdminModeDeactivate(&models.User{Metadata: models.ResourceMetadata{ID: callerUserID}})),
+		// A builder that drops its activity by mistake.
+		"no activity for an action that writes one": withoutActivity(TeamCreate(team)),
+		"an activity marked as having none":         markedNoActivity(TeamCreate(team)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := CreateAuditEvent(context.Background(), &db.Client{}, input)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "activity event")
+		})
+	}
+}
+
+func TestCreateAuditEventWithoutCallerIsInternal(t *testing.T) {
+	err := CreateAuditEvent(context.Background(), &db.Client{}, TeamCreate(&models.Team{Metadata: models.ResourceMetadata{ID: callerUserID}}))
+	assert.Equal(t, errors.EInternal, errors.ErrorCode(err))
+	assert.ErrorContains(t, err, "has no caller")
 }
 
 func TestCreateAuditEventServiceAccountLogin(t *testing.T) {
@@ -344,7 +375,7 @@ func TestCreateAuditEventServiceAccountLogin(t *testing.T) {
 				TRNSnapshot: "trn:service_account:root/sub/deployer",
 				Auth:        ActorAuth{Method: test.wantAuth},
 			}, event.Actor)
-			assert.Equal(t, []Target{{Type: TargetTypeServiceAccount, ID: serviceAccountID, Name: "deployer", GroupPath: "root/sub"}}, event.Targets)
+			assert.Equal(t, []Target{{Type: trn.TypeServiceAccount, ID: serviceAccountID, Name: "deployer", GroupPath: "root/sub"}}, event.Targets)
 			assert.Equal(t, rootGroupID, event.RootGroupID)
 			assert.Equal(t, subGroupID, event.GroupID)
 			assert.Equal(t, "root/sub", event.NamespacePathSnapshot)
@@ -358,45 +389,513 @@ func TestCreateAuditEventServiceAccountLogin(t *testing.T) {
 	}
 }
 
-// worstCaseDetails holds, for every catalog action, details with every field at its largest. Adding an action
-// to the catalog without an entry here fails TestCatalogWorstCaseFits.
-var worstCaseDetails = map[Action]any{
-	ActionNamespaceMembershipUpdate: MembershipUpdateDetails{
-		MemberType:     MemberTypeServiceAccount,
-		MemberID:       strings.Repeat("x", 64),
-		PreviousRoleID: strings.Repeat("x", 64),
-		RoleID:         strings.Repeat("x", 64),
+// worst returns s repeated to n runes.
+func worst(s string, n int) string { return strings.Repeat(s, n) }
+
+// worstList returns n distinct strings of length runes, each made by prefixing a counter to filler.
+func worstList(n, length int, prefix, filler string) []string {
+	list := make([]string, n)
+	for i := range list {
+		id := fmt.Sprintf("%s%d", prefix, i)
+		list[i] = id + strings.Repeat(filler, length-len(id))
+	}
+	return list
+}
+
+// worstLabels returns the largest label map: the most labels, with the longest keys and values.
+func worstPolicyScope() []PolicyScopeRule {
+	scope := make([]PolicyScopeRule, MaxPolicyScopeRules)
+	for i := range scope {
+		scope[i] = PolicyScopeRule{Type: "managed_identity", Action: "exclude", Pattern: worst("\x01", 512)}
+	}
+	return scope
+}
+
+func worstLabels() map[string]string {
+	labels := map[string]string{}
+	for _, key := range worstList(10, 64, "k", "x") {
+		labels[key] = worst("X", 255)
+	}
+	return labels
+}
+
+var (
+	worstIDs = worstList(MaxAccessRulePrincipals, 64, "", "x")
+	// worstManagedIdentityTrust sets every trust field, though an identity has only its type's.
+	worstManagedIdentityTrust = ManagedIdentityTrust{
+		Role:                             worst("\x01", 2048),
+		ClientID:                         worst("\x01", 128),
+		TenantID:                         worst("\x01", 128),
+		ServiceAccountPath:               worst("\x01", 2048),
+		UseServiceAccountForTerraformCLI: true,
+		Audience:                         worst("\x01", 128),
+	}
+	worstFields = worstList(64, 64, "f", "x")
+	worstSHA256 = worst("f", 64)
+)
+
+// worstRunManagedIdentities is a run's managed identity list at its largest.
+var worstRunManagedIdentities = RunManagedIdentities{
+	ManagedIdentityIDs:         worstIDs[:MaxRunManagedIdentities],
+	ManagedIdentitiesTruncated: true,
+}
+
+// worstNamespaceSettings returns a group's or workspace's settings at their largest.
+func worstNamespaceSettings() NamespaceSettings {
+	tags := worstList(10, 64, "t", "x")
+	return NamespaceSettings{
+		RunnerTags:            &tags,
+		DriftDetectionEnabled: new(true),
+		ProviderMirrorEnabled: new(true),
+		OutputVisibility:      new(string(models.OutputVisibilityDirectGroupAndSubgroups)),
+	}
+}
+
+// worstWorkspaceSettings returns a workspace's settings at their largest.
+func worstWorkspaceSettings() WorkspaceSettings {
+	return WorkspaceSettings{
+		NamespaceSettings:     worstNamespaceSettings(),
+		TerraformVersion:      worst("x", 128),
+		MaxJobDurationMinutes: new(int32(math.MaxInt32)),
+		PreventDestroyPlan:    true,
+	}
+}
+
+// worstCleanupRules returns a cleanup policy's rules at their largest. No kind sets every field, which only makes
+// the case larger.
+func worstCleanupRules() []CleanupRuleDetail {
+	rules := make([]CleanupRuleDetail, 20)
+	for i := range rules {
+		rules[i] = CleanupRuleDetail{
+			Strategy:        "protect",
+			NameGlob:        worst("\x01", 50),
+			SystemGlob:      worst("\x01", 50),
+			VersionGlob:     worst("\x01", 50),
+			DeleteAfterDays: maxSafeInteger,
+			KeepMin:         maxSafeInteger,
+			Speculative:     new(true),
+			Assessment:      new(true),
+			Statuses:        []string{"planned_and_finished", "errored", "canceled", "discarded"},
+		}
+	}
+	return rules
+}
+
+// worstCaseDetails holds, for every details schema, details with every field at its largest. Adding a schema to
+// the catalog without an entry here fails TestCatalogWorstCaseFits.
+var worstCaseDetails = map[string]any{
+	DetailsSchemaEmpty:         struct{}{},
+	DetailsSchemaChangedFields: ChangedFieldsDetails{ChangedFields: worstFields},
+	DetailsSchemaDelete:        DeleteDetails{Force: true, ClosedLogID: worst("x", 64), DeletedMembershipCount: maxSafeInteger},
+	DetailsSchemaMove: MoveDetails{
+		ParentPath:  worst("\x01", 1024),
+		ParentID:    worst("x", 64),
+		MigrationID: worst("x", 64),
+		ApproverIDs: worstIDs[:16],
+		Previous:    MovePrevious{ParentPath: worst("\x01", 1024), ParentID: worst("x", 64)},
 	},
-	ActionServiceAccountLogin: ServiceAccountLoginDetails{
+	DetailsSchemaGroupCreate: GroupCreateDetails{NamespaceSettings: worstNamespaceSettings()},
+	DetailsSchemaGroupUpdate: GroupUpdateDetails{ChangedFields: worstFields, NamespaceSettings: worstNamespaceSettings()},
+	DetailsSchemaWorkspaceCreate: WorkspaceCreateDetails{
+		Labels:            worstLabels(),
+		WorkspaceSettings: worstWorkspaceSettings(),
+	},
+	DetailsSchemaWorkspaceUpdate: WorkspaceUpdateDetails{
+		ChangedFields:     worstFields,
+		LabelChanges:      &LabelChanges{Added: worstLabels(), Updated: worstLabels(), Removed: worstList(10, 64, "k", "x")},
+		WorkspaceSettings: worstWorkspaceSettings(),
+	},
+	DetailsSchemaRoleBinding: RoleBindingDetails{RoleID: worst("x", 64), Previous: &RolePrevious{RoleID: worst("x", 64)}},
+	DetailsSchemaVCSLink: VCSLinkDetails{
+		AutoSpeculativePlan: true,
+		WebhookDisabled:     true,
+		RepositoryPath:      worst("\x01", 512),
+		Branch:              worst("\x01", 255),
+		TagRegex:            worst("\x01", 30),
+		GlobPatterns:        worstList(32, 30, "g", "\x01"),
+		ModuleDirectory:     worst("\x01", 512),
+	},
+	DetailsSchemaVCSLinkUpdate: VCSLinkUpdateDetails{
+		ChangedFields:  worstFields,
+		RepositoryPath: worst("\x01", 512),
+		Branch:         worst("\x01", 255),
+	},
+	DetailsSchemaStateVersionCreate: StateVersionCreateDetails{
+		RunID:                  worst("x", 64),
+		SHA256:                 worstSHA256,
+		SizeBytes:              new(int64(maxSafeInteger)),
+		Serial:                 new(int64(maxSafeInteger)),
+		Lineage:                worst("x", 64),
+		PreviousStateVersionID: worst("x", 64),
+	},
+	DetailsSchemaVariable:       VariableDetails{Category: "environment", Sensitive: true, HCL: true},
+	DetailsSchemaVariableUpdate: VariableUpdateDetails{ChangedFields: worstFields, Sensitive: true},
+	DetailsSchemaVariableSet: VariableSetDetails{
+		Category:     "environment",
+		CreatedCount: maxSafeInteger,
+		UpdatedCount: maxSafeInteger,
+		DeletedCount: maxSafeInteger,
+	},
+	DetailsSchemaRunCreate: RunCreateDetails{
+		Speculative:            true,
+		Destroy:                true,
+		Assessment:             true,
+		Refresh:                true,
+		RefreshOnly:            true,
+		AutoApply:              true,
+		TargetAddressCount:     maxSafeInteger,
+		TerraformVersion:       worst("x", 128),
+		ConfigurationVersionID: worst("x", 64),
+		ModuleSource:           worst("x", 1024),
+		ModuleVersion:          worst("x", 128),
+		ModuleDigest:           worst("f", 64),
+	},
+	DetailsSchemaRunApply: RunApplyDetails{
+		RunManagedIdentities: worstRunManagedIdentities,
+		ResourceAdditions:    maxSafeInteger,
+		ResourceChanges:      maxSafeInteger,
+		ResourceDestructions: maxSafeInteger,
+		ResourceImports:      maxSafeInteger,
+	},
+	DetailsSchemaRunCancel:       RunCancelDetails{Force: true, RunStatus: worst("x", 64)},
+	DetailsSchemaRunAutoApplySet: RunAutoApplySetDetails{Enabled: true, RunManagedIdentities: worstRunManagedIdentities, Previous: &RunAutoApplySetPrevious{Enabled: true}},
+	DetailsSchemaRunNodeRetry:    RunNodeRetryDetails{NodePath: worst("\x01", 256), Previous: &StatusPrevious{Status: "soft_failed"}},
+	DetailsSchemaRunGateDecision: RunGateDecisionDetails{
+		GateType:           "module_attestation",
+		PolicyCheckID:      worst("x", 64),
+		Status:             "overridden",
+		PolicyIDs:          worstIDs[:MaxRunGatePolicies],
+		PolicyIDsTruncated: true,
+	},
+	DetailsSchemaJob:                   JobDetails{JobType: "apply"},
+	DetailsSchemaManagedIdentityCreate: ManagedIdentityCreateDetails{Type: "kubernetes_federated", ManagedIdentityTrust: worstManagedIdentityTrust},
+	DetailsSchemaManagedIdentityUpdate: ManagedIdentityUpdateDetails{
+		ChangedFields:        worstFields,
+		Type:                 "kubernetes_federated",
+		ManagedIdentityTrust: worstManagedIdentityTrust,
+	},
+	DetailsSchemaAccessRule: AccessRuleDetails{
+		Type:                     "eligible_principals",
+		RunStage:                 "apply",
+		AllowedUserIDs:           worstIDs,
+		AllowedServiceAccountIDs: worstIDs,
+		AllowedTeamIDs:           worstIDs,
+		VerifyStateLineage:       true,
+		PrincipalsTruncated:      true,
+	},
+	DetailsSchemaMembership: MembershipDetails{
+		MemberType: MemberTypeServiceAccount,
+		MemberID:   worst("x", 64),
+		RoleID:     worst("x", 64),
+		Previous:   &RolePrevious{RoleID: worst("x", 64)},
+	},
+	DetailsSchemaTeamMember: TeamMemberDetails{UserID: worst("x", 64), Maintainer: ptr(true), Previous: &TeamMemberPrevious{Maintainer: true}},
+	DetailsSchemaRole:       RoleDetails{Permissions: worstPermissions},
+	DetailsSchemaRoleUpdate: RoleUpdateDetails{
+		ChangedFields:      worstFields,
+		PermissionsAdded:   worstPermissions,
+		PermissionsRemoved: worstPermissions,
+	},
+	DetailsSchemaServiceAccount: ServiceAccountDetails{
+		OIDCTrustPolicyIssuers:   worstList(16, 2048, "https://", "x"),
+		ClientCredentialsEnabled: true,
+	},
+	DetailsSchemaServiceAccountUpdate: ServiceAccountUpdateDetails{
+		ChangedFields:          worstFields,
+		OIDCTrustPolicyIssuers: worstList(16, 2048, "https://", "x"),
+	},
+	DetailsSchemaServiceAccountLogin: ServiceAccountLoginDetails{
 		Method:    ServiceAccountLoginMethodClientCredentials,
-		Issuer:    strings.Repeat("x", 2048),
-		ExpiresAt: strings.Repeat("x", 64),
+		Issuer:    worst("x", 2048),
+		ExpiresAt: worst("x", 64),
 	},
-	ActionUserAdminModeActivate:   AdminModeDetails{ExpiresAt: strings.Repeat("x", 64)},
-	ActionUserAdminModeDeactivate: struct{}{},
-	ActionAuditLogRecovered: LogRecoveredDetails{
+	DetailsSchemaRunner:           RunnerDetails{Type: "shared", Disabled: true},
+	DetailsSchemaVCSProvider:      VCSProviderDetails{Type: "github", URL: worst("x", 2048), AutoCreateWebhooks: true},
+	DetailsSchemaGPGKey:           GPGKeyDetails{Fingerprint: worst("F", 64), GPGKeyID: worst("F", 16)},
+	DetailsSchemaRegistryResource: RegistryResourceDetails{Private: true, AllowMutableVersions: true},
+	DetailsSchemaRegistryResourceUpdate: RegistryResourceUpdateDetails{
+		ChangedFields:        worstFields,
+		Private:              true,
+		AllowMutableVersions: ptr(true),
+	},
+	DetailsSchemaVersion: VersionDetails{
+		Version:        worst("\x01", 128),
+		SHA256:         worstSHA256,
+		ManifestDigest: "sha256:" + worstSHA256,
+		Protocols:      worstList(8, 16, "", "\x01"),
+	},
+	DetailsSchemaProviderPlatform: ProviderPlatformDetails{
+		OS:       worst("x", 64),
+		Arch:     worst("x", 64),
+		SHA256:   worstSHA256,
+		Filename: worst("\x01", 256),
+	},
+	DetailsSchemaUpload: UploadDetails{SHA256: worstSHA256, SizeBytes: ptr(int64(maxSafeInteger)), File: UploadFileSHASumsSignature},
+	DetailsSchemaProviderMirror: ProviderMirrorDetails{
+		RegistryHostname:  worst("x", 253),
+		RegistryNamespace: worst("\x01", 128),
+		Type:              worst("\x01", 128),
+		Version:           worst("\x01", 128),
+	},
+	DetailsSchemaTerraformModuleCreate: TerraformModuleCreateDetails{Private: true, Labels: worstLabels()},
+	DetailsSchemaTerraformModuleUpdate: TerraformModuleUpdateDetails{
+		ChangedFields: worstFields,
+		LabelChanges:  &LabelChanges{Added: worstLabels(), Updated: worstLabels(), Removed: worstList(10, 64, "k", "x")},
+		Private:       true,
+	},
+	DetailsSchemaAttestation: AttestationDetails{
+		PredicateType: worst("\x01", 512),
+		Digests:       slices.Repeat([]string{worstSHA256}, 64),
+	},
+	DetailsSchemaPackageVersionUpdate: PackageVersionUpdateDetails{
+		SHA256:    worstSHA256,
+		SizeBytes: maxSafeInteger,
+		Previous:  &PackageVersionUpdatePrevious{SHA256: worstSHA256, SizeBytes: maxSafeInteger},
+	},
+	DetailsSchemaFederatedRegistry: FederatedRegistryDetails{Hostname: worst("x", 253), Audience: worst("\x01", 64)},
+	DetailsSchemaFederatedRegistryUpdate: FederatedRegistryUpdateDetails{
+		ChangedFields: worstFields,
+		Audience:      worst("\x01", 64),
+		Hostname:      worst("x", 253),
+		Previous:      &FederatedRegistryUpdatePrevious{Hostname: worst("x", 253)},
+	},
+	DetailsSchemaFederatedRegistryTokensIssue: FederatedRegistryTokensIssueDetails{
+		FederatedRegistryIDs: worstList(256, 64, "", "x"),
+		JobType:              "plan",
+	},
+	DetailsSchemaPolicy: PolicyDetails{
+		Kind:                           "module_attestation",
+		EnforcementLevel:               "soft_mandatory",
+		SpeculativeRunEnforcementLevel: "hard_mandatory",
+		Stage:                          "post_apply",
+		PackageSource:                  worst("\x01", 512),
+		PackageVersionConstraint:       worst("\x01", 128),
+		PackageDigest:                  worst("\x01", 128),
+		PredicateType:                  worst("\x01", 512),
+		PublicKeySHA256:                worst("f", 64),
+		VerifyStateLineage:             true,
+		RequiredApprovals:              maxSafeInteger,
+		AllowedUserIDs:                 worstIDs[:MaxPolicyApprovers],
+		AllowedServiceAccountIDs:       worstIDs[:MaxPolicyApprovers],
+		AllowedTeamIDs:                 worstIDs[:MaxPolicyApprovers],
+		ApproversTruncated:             true,
+		Scope:                          worstPolicyScope(),
+		ScopeTruncated:                 true,
+	},
+	DetailsSchemaPolicyUpdate: PolicyUpdateDetails{
+		ChangedFields: worstFields,
+		PolicyDetails: PolicyDetails{
+			Kind:                           "module_attestation",
+			EnforcementLevel:               "soft_mandatory",
+			SpeculativeRunEnforcementLevel: "hard_mandatory",
+			Stage:                          "post_apply",
+			PackageSource:                  worst("\x01", 512),
+			PackageVersionConstraint:       worst("\x01", 128),
+			PackageDigest:                  worst("\x01", 128),
+			PredicateType:                  worst("\x01", 512),
+			PublicKeySHA256:                worst("f", 64),
+			VerifyStateLineage:             true,
+			RequiredApprovals:              maxSafeInteger,
+			AllowedUserIDs:                 worstIDs[:MaxPolicyApprovers],
+			AllowedServiceAccountIDs:       worstIDs[:MaxPolicyApprovers],
+			AllowedTeamIDs:                 worstIDs[:MaxPolicyApprovers],
+			ApproversTruncated:             true,
+			Scope:                          worstPolicyScope(),
+			ScopeTruncated:                 true,
+		},
+	},
+	DetailsSchemaCleanupPolicy:       CleanupPolicyDetails{Kind: "terraform_providers", Disabled: true, Rules: worstCleanupRules()},
+	DetailsSchemaCleanupPolicyUpdate: CleanupPolicyUpdateDetails{ChangedFields: worstFields, Disabled: true, Rules: worstCleanupRules()},
+	DetailsSchemaUserLogin: UserLoginDetails{
+		Method:    UserLoginMethodOAuthCode,
+		IDPIssuer: worst("x", 2048),
+		ExpiresAt: worst("x", 64),
+	},
+	DetailsSchemaUserCreate:            UserCreateDetails{Source: UserCreateSourceIDPSignIn, Admin: true, PasswordSet: true},
+	DetailsSchemaUserUpdate:            UserUpdateDetails{ChangedFields: worstFields, Active: true, Previous: &UserUpdatePrevious{Active: true}},
+	DetailsSchemaUserAdminStatusUpdate: UserAdminStatusUpdateDetails{Admin: true, Previous: UserAdminStatusUpdatePrevious{Admin: true}},
+	DetailsSchemaExpiry:                ExpiryDetails{TokenID: worst("\x01", 128), ExpiresAt: worst("x", 64)},
+	DetailsSchemaResourceLimitUpdate: ResourceLimitUpdateDetails{
+		LimitName: "R" + worst("x", 127),
+		Value:     maxSafeInteger,
+		Previous:  ResourceLimitUpdatePrevious{Value: maxSafeInteger},
+	},
+	DetailsSchemaSigningKeyStatusChange: SigningKeyStatusChangeDetails{
+		KeyUsage:   "audit_checkpoint",
+		Status:     "decommissioned",
+		PubKeyID:   worst("\x01", 512),
+		PluginType: worst("\x01", 64),
+		Previous:   &StatusPrevious{Status: "decommissioning"},
+	},
+	DetailsSchemaAuditLogClosed: LogClosedDetails{Reason: LogClosedReasonTenantDeleted, MigrationID: worst("x", 64)},
+	DetailsSchemaAuditLogRecovered: LogRecoveredDetails{
 		LostStart: maxSafeInteger - 1,
 		LostEnd:   maxSafeInteger,
 	},
-	ActionUserAuditPIIErase: UserAuditPIIEraseDetails{KID: worstCaseRecordID, ErasureRef: strings.Repeat("\x01", MaxErasureRefLength)},
+	DetailsSchemaUserAuditPIIErase:   UserAuditPIIEraseDetails{KID: worstCaseRecordID, ErasureRef: worst("\x01", MaxErasureRefLength)},
+	DetailsSchemaUserAuditPIIDecrypt: UserAuditPIIDecryptDetails{EventID: worstCaseRecordID},
 }
+
+// worstPermissions is the longest permission list: distinct permissions of the longest length.
+var worstPermissions = func() []string {
+	permissions := make([]string, 128)
+	for i := range permissions {
+		permissions[i] = fmt.Sprintf("%s:%s", strings.Repeat("a", 31), strings.Repeat(string(rune('a'+i%26)), 4)+strings.Repeat("b", 28-i/26))
+	}
+	return permissions
+}()
 
 // worstCaseRecordID is the longest record ID: record IDs are UUIDs, which the search columns store as such.
 const worstCaseRecordID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
-// worstCaseTargets holds the largest target list each action writes.
-var worstCaseTargets = map[Action][]Target{
-	ActionNamespaceMembershipUpdate: {{Type: TargetTypeNamespaceMembership, ID: worstCaseRecordID}},
-	ActionServiceAccountLogin: {{
-		Type:      TargetTypeServiceAccount,
-		ID:        worstCaseRecordID,
-		Name:      strings.Repeat("x", 256),
-		GroupPath: strings.Repeat("x", 1024),
-	}},
-	ActionUserAdminModeActivate:   {{Type: TargetTypeUser, ID: worstCaseRecordID}},
-	ActionUserAdminModeDeactivate: {{Type: TargetTypeUser, ID: worstCaseRecordID}},
-	ActionAuditLogRecovered:       {{Type: TargetTypeAuditLog, ID: worstCaseRecordID}},
-	ActionUserAuditPIIErase:       {},
+// worstCaseTargets holds the target types each action writes, primary first. Every target is built at its
+// largest.
+var worstCaseTargets = map[Action][]trn.Type{
+	ActionGroupCreate:                     {trn.TypeGroup},
+	ActionGroupUpdate:                     {trn.TypeGroup},
+	ActionGroupDelete:                     {trn.TypeGroup},
+	ActionGroupMigrate:                    {trn.TypeGroup},
+	ActionGroupMigratedOut:                {trn.TypeGroup},
+	ActionGroupMigratedIn:                 {trn.TypeGroup},
+	ActionWorkspaceCreate:                 {trn.TypeWorkspace},
+	ActionWorkspaceUpdate:                 {trn.TypeWorkspace},
+	ActionWorkspaceDelete:                 {trn.TypeWorkspace},
+	ActionWorkspaceMigrate:                {trn.TypeWorkspace},
+	ActionWorkspaceLock:                   {trn.TypeWorkspace},
+	ActionWorkspaceUnlock:                 {trn.TypeWorkspace},
+	ActionWorkspaceRoleBindingCreate:      {trn.TypeWorkspaceRoleBinding, trn.TypeRole},
+	ActionWorkspaceRoleBindingUpdate:      {trn.TypeWorkspaceRoleBinding, trn.TypeRole},
+	ActionWorkspaceRoleBindingDelete:      {trn.TypeWorkspaceRoleBinding, trn.TypeRole},
+	ActionWorkspaceVCSProviderLinkCreate:  {trn.TypeWorkspaceVCSProviderLink, trn.TypeVCSProvider},
+	ActionWorkspaceVCSProviderLinkUpdate:  {trn.TypeWorkspaceVCSProviderLink},
+	ActionWorkspaceVCSProviderLinkDelete:  {trn.TypeWorkspaceVCSProviderLink},
+	ActionStateVersionCreate:              {trn.TypeStateVersion, trn.TypeRun},
+	ActionConfigurationVersionUpload:      {trn.TypeConfigurationVersion},
+	ActionVariableCreate:                  {trn.TypeVariable},
+	ActionVariableUpdate:                  {trn.TypeVariable},
+	ActionVariableDelete:                  {trn.TypeVariable},
+	ActionVariableSet:                     {trn.TypeWorkspace},
+	ActionRunCreate:                       {trn.TypeRun, trn.TypeWorkspace},
+	ActionRunApply:                        {trn.TypeRun},
+	ActionRunCancel:                       {trn.TypeRun},
+	ActionRunDiscard:                      {trn.TypeRun},
+	ActionRunUndiscard:                    {trn.TypeRun},
+	ActionRunAutoApplySet:                 {trn.TypeRun},
+	ActionRunNodeRetry:                    {trn.TypeRun},
+	ActionRunGateApprove:                  {trn.TypeRunGate, trn.TypeRun},
+	ActionRunGateReject:                   {trn.TypeRunGate, trn.TypeRun},
+	ActionRunGateOverride:                 {trn.TypeRunGate, trn.TypeRun},
+	ActionJobClaim:                        {trn.TypeJob, trn.TypeRun, trn.TypeRunner},
+	ActionManagedIdentityCreate:           {trn.TypeManagedIdentity},
+	ActionManagedIdentityUpdate:           {trn.TypeManagedIdentity},
+	ActionManagedIdentityDelete:           {trn.TypeManagedIdentity},
+	ActionManagedIdentityAliasCreate:      {trn.TypeManagedIdentity, trn.TypeManagedIdentity},
+	ActionManagedIdentityAliasDelete:      {trn.TypeManagedIdentity},
+	ActionManagedIdentityMove:             {trn.TypeManagedIdentity},
+	ActionManagedIdentityAssign:           {trn.TypeManagedIdentity, trn.TypeWorkspace},
+	ActionManagedIdentityUnassign:         {trn.TypeManagedIdentity, trn.TypeWorkspace},
+	ActionManagedIdentityCredentialsIssue: {trn.TypeManagedIdentity, trn.TypeJob, trn.TypeRun},
+	ActionManagedIdentityAccessRuleCreate: {trn.TypeManagedIdentityAccessRule, trn.TypeManagedIdentity},
+	ActionManagedIdentityAccessRuleUpdate: {trn.TypeManagedIdentityAccessRule},
+	ActionManagedIdentityAccessRuleDelete: {trn.TypeManagedIdentityAccessRule},
+
+	ActionNamespaceMembershipCreate: {trn.TypeNamespaceMembership, trn.TypeWorkspace, trn.TypeServiceAccount},
+	ActionNamespaceMembershipUpdate: {trn.TypeNamespaceMembership, trn.TypeWorkspace, trn.TypeServiceAccount},
+	ActionNamespaceMembershipDelete: {trn.TypeNamespaceMembership, trn.TypeWorkspace, trn.TypeServiceAccount},
+	ActionTeamCreate:                {trn.TypeTeam},
+	ActionTeamUpdate:                {trn.TypeTeam},
+	ActionTeamDelete:                {trn.TypeTeam},
+	ActionTeamMemberAdd:             {trn.TypeTeam, trn.TypeUser},
+	ActionTeamMemberUpdate:          {trn.TypeTeam, trn.TypeUser},
+	ActionTeamMemberRemove:          {trn.TypeTeam, trn.TypeUser},
+	ActionRoleCreate:                {trn.TypeRole},
+	ActionRoleUpdate:                {trn.TypeRole},
+	ActionRoleDelete:                {trn.TypeRole},
+
+	ActionServiceAccountCreate:                 {trn.TypeServiceAccount},
+	ActionServiceAccountUpdate:                 {trn.TypeServiceAccount},
+	ActionServiceAccountDelete:                 {trn.TypeServiceAccount},
+	ActionServiceAccountClientCredentialsReset: {trn.TypeServiceAccount},
+	ActionServiceAccountLogin:                  {trn.TypeServiceAccount},
+	ActionRunnerCreate:                         {trn.TypeRunner},
+	ActionRunnerUpdate:                         {trn.TypeRunner},
+	ActionRunnerDelete:                         {trn.TypeRunner},
+	ActionRunnerServiceAccountAssign:           {trn.TypeRunner, trn.TypeServiceAccount},
+	ActionRunnerServiceAccountUnassign:         {trn.TypeRunner, trn.TypeServiceAccount},
+	ActionRunnerSessionCreate:                  {trn.TypeRunnerSession, trn.TypeRunner},
+
+	ActionVCSProviderCreate:          {trn.TypeVCSProvider},
+	ActionVCSProviderUpdate:          {trn.TypeVCSProvider},
+	ActionVCSProviderDelete:          {trn.TypeVCSProvider},
+	ActionVCSProviderOAuthTokenReset: {trn.TypeVCSProvider},
+	ActionVCSProviderOAuthAuthorize:  {trn.TypeVCSProvider},
+	ActionGPGKeyCreate:               {trn.TypeGPGKey},
+	ActionGPGKeyDelete:               {trn.TypeGPGKey},
+
+	ActionTerraformProviderCreate:               {trn.TypeTerraformProvider},
+	ActionTerraformProviderUpdate:               {trn.TypeTerraformProvider},
+	ActionTerraformProviderDelete:               {trn.TypeTerraformProvider},
+	ActionTerraformProviderVersionCreate:        {trn.TypeTerraformProviderVersion, trn.TypeTerraformProvider},
+	ActionTerraformProviderVersionUpload:        {trn.TypeTerraformProviderVersion, trn.TypeTerraformProvider, trn.TypeGPGKey},
+	ActionTerraformProviderVersionDelete:        {trn.TypeTerraformProviderVersion, trn.TypeTerraformProvider},
+	ActionTerraformProviderPlatformCreate:       {trn.TypeTerraformProviderPlatform, trn.TypeTerraformProviderVersion, trn.TypeTerraformProvider},
+	ActionTerraformProviderPlatformUpload:       {trn.TypeTerraformProviderPlatform, trn.TypeTerraformProviderVersion, trn.TypeTerraformProvider},
+	ActionTerraformProviderPlatformDelete:       {trn.TypeTerraformProviderPlatform, trn.TypeTerraformProviderVersion, trn.TypeTerraformProvider},
+	ActionTerraformProviderVersionMirrorCreate:  {trn.TypeTerraformProviderVersionMirror},
+	ActionTerraformProviderVersionMirrorDelete:  {trn.TypeTerraformProviderVersionMirror},
+	ActionTerraformProviderPlatformMirrorCreate: {trn.TypeTerraformProviderPlatformMirror, trn.TypeTerraformProviderVersionMirror},
+	ActionTerraformProviderPlatformMirrorDelete: {trn.TypeTerraformProviderPlatformMirror, trn.TypeTerraformProviderVersionMirror},
+	ActionTerraformModuleCreate:                 {trn.TypeTerraformModule},
+	ActionTerraformModuleUpdate:                 {trn.TypeTerraformModule},
+	ActionTerraformModuleDelete:                 {trn.TypeTerraformModule},
+	ActionTerraformModuleVersionCreate:          {trn.TypeTerraformModuleVersion, trn.TypeTerraformModule},
+	ActionTerraformModuleVersionUpload:          {trn.TypeTerraformModuleVersion, trn.TypeTerraformModule},
+	ActionTerraformModuleVersionDelete:          {trn.TypeTerraformModuleVersion, trn.TypeTerraformModule},
+	ActionTerraformModuleAttestationCreate:      {trn.TypeTerraformModuleAttestation, trn.TypeTerraformModule},
+	ActionTerraformModuleAttestationUpdate:      {trn.TypeTerraformModuleAttestation, trn.TypeTerraformModule},
+	ActionTerraformModuleAttestationDelete:      {trn.TypeTerraformModuleAttestation, trn.TypeTerraformModule},
+	ActionPackageCreate:                         {trn.TypePackage},
+	ActionPackageUpdate:                         {trn.TypePackage},
+	ActionPackageDelete:                         {trn.TypePackage},
+	ActionPackageVersionCreate:                  {trn.TypePackageVersion, trn.TypePackage},
+	ActionPackageVersionUpdate:                  {trn.TypePackageVersion, trn.TypePackage},
+	ActionPackageVersionDelete:                  {trn.TypePackageVersion, trn.TypePackage},
+	ActionFederatedRegistryCreate:               {trn.TypeFederatedRegistry},
+	ActionFederatedRegistryUpdate:               {trn.TypeFederatedRegistry},
+	ActionFederatedRegistryDelete:               {trn.TypeFederatedRegistry},
+	ActionFederatedRegistryTokensIssue:          {trn.TypeJob, trn.TypeRun},
+
+	ActionPolicyCreate:        {trn.TypePolicy},
+	ActionPolicyUpdate:        {trn.TypePolicy},
+	ActionPolicyDelete:        {trn.TypePolicy},
+	ActionCleanupPolicyCreate: {trn.TypeCleanupPolicy},
+	ActionCleanupPolicyUpdate: {trn.TypeCleanupPolicy},
+	ActionCleanupPolicyDelete: {trn.TypeCleanupPolicy},
+
+	ActionUserLogin:               {trn.TypeUser, trn.TypeUserSession},
+	ActionUserLogout:              {trn.TypeUser, trn.TypeUserSession},
+	ActionUserSessionRevoke:       {trn.TypeUserSession, trn.TypeUser},
+	ActionUserAdminModeActivate:   {trn.TypeUser},
+	ActionUserAdminModeDeactivate: {trn.TypeUser},
+	ActionUserCreate:              {trn.TypeUser},
+	ActionUserUpdate:              {trn.TypeUser},
+	ActionUserDelete:              {trn.TypeUser},
+	ActionUserAdminStatusUpdate:   {trn.TypeUser},
+	ActionUserPasswordSet:         {trn.TypeUser},
+	ActionSCIMTokenCreate:         {},
+
+	ActionMaintenanceModeEnable:      {trn.TypeMaintenanceMode},
+	ActionMaintenanceModeDisable:     {trn.TypeMaintenanceMode},
+	ActionAnnouncementCreate:         {trn.TypeAnnouncement},
+	ActionAnnouncementUpdate:         {trn.TypeAnnouncement},
+	ActionAnnouncementDelete:         {trn.TypeAnnouncement},
+	ActionResourceLimitUpdate:        {trn.TypeResourceLimit},
+	ActionEmailSuppressionDelete:     {trn.TypeEmailSuppression},
+	ActionAsymSigningKeyStatusChange: {trn.TypeAsymSigningKey},
+	ActionAuditLogClosed:             {trn.TypeAuditLog},
+	ActionAuditLogRecovered:          {trn.TypeAuditLog},
+	ActionUserAuditPIIErase:          {},
+	ActionUserAuditPIIDecrypt:        {trn.TypeUser},
 }
 
 // TestCatalogWorstCaseFits builds each action's largest possible event and checks that it validates and fits
@@ -418,11 +917,21 @@ func TestCatalogWorstCaseFits(t *testing.T) {
 
 	for _, action := range Actions() {
 		t.Run(string(action), func(t *testing.T) {
-			details, ok := worstCaseDetails[action]
-			require.True(t, ok, "add a worst case for %s to worstCaseDetails", action)
+			details, ok := worstCaseDetails[catalog[action].detailsSchema]
+			require.True(t, ok, "add a worst case for %s to worstCaseDetails", catalog[action].detailsSchema)
 
-			targets, ok := worstCaseTargets[action]
-			require.True(t, ok, "add a worst case for %s to worstCaseTargets", action)
+			targetTypes, ok := worstCaseTargets[action]
+			require.True(t, ok, "add the targets of %s to worstCaseTargets", action)
+
+			targets := []Target{}
+			for _, targetType := range targetTypes {
+				targets = append(targets, Target{
+					Type:      targetType,
+					ID:        worstCaseRecordID,
+					Name:      worst("\x01", 256),
+					GroupPath: worst("\x01", 1024),
+				})
+			}
 
 			detailsBytes, err := json.Marshal(details)
 			require.NoError(t, err)
@@ -469,12 +978,13 @@ func TestSchemaValidation(t *testing.T) {
 			"occurred_at":    "2026-11-05T12:00:00.000000Z",
 			"root_group_id":  rootGroupID,
 			"action":         string(ActionNamespaceMembershipUpdate),
-			"details_schema": DetailsSchemaMembershipUpdate,
+			"details_schema": DetailsSchemaMembership,
 			"actor":          map[string]any{"type": "user", "id": callerUserID, "auth": map[string]any{"method": "user_session"}},
 			"targets":        []any{map[string]any{"type": "namespace_membership", "id": membershipID}},
 			"outcome":        map[string]any{"result": "success"},
 			"details": map[string]any{
-				"member_type": "user", "member_id": memberUserID, "previous_role_id": ownerRoleID, "role_id": viewerRoleID,
+				"member_type": "user", "member_id": memberUserID, "role_id": viewerRoleID,
+				"previous": map[string]any{"role_id": ownerRoleID},
 			},
 		}
 	}
@@ -540,6 +1050,17 @@ func TestSchemaValidation(t *testing.T) {
 			wantErr: "envelope",
 		},
 		{
+			name:   "system actor without auth",
+			modify: func(e map[string]any) { e["actor"] = map[string]any{"type": "system"} },
+		},
+		{
+			name: "system actor with auth",
+			modify: func(e map[string]any) {
+				e["actor"] = map[string]any{"type": "system", "auth": map[string]any{"method": "user_session"}}
+			},
+			wantErr: "envelope",
+		},
+		{
 			name:    "missing details schema",
 			modify:  func(e map[string]any) { delete(e, "details_schema") },
 			wantErr: "envelope",
@@ -559,17 +1080,24 @@ func TestSchemaValidation(t *testing.T) {
 			modify: func(e map[string]any) {
 				e["details"].(map[string]any)["display_name"] = "Someone"
 			},
-			wantErr: "membership.update",
+			wantErr: `"membership" schema`,
 		},
 		{
 			name:    "missing required details field",
-			modify:  func(e map[string]any) { delete(e["details"].(map[string]any), "role_id") },
-			wantErr: "membership.update",
+			modify:  func(e map[string]any) { delete(e["details"].(map[string]any), "member_id") },
+			wantErr: `"membership" schema`,
+		},
+		{
+			name: "missing required previous field",
+			modify: func(e map[string]any) {
+				delete(e["details"].(map[string]any)["previous"].(map[string]any), "role_id")
+			},
+			wantErr: `"membership" schema`,
 		},
 		{
 			name:    "oversized ID in details",
 			modify:  func(e map[string]any) { e["details"].(map[string]any)["role_id"] = strings.Repeat("x", 65) },
-			wantErr: "membership.update",
+			wantErr: `"membership" schema`,
 		},
 	}
 

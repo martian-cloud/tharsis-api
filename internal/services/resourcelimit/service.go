@@ -5,6 +5,7 @@ import (
 	"context"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -93,20 +94,38 @@ func (s *service) UpdateResourceLimit(ctx context.Context, input *UpdateResource
 		return nil, errors.New("Invalid resource limit name", errors.WithErrorCode(errors.EInvalid), errors.WithSpan(span))
 	}
 
+	// The update's version check fails if the limit changed since it was read, so its value is the previous one.
+	previousValue := foundLimit.Value
+
 	// Do an update DB operation.
 	if input.MetadataVersion != nil {
 		foundLimit.Metadata.Version = *input.MetadataVersion
 	}
 	foundLimit.Value = input.Value
-	newLimit, err := s.dbClient.ResourceLimits.UpdateResourceLimit(ctx, foundLimit)
+
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer UpdateResourceLimit: %v", txErr)
+		}
+	}()
+
+	newLimit, err := s.dbClient.ResourceLimits.UpdateResourceLimit(txContext, foundLimit)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to update resource limit", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Updated a resource limit.",
-		"name", newLimit.Name,
-		"value", newLimit.Value,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.ResourceLimitUpdate(newLimit, previousValue)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return newLimit, nil
 }

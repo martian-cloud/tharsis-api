@@ -10,7 +10,7 @@ import (
 
 	"github.com/aws/smithy-go/ptr"
 
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	corepolicy "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/policy"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/registry"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/rules"
@@ -46,10 +46,9 @@ type CreateRunInput struct {
 	RefreshOnly            bool
 	IsAssessmentRun        bool
 
-	// SkipActivityEvent suppresses the run-creation activity event. It is set for
-	// system-initiated runs (e.g. scheduler-triggered assessments) whose high frequency
-	// would otherwise flood the activity feed with noise.
-	SkipActivityEvent bool
+	// Scheduled marks a run the system created on a schedule, such as an assessment. No one acted, so it records
+	// no audit or activity event; its jobs' claims and credential issues are still recorded.
+	Scheduled bool
 
 	// SkipManagedIdentityAccessRuleIDs are access rules to leave out of evaluation. Set for assessment
 	// runs, which have no principal to match an eligible_principals rule against.
@@ -62,7 +61,7 @@ type CreateRunInput struct {
 
 // Create assembles the run model from the (already module-resolved) input and creates it within
 // the caller's transaction: it validates the Terraform version, enforces managed-identity rules,
-// inserts the run, enforces the per-workspace run limit, and records the creation activity event.
+// inserts the run, enforces the per-workspace run limit, and records the run.create audit event.
 // It returns the persisted run.
 //
 // Module resolution (ResolveModule) and the run-variables upload (UploadRunVariables) are done by
@@ -270,14 +269,9 @@ func Create(
 		return nil, err
 	}
 
-	if !input.SkipActivityEvent {
-		if _, err := activity.CreateActivityEvent(ctx, dbClient, &activity.CreateActivityEventInput{
-			NamespacePath: &ws.FullPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetRun,
-			TargetID:      created.Metadata.ID,
-		}); err != nil {
-			return nil, errors.Wrap(err, "failed to create activity event")
+	if !input.Scheduled {
+		if err := audit.CreateAuditEvent(ctx, dbClient, audit.RunCreate(created, ws, input.ModuleRegistrySource != nil)); err != nil {
+			return nil, errors.Wrap(err, "failed to create audit event")
 		}
 	}
 

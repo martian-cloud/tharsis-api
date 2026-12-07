@@ -24,7 +24,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/asynctask"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/apikey"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -36,6 +36,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/sanitize"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 const (
@@ -617,25 +618,13 @@ func (s *service) CreateVCSProvider(ctx context.Context, input *CreateVCSProvide
 		return nil, errors.Wrap(err, "limit check failed", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetVCSProvider,
-			TargetID:      createdProvider.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.VCSProviderCreate(createdProvider)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a VCS provider.",
-		"name", input.Name,
-		"groupID", input.GroupID,
-		"type", input.Type,
-	)
 
 	authorizationURL, err := s.getOAuthAuthorizationURL(ctx, createdProvider)
 	if err != nil {
@@ -678,32 +667,29 @@ func (s *service) UpdateVCSProvider(ctx context.Context, input *UpdateVCSProvide
 		}
 	}()
 
+	// The caller passes the modified model, so the stored one is read to find the changed fields.
+	previousProvider, err := s.dbClient.VCSProviders.GetProviderByID(txContext, input.Provider.Metadata.ID)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+	}
+
+	if previousProvider == nil {
+		return nil, errors.New("vcs provider with id %s not found", input.Provider.Metadata.ID,
+			errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+	}
+
 	updatedProvider, err := s.dbClient.VCSProviders.UpdateProvider(txContext, input.Provider)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to update provider", errors.WithSpan(span))
 	}
 
-	groupPath := updatedProvider.GetGroupPath()
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionUpdate,
-			TargetType:    models.TargetVCSProvider,
-			TargetID:      updatedProvider.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.VCSProviderUpdate(previousProvider, updatedProvider)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Updated a VCS provider.",
-		"name", input.Provider.Name,
-		"groupID", input.Provider.GroupID,
-		"type", input.Provider.Type,
-	)
 
 	return updatedProvider, nil
 }
@@ -736,23 +722,8 @@ func (s *service) DeleteVCSProvider(ctx context.Context, input *DeleteVCSProvide
 			errors.WithErrorCode(errors.EConflict), errors.WithSpan(span))
 	}
 
-	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
-	if err != nil {
-		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
-	}
-
-	defer func() {
-		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
-			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer DeleteVCSProvider: %v", txErr)
-		}
-	}()
-
-	err = s.dbClient.VCSProviders.DeleteProvider(txContext, input.Provider)
-	if err != nil {
-		return errors.Wrap(err, "failed to delete provider", errors.WithSpan(span))
-	}
-
-	// Delete all webhooks associated with provider.
+	// Delete all webhooks associated with provider, before the transaction so it holds no provider calls. A
+	// webhook already gone counts as deleted, so a retry after a partial failure succeeds.
 	if input.Provider.AutoCreateWebhooks && len(links) > 0 {
 		provider, gErr := s.getVCSProvider(input.Provider.Type)
 		if gErr != nil {
@@ -778,27 +749,24 @@ func (s *service) DeleteVCSProvider(ctx context.Context, input *DeleteVCSProvide
 		}
 	}
 
-	groupPath := input.Provider.GetGroupPath()
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    models.TargetGroup,
-			TargetID:      input.Provider.GroupID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				Name: input.Provider.Name,
-				ID:   input.Provider.Metadata.ID,
-				Type: string(models.TargetVCSProvider),
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Deleted a VCS provider.",
-		"name", input.Provider.Name,
-		"groupID", input.Provider.GroupID,
-		"type", input.Provider.Type,
-	)
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer DeleteVCSProvider: %v", txErr)
+		}
+	}()
+
+	if err = s.dbClient.VCSProviders.DeleteProvider(txContext, input.Provider); err != nil {
+		return errors.Wrap(err, "failed to delete provider", errors.WithSpan(span))
+	}
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.VCSProviderDelete(input.Provider, input.Force)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
 
 	return s.dbClient.Transactions.CommitTx(txContext)
 }
@@ -982,44 +950,30 @@ func (s *service) CreateWorkspaceVCSProviderLink(ctx context.Context, input *Cre
 		return nil, errors.Wrap(err, "failed to validate workspace VCS provider link model", errors.WithSpan(span))
 	}
 
-	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
-	}
-
-	defer func() {
-		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
-			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer CreateWorkspaceVCSProviderLink: %v", txErr)
-		}
-	}()
-
-	createdLink, err := s.dbClient.WorkspaceVCSProviderLinks.CreateLink(txContext, toCreate)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to create link", errors.WithSpan(span))
-	}
-
 	response := &CreateWorkspaceVCSProviderLinkResponse{}
 
-	// If provider was set to automatically create webhook, create it.
+	// If provider was set to automatically create webhook, create it before the transaction, so it holds no
+	// provider calls. An already linked workspace fails first, so it creates no webhook to clean up.
 	if vp.AutoCreateWebhooks {
-		// Create the webhook.
+		existing, lErr := s.dbClient.WorkspaceVCSProviderLinks.GetLinkByWorkspaceID(ctx, input.Workspace.Metadata.ID)
+		if lErr != nil {
+			return nil, errors.Wrap(lErr, "failed to get workspace's link", errors.WithSpan(span))
+		}
+		if existing != nil {
+			return nil, errors.New("workspace is already linked with a vcs provider", errors.WithErrorCode(errors.EConflict), errors.WithSpan(span))
+		}
+
 		payload, cErr := provider.CreateWebhook(ctx, &types.CreateWebhookInput{
 			ProviderURL:    vp.URL,
 			AccessToken:    accessToken,
-			RepositoryPath: createdLink.RepositoryPath,
+			RepositoryPath: toCreate.RepositoryPath,
 			WebhookToken:   []byte(token),
 		})
 		if cErr != nil {
 			return nil, errors.Wrap(cErr, "failed to create webhook", errors.WithSpan(span))
 		}
 
-		// Set the webhook ID to the one just created.
-		createdLink.WebhookID = payload.WebhookID
-
-		createdLink, err = s.dbClient.WorkspaceVCSProviderLinks.UpdateLink(txContext, createdLink)
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to update link", errors.WithSpan(span))
-		}
+		toCreate.WebhookID = payload.WebhookID
 	} else {
 		webhookURL, webhookToken, wErr := s.getManualWebhookDetails(vp.Type, token)
 		if wErr != nil {
@@ -1030,20 +984,58 @@ func (s *service) CreateWorkspaceVCSProviderLink(ctx context.Context, input *Cre
 		response.WebhookToken = webhookToken
 	}
 
-	// Set the created link.
-	response.Link = createdLink
-
-	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
-		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	createdLink, err := s.insertLink(ctx, toCreate, vp, input.Workspace.FullPath)
+	if err != nil {
+		// The webhook would only call a link that doesn't exist, so failing to delete it is logged, not returned.
+		if toCreate.WebhookID != "" {
+			if dErr := provider.DeleteWebhook(ctx, &types.DeleteWebhookInput{
+				ProviderURL:    vp.URL,
+				AccessToken:    accessToken,
+				RepositoryPath: toCreate.RepositoryPath,
+				WebhookID:      toCreate.WebhookID,
+			}); dErr != nil {
+				s.logger.WithContextFields(ctx).Errorf("failed to delete webhook %s of a link that wasn't created; it may have to be deleted manually: %v", toCreate.WebhookID, dErr)
+			}
+		}
+		return nil, errors.Wrap(err, "failed to create link", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Created a workspace vcs provider link.",
-		"workspacePath", input.Workspace.FullPath,
-		"linkID", createdLink.Metadata.ID,
-		"providerTRN", vp.Metadata.TRN,
-	)
-
+	response.Link = createdLink
 	return response, nil
+}
+
+// insertLink creates the link and records it, in one transaction.
+func (s *service) insertLink(
+	ctx context.Context,
+	toCreate *models.WorkspaceVCSProviderLink,
+	vp *models.VCSProvider,
+	workspacePath string,
+) (*models.WorkspaceVCSProviderLink, error) {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction")
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer CreateWorkspaceVCSProviderLink: %v", txErr)
+		}
+	}()
+
+	createdLink, err := s.dbClient.WorkspaceVCSProviderLinks.CreateLink(txContext, toCreate)
+	if err != nil {
+		return nil, err
+	}
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.WorkspaceVCSProviderLinkCreate(createdLink, vp, workspacePath)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event")
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction")
+	}
+
+	return createdLink, nil
 }
 
 func (s *service) UpdateWorkspaceVCSProviderLink(ctx context.Context, input *UpdateWorkspaceVCSProviderLinkInput) (*models.WorkspaceVCSProviderLink, error) {
@@ -1071,12 +1063,48 @@ func (s *service) UpdateWorkspaceVCSProviderLink(ctx context.Context, input *Upd
 		return nil, errors.Wrap(err, "failed to validate workspace VCS provider link model", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested an update to a workspace vcs provider link.",
-		"workspaceID", input.Link.WorkspaceID,
-		"linkID", input.Link.Metadata.ID,
-	)
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
 
-	return s.dbClient.WorkspaceVCSProviderLinks.UpdateLink(ctx, input.Link)
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer UpdateWorkspaceVCSProviderLink: %v", txErr)
+		}
+	}()
+
+	// The caller passes the modified model, so the stored one is read to find the changed fields.
+	previousLink, err := s.dbClient.WorkspaceVCSProviderLinks.GetLinkByID(txContext, input.Link.Metadata.ID)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get link by ID", errors.WithSpan(span))
+	}
+
+	if previousLink == nil {
+		return nil, errors.New("workspace vcs provider link with ID %s not found", input.Link.Metadata.ID,
+			errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+	}
+
+	workspacePath, err := linkWorkspacePath(previousLink)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get link's workspace path", errors.WithSpan(span))
+	}
+
+	updatedLink, err := s.dbClient.WorkspaceVCSProviderLinks.UpdateLink(txContext, input.Link)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to update link", errors.WithSpan(span))
+	}
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.WorkspaceVCSProviderLinkUpdate(previousLink, updatedLink, workspacePath)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
+
+	return updatedLink, nil
 }
 
 func (s *service) DeleteWorkspaceVCSProviderLink(ctx context.Context, input *DeleteWorkspaceVCSProviderLinkInput) error {
@@ -1094,6 +1122,12 @@ func (s *service) DeleteWorkspaceVCSProviderLink(ctx context.Context, input *Del
 		return err
 	}
 
+	// Resolved before the webhook is deleted, so a bad link fails without side effects.
+	workspacePath, err := linkWorkspacePath(input.Link)
+	if err != nil {
+		return errors.Wrap(err, "failed to get link's workspace path", errors.WithSpan(span))
+	}
+
 	// Get the provider, so we can reconfigure it.
 	vp, err := s.dbClient.VCSProviders.GetProviderByID(ctx, input.Link.ProviderID)
 	if err != nil {
@@ -1104,19 +1138,19 @@ func (s *service) DeleteWorkspaceVCSProviderLink(ctx context.Context, input *Del
 		return errors.New("vcs provider with id %s not found", input.Link.ProviderID, errors.WithSpan(span))
 	}
 
-	// If the provider was automatically configured, delete the webhook
-	// that is associated with the link.
+	// If the provider was automatically configured, delete the webhook that is associated with the link. Without
+	// force, a webhook that can't be deleted keeps the link, so it isn't left behind unnoticed.
 	if vp.AutoCreateWebhooks {
-		provider, err := s.getVCSProvider(vp.Type)
-		if err != nil {
-			return errors.Wrap(err, "failed to get VCS provider", errors.WithSpan(span))
+		provider, pErr := s.getVCSProvider(vp.Type)
+		if pErr != nil {
+			return errors.Wrap(pErr, "failed to get VCS provider", errors.WithSpan(span))
 		}
 
 		// Get a new access token.
-		accessToken, err := s.refreshOAuthToken(ctx, provider, vp, false)
-		if err != nil && !input.Force {
+		accessToken, tErr := s.refreshOAuthToken(ctx, provider, vp, false)
+		if tErr != nil && !input.Force {
 			return errors.New("error refreshing access token. "+
-				"Setting force to true will delete this link but webhooks may have to be deleted manually: %v", err, errors.WithSpan(span))
+				"Setting force to true will delete this link but webhooks may have to be deleted manually: %v", tErr, errors.WithSpan(span))
 		}
 
 		// Delete the existing webhook.
@@ -1131,12 +1165,31 @@ func (s *service) DeleteWorkspaceVCSProviderLink(ctx context.Context, input *Del
 		}
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested to delete a workspace vcs provider link.",
-		"workspaceID", input.Link.WorkspaceID,
-		"providerName", vp.Name,
-	)
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
 
-	return s.dbClient.WorkspaceVCSProviderLinks.DeleteLink(ctx, input.Link)
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer DeleteWorkspaceVCSProviderLink: %v", txErr)
+		}
+	}()
+
+	if err = s.dbClient.WorkspaceVCSProviderLinks.DeleteLink(txContext, input.Link); err != nil {
+		return errors.Wrap(err, "failed to delete link", errors.WithSpan(span))
+	}
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.WorkspaceVCSProviderLinkDelete(input.Link, workspacePath, input.Force)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
+
+	return nil
 }
 
 func (s *service) ResetWorkspaceVCSProviderLinkWebhookToken(ctx context.Context, input *ResetWorkspaceVCSProviderLinkWebhookTokenInput) (*ResetWorkspaceVCSProviderLinkWebhookTokenResponse, error) {
@@ -1177,6 +1230,12 @@ func (s *service) ResetWorkspaceVCSProviderLinkWebhookToken(ctx context.Context,
 		return nil, errors.Wrap(err, "failed to generate webhook token", errors.WithSpan(span))
 	}
 
+	workspacePath, err := linkWorkspacePath(link)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get workspace path", errors.WithSpan(span))
+	}
+
+	previousLink := *link
 	link.TokenHash = &tokenHash
 	link.TokenNonce = nil
 
@@ -1184,38 +1243,21 @@ func (s *service) ResetWorkspaceVCSProviderLinkWebhookToken(ctx context.Context,
 		return nil, errors.Wrap(err, "failed to validate workspace VCS provider link model", errors.WithSpan(span))
 	}
 
-	var provider Provider
-	var accessToken string
-	if vp.AutoCreateWebhooks {
-		if provider, err = s.getVCSProvider(vp.Type); err != nil {
-			return nil, errors.Wrap(err, "failed to get VCS provider", errors.WithSpan(span))
-		}
-
-		if accessToken, err = s.refreshOAuthToken(ctx, provider, vp, false); err != nil {
-			return nil, errors.Wrap(err, "failed to refresh access token", errors.WithSpan(span))
-		}
-	}
-
-	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
-	}
-
-	defer func() {
-		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
-			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer ResetWorkspaceVCSProviderLinkWebhookToken: %v", txErr)
-		}
-	}()
-
-	updatedLink, err := s.dbClient.WorkspaceVCSProviderLinks.UpdateLink(txContext, link)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to update link", errors.WithSpan(span))
-	}
-
-	response := &ResetWorkspaceVCSProviderLinkWebhookTokenResponse{Link: updatedLink}
+	response := &ResetWorkspaceVCSProviderLinkWebhookTokenResponse{}
 
 	if vp.AutoCreateWebhooks {
-		// The webhook is updated in place right before the commit so a failure here rolls back with nothing left to clean up, a commit failure after this leaves the webhook on the new token until the reset is retried.
+		provider, pErr := s.getVCSProvider(vp.Type)
+		if pErr != nil {
+			return nil, errors.Wrap(pErr, "failed to get VCS provider", errors.WithSpan(span))
+		}
+
+		accessToken, tErr := s.refreshOAuthToken(ctx, provider, vp, false)
+		if tErr != nil {
+			return nil, errors.Wrap(tErr, "failed to refresh access token", errors.WithSpan(span))
+		}
+
+		// Updated before the transaction, so it holds no provider calls. If the link's update then fails, the
+		// webhook is on a token the link doesn't have until the reset is retried.
 		if err = provider.UpdateWebhook(ctx, &types.UpdateWebhookInput{
 			ProviderURL:    vp.URL,
 			AccessToken:    accessToken,
@@ -1235,15 +1277,32 @@ func (s *service) ResetWorkspaceVCSProviderLinkWebhookToken(ctx context.Context,
 		response.WebhookToken = webhookToken
 	}
 
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer ResetWorkspaceVCSProviderLinkWebhookToken: %v", txErr)
+		}
+	}()
+
+	updatedLink, err := s.dbClient.WorkspaceVCSProviderLinks.UpdateLink(txContext, link)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to update link", errors.WithSpan(span))
+	}
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.WorkspaceVCSProviderLinkUpdate(&previousLink, updatedLink, workspacePath)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Reset the webhook token for a workspace vcs provider link.",
-		"workspaceID", updatedLink.WorkspaceID,
-		"linkID", updatedLink.Metadata.ID,
-	)
-
+	response.Link = updatedLink
 	return response, nil
 }
 
@@ -1705,16 +1764,29 @@ func (s *service) ResetVCSProviderOAuthToken(ctx context.Context, input *ResetVC
 	input.VCSProvider.OAuthAccessTokenExpiresAt = nil
 	input.VCSProvider.OAuthState = &oAuthStateString
 
-	updatedProvider, err := s.dbClient.VCSProviders.UpdateProvider(ctx, input.VCSProvider)
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer ResetVCSProviderOAuthToken: %v", txErr)
+		}
+	}()
+
+	updatedProvider, err := s.dbClient.VCSProviders.UpdateProvider(txContext, input.VCSProvider)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to update provider", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Reset the OAuth token for a VCS provider.",
-		"name", updatedProvider.Name,
-		"groupID", updatedProvider.GroupID,
-		"type", updatedProvider.Type,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.VCSProviderOAuthTokenReset(updatedProvider)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	authorizationURL, err := s.getOAuthAuthorizationURL(ctx, updatedProvider)
 	if err != nil {
@@ -1828,19 +1900,27 @@ func (s *service) ProcessOAuth(ctx context.Context, input *ProcessOAuthInput) er
 		vp.OAuthAccessTokenExpiresAt = payload.ExpirationTimestamp
 	}
 
-	// Update the provider.
-	_, err = s.dbClient.VCSProviders.UpdateProvider(ctx, vp)
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer ProcessOAuth: %v", txErr)
+		}
+	}()
+
+	updatedProvider, err := s.dbClient.VCSProviders.UpdateProvider(txContext, vp)
 	if err != nil {
 		return errors.Wrap(err, "failed to update VCS provider in service layer ProcessOAuth", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Completed the OAuth flow for a VCS provider.",
-		"name", vp.Name,
-		"groupID", vp.GroupID,
-		"type", vp.Type,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.VCSProviderOAuthAuthorize(updatedProvider)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
 
-	return nil
+	return s.dbClient.Transactions.CommitTx(txContext)
 }
 
 func (s *service) getOAuthCallBackURL(_ context.Context) (string, error) {
@@ -1906,6 +1986,16 @@ func (s *service) refreshOAuthToken(ctx context.Context, provider Provider, vp *
 	}
 
 	return payload.AccessToken, nil
+}
+
+// linkWorkspacePath returns the full path of the link's workspace, which its TRN holds.
+func linkWorkspacePath(link *models.WorkspaceVCSProviderLink) (string, error) {
+	linkTRN, err := trn.TypeWorkspaceVCSProviderLink.Parse(link.Metadata.TRN)
+	if err != nil {
+		return "", err
+	}
+
+	return linkTRN.ParentPath(), nil
 }
 
 func (s *service) getVCSProvider(providerType models.VCSProviderType) (Provider, error) {

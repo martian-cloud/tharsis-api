@@ -537,23 +537,32 @@ func RegisterRunnerLoader(collection *loader.Collection) {
 	collection.Register(runnerLoaderKey, runnerBatchFunc)
 }
 
-func loadRunner(ctx context.Context, id string) (*models.Runner, error) {
+// queueRunner adds a runner to the data loader's next batch and returns a function that waits for it,
+// so several can be queued before waiting and go in one batch.
+func queueRunner(ctx context.Context, id string) func() (*models.Runner, error) {
 	ldr, err := loader.Extract(ctx, runnerLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.Runner, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.Runner, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	runner, ok := data.(models.Runner)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		runner, ok := data.(models.Runner)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &runner, nil
+		return &runner, nil
+	}
+}
+
+func loadRunner(ctx context.Context, id string) (*models.Runner, error) {
+	return queueRunner(ctx, id)()
 }
 
 func runnerBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

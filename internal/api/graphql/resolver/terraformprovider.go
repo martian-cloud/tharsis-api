@@ -423,23 +423,32 @@ func RegisterTerraformProviderLoader(collection *loader.Collection) {
 	collection.Register(providerLoaderKey, providerBatchFunc)
 }
 
-func loadTerraformProvider(ctx context.Context, id string) (*models.TerraformProvider, error) {
+// queueTerraformProvider adds a Terraform provider to the data loader's next batch and returns a function that waits for it,
+// so several can be queued before waiting and go in one batch.
+func queueTerraformProvider(ctx context.Context, id string) func() (*models.TerraformProvider, error) {
 	ldr, err := loader.Extract(ctx, providerLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.TerraformProvider, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.TerraformProvider, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	ws, ok := data.(models.TerraformProvider)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		ws, ok := data.(models.TerraformProvider)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &ws, nil
+		return &ws, nil
+	}
+}
+
+func loadTerraformProvider(ctx context.Context, id string) (*models.TerraformProvider, error) {
+	return queueTerraformProvider(ctx, id)()
 }
 
 func providerBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

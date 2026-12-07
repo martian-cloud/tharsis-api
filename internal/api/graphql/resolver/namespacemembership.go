@@ -453,23 +453,32 @@ func RegisterNamespaceMembershipLoader(collection *loader.Collection) {
 	collection.Register(namespaceMembershipLoaderKey, namespaceMembershipBatchFunc)
 }
 
-func loadNamespaceMembership(ctx context.Context, id string) (*models.NamespaceMembership, error) {
+// queueNamespaceMembership adds a namespace membership to the data loader's next batch and returns a function that waits for it,
+// so several can be queued before waiting and go in one batch.
+func queueNamespaceMembership(ctx context.Context, id string) func() (*models.NamespaceMembership, error) {
 	ldr, err := loader.Extract(ctx, namespaceMembershipLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.NamespaceMembership, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.NamespaceMembership, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	namespaceMembership, ok := data.(models.NamespaceMembership)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		namespaceMembership, ok := data.(models.NamespaceMembership)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &namespaceMembership, nil
+		return &namespaceMembership, nil
+	}
+}
+
+func loadNamespaceMembership(ctx context.Context, id string) (*models.NamespaceMembership, error) {
+	return queueNamespaceMembership(ctx, id)()
 }
 
 func namespaceMembershipBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

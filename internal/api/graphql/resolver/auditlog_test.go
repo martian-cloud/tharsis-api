@@ -18,21 +18,19 @@ func TestAuditLogBatchFunc(t *testing.T) {
 	svc := auditevent.NewMockService(t)
 	ctx := (&State{ServiceCatalog: &services.Catalog{AuditEventService: svc}}).Attach(context.Background())
 
-	svc.On("GetAuditLogByID", mock.Anything, "open").Return(&models.AuditLog{Metadata: models.ResourceMetadata{ID: "open"}}, nil)
-	svc.On("GetAuditLogByID", mock.Anything, "closed").
-		Return(nil, errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)))
-	svc.On("GetAuditLogByID", mock.Anything, "missing").
-		Return(nil, errors.New("not found", errors.WithErrorCode(errors.ENotFound)))
+	// The service leaves out the logs the caller can't view, so they resolve as null.
+	svc.On("GetAuditLogsByIDs", mock.Anything, []string{"open", "closed", "missing"}).
+		Return([]models.AuditLog{{Metadata: models.ResourceMetadata{ID: "open"}}}, nil).Once()
 
 	batch, err := auditLogBatchFunc(ctx, []string{"open", "closed", "missing"})
 	require.NoError(t, err)
-	assert.Len(t, batch, 1, "logs the caller can't view are left out, so they resolve as null")
+	assert.Len(t, batch, 1)
 	assert.Equal(t, "open", batch["open"].(models.AuditLog).Metadata.ID)
 
 	failing := auditevent.NewMockService(t)
 	ctx = (&State{ServiceCatalog: &services.Catalog{AuditEventService: failing}}).Attach(context.Background())
-	failing.On("GetAuditLogByID", mock.Anything, "open").Return(nil, errors.New("database down"))
+	failing.On("GetAuditLogsByIDs", mock.Anything, []string{"open"}).Return(nil, errors.New("database down"))
 
 	_, err = auditLogBatchFunc(ctx, []string{"open"})
-	assert.Error(t, err, "other errors fail the batch")
+	assert.Error(t, err, "an error fails the batch")
 }

@@ -10,6 +10,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/middleware"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/usersession"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
@@ -22,7 +23,7 @@ type createSessionRequest struct {
 
 type userSessionController struct {
 	respWriter         response.Writer
-	userSessionManager auth.UserSessionManager
+	userSessionManager usersession.Manager
 	csrfMiddleware     middleware.Handler
 	logger             logger.Logger
 }
@@ -30,7 +31,7 @@ type userSessionController struct {
 // NewUserSessionController creates a new controller for user session management
 func NewUserSessionController(
 	respWriter response.Writer,
-	userSessionManager auth.UserSessionManager,
+	userSessionManager usersession.Manager,
 	csrfMiddleware middleware.Handler,
 	logger logger.Logger,
 ) Controller {
@@ -65,7 +66,7 @@ func (c *userSessionController) CreateSession(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	createSessionInput := &auth.CreateSessionInput{
+	createSessionInput := &usersession.CreateSessionInput{
 		UserAgent: r.Header.Get("User-Agent"),
 		Token:     req.Token,
 		Username:  req.Username,
@@ -75,7 +76,7 @@ func (c *userSessionController) CreateSession(w http.ResponseWriter, r *http.Req
 	// Create session using the session manager
 	tokens, err := c.userSessionManager.CreateSession(r.Context(), createSessionInput)
 	if err != nil {
-		if goerrors.Is(err, auth.ErrSessionAlreadyExists) {
+		if goerrors.Is(err, usersession.ErrSessionAlreadyExists) {
 			// If a user has multiple browser tabs open, they may end up sending concurrent create session requests; therefore,
 			// if we already have a valid session from a previous create session request, we will return here without creating
 			// a new session
@@ -93,7 +94,7 @@ func (c *userSessionController) CreateSession(w http.ResponseWriter, r *http.Req
 	}
 
 	// Set cookies and respond
-	c.userSessionManager.SetUserSessionCookies(w, &auth.SetUserSessionCookiesInput{
+	c.userSessionManager.SetUserSessionCookies(w, &usersession.SetUserSessionCookiesInput{
 		AccessToken:       tokens.AccessToken,
 		RefreshToken:      tokens.RefreshToken,
 		CsrfToken:         &tokens.CSRFToken,
@@ -130,7 +131,7 @@ func (c *userSessionController) RefreshSession(w http.ResponseWriter, r *http.Re
 	}
 
 	// Set new cookies and respond
-	c.userSessionManager.SetUserSessionCookies(w, &auth.SetUserSessionCookiesInput{
+	c.userSessionManager.SetUserSessionCookies(w, &usersession.SetUserSessionCookiesInput{
 		AccessToken:       tokens.AccessToken,
 		RefreshToken:      tokens.RefreshToken,
 		SessionExpiration: tokens.Session.Expiration,

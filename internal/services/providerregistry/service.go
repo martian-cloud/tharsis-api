@@ -4,6 +4,7 @@ package providerregistry
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 
@@ -12,7 +13,7 @@ import (
 	"github.com/hashicorp/go-version"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	coreprovider "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/providerregistry"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
@@ -322,31 +323,24 @@ func (s *service) UpdateProvider(ctx context.Context, provider *models.Terraform
 		}
 	}()
 
+	// The caller passes the modified model, so the stored one is read to find the changed fields.
+	previous, err := s.getProviderByID(txContext, provider.Metadata.ID)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+	}
+
 	updatedProvider, err := s.dbClient.TerraformProviders.UpdateProvider(txContext, provider)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to update provider", errors.WithSpan(span))
 	}
 
-	groupPath := updatedProvider.GetGroupPath()
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionUpdate,
-			TargetType:    models.TargetTerraformProvider,
-			TargetID:      updatedProvider.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformProviderUpdate(previous, updatedProvider)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Updated a provider.",
-		"providerID", updatedProvider.Metadata.ID,
-		"name", updatedProvider.Name,
-	)
 
 	return updatedProvider, nil
 }
@@ -436,24 +430,13 @@ func (s *service) CreateProvider(ctx context.Context, input *CreateProviderInput
 		return nil, errors.Wrap(err, "limit check failed", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &group.FullPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetTerraformProvider,
-			TargetID:      createdProvider.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformProviderCreate(createdProvider, group.FullPath)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a provider.",
-		"providerID", createdProvider.Metadata.ID,
-		"name", createdProvider.Name,
-	)
 
 	return createdProvider, nil
 }
@@ -489,31 +472,13 @@ func (s *service) DeleteProvider(ctx context.Context, provider *models.Terraform
 		return errors.Wrap(err, "failed to delete provider", errors.WithSpan(span))
 	}
 
-	groupPath := provider.GetGroupPath()
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    models.TargetGroup,
-			TargetID:      provider.GroupID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				Name: provider.Name,
-				ID:   provider.Metadata.ID,
-				Type: string(models.TargetTerraformProvider),
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformProviderDelete(provider)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Deleted a provider.",
-		"providerID", provider.Metadata.ID,
-		"name", provider.Name,
-	)
 
 	return nil
 }
@@ -537,6 +502,9 @@ func (s *service) GetProvidersByIDs(ctx context.Context, ids []string) ([]models
 		return nil, errors.Wrap(err, "failed to get providers", errors.WithSpan(span))
 	}
 
+	// Private providers the caller can't view are left out rather than failing the whole request, so one inaccessible
+	// ID in a batch doesn't hide the rest. One check covering them all is tried first, and each private provider is
+	// checked on its own only if that fails.
 	namespacePaths := []string{}
 	for _, provider := range response.Providers {
 		if provider.Private {
@@ -544,14 +512,33 @@ func (s *service) GetProvidersByIDs(ctx context.Context, ids []string) ([]models
 		}
 	}
 
-	if len(namespacePaths) > 0 {
-		err = caller.RequireAccessToInheritableResource(ctx, types.TerraformProviderModelType, auth.WithNamespacePaths(namespacePaths))
-		if err != nil {
-			return nil, err
-		}
+	if len(namespacePaths) == 0 {
+		return response.Providers, nil
 	}
 
-	return response.Providers, nil
+	err = caller.RequireAccessToInheritableResource(ctx, types.TerraformProviderModelType, auth.WithNamespacePaths(namespacePaths))
+	if err == nil {
+		return response.Providers, nil
+	}
+	if code := errors.ErrorCode(err); code != errors.EForbidden && code != errors.ENotFound {
+		return nil, err
+	}
+
+	var providers []models.TerraformProvider
+	for _, provider := range response.Providers {
+		if provider.Private {
+			err = caller.RequireAccessToInheritableResource(ctx, types.TerraformProviderModelType, auth.WithNamespacePath(provider.GetGroupPath()))
+			if code := errors.ErrorCode(err); err != nil && code != errors.EForbidden && code != errors.ENotFound {
+				return nil, err
+			}
+			if err != nil {
+				continue
+			}
+		}
+		providers = append(providers, provider)
+	}
+
+	return providers, nil
 }
 
 func (s *service) GetProviderVersionReadme(ctx context.Context, providerVersion *models.TerraformProviderVersion) (string, error) {
@@ -796,13 +783,24 @@ func (s *service) GetProviderVersionsByIDs(ctx context.Context, ids []string) ([
 		providerIDList = append(providerIDList, version.ProviderID)
 	}
 
-	// GetProvidersByIDs performs the authorization checks to verify that the subject
-	// can view the requested providers
-	if _, err := s.GetProvidersByIDs(ctx, providerIDList); err != nil {
+	// GetProvidersByIDs returns only the providers the caller can view, so the versions of any others are left out.
+	providers, err := s.GetProvidersByIDs(ctx, providerIDList)
+	if err != nil {
 		return nil, errors.Wrap(err, "failed to get providers by IDs", errors.WithSpan(span))
 	}
+	viewable := map[string]bool{}
+	for _, provider := range providers {
+		viewable[provider.Metadata.ID] = true
+	}
 
-	return response.ProviderVersions, nil
+	versions := []models.TerraformProviderVersion{}
+	for _, version := range response.ProviderVersions {
+		if viewable[version.ProviderID] {
+			versions = append(versions, version)
+		}
+	}
+
+	return versions, nil
 }
 
 func (s *service) CreateProviderVersion(ctx context.Context, input *CreateProviderVersionInput) (*models.TerraformProviderVersion, error) {
@@ -888,8 +886,6 @@ func (s *service) CreateProviderVersion(ctx context.Context, input *CreateProvid
 		return nil, errors.Wrap(err, "failed to create provider version", errors.WithSpan(span))
 	}
 
-	groupPath := provider.GetGroupPath()
-
 	// Get the number of versions for the provider to check whether we just violated the limit.
 	newVersions, err := s.dbClient.TerraformProviderVersions.GetProviderVersions(txContext, &db.GetProviderVersionsInput{
 		Filter: &db.TerraformProviderVersionFilter{
@@ -908,24 +904,13 @@ func (s *service) CreateProviderVersion(ctx context.Context, input *CreateProvid
 		return nil, errors.Wrap(err, "limit check failed", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetTerraformProviderVersion,
-			TargetID:      providerVersion.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformProviderVersionCreate(providerVersion, provider)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a provider version.",
-		"providerID", input.ProviderID,
-		"providerVersion", providerVersion.SemanticVersion,
-	)
 
 	return providerVersion, nil
 }
@@ -1007,6 +992,10 @@ func (s *service) DeleteProviderVersion(ctx context.Context, providerVersion *mo
 		return errors.Wrap(err, "failed to delete module version", errors.WithSpan(span))
 	}
 
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformProviderVersionDelete(providerVersion, provider)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if newLatestVersion != nil {
 		s.logger.WithContextFields(ctx).Infof(
 			"Deleted latest provider version, latest flag is being set to latest version %s for provider %s",
@@ -1023,11 +1012,6 @@ func (s *service) DeleteProviderVersion(ctx context.Context, providerVersion *mo
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Deleted a provider version.",
-		"providerID", provider.Metadata.ID,
-		"providerVersion", providerVersion.SemanticVersion,
-	)
 
 	return nil
 }
@@ -1236,14 +1220,14 @@ func (s *service) CreateProviderPlatform(ctx context.Context, input *CreateProvi
 		return nil, errors.Wrap(err, "limit check failed", errors.WithSpan(span))
 	}
 
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.TerraformProviderPlatformCreate(createdPlatform, providerVersion, provider)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a provider platform.",
-		"providerPlatformID", createdPlatform.Metadata.ID,
-		"providerVersionID", createdPlatform.ProviderVersionID,
-	)
 
 	return createdPlatform, nil
 }
@@ -1273,14 +1257,28 @@ func (s *service) DeleteProviderPlatform(ctx context.Context, providerPlatform *
 		return err
 	}
 
-	if err := s.dbClient.TerraformProviderPlatforms.DeleteProviderPlatform(ctx, providerPlatform); err != nil {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for DeleteProviderPlatform: %v", txErr)
+		}
+	}()
+
+	if err = s.dbClient.TerraformProviderPlatforms.DeleteProviderPlatform(txContext, providerPlatform); err != nil {
 		return errors.Wrap(err, "failed to delete provider platform", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Deleted a provider platform.",
-		"providerPlatformID", providerPlatform.Metadata.ID,
-		"providerVersionID", providerPlatform.ProviderVersionID,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformProviderPlatformDelete(providerPlatform, providerVersion, provider)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return nil
 }
@@ -1319,8 +1317,13 @@ func (s *service) UploadProviderPlatformBinary(ctx context.Context, providerPlat
 		return errors.New("binary already uploaded", errors.WithErrorCode(errors.EConflict))
 	}
 
+	// The audit event records what was received, which the platform's own SHASum doesn't prove.
+	checksum := sha256.New()
+	counter := &byteCounter{}
+	teeReader := io.TeeReader(reader, io.MultiWriter(checksum, counter))
+
 	// Upload before, and outside, the DB update so the slow write doesn't hold a transaction open.
-	binaryRetainFn, binaryKey, err := s.registryStore.UploadProviderPlatformBinary(ctx, providerPlatform, providerVersion, provider, reader)
+	binaryRetainFn, binaryKey, err := s.registryStore.UploadProviderPlatformBinary(ctx, providerPlatform, providerVersion, provider, teeReader)
 	if err != nil {
 		return errors.Wrap(err, "failed to upload provider platform binary", errors.WithSpan(span))
 	}
@@ -1347,14 +1350,14 @@ func (s *service) UploadProviderPlatformBinary(ctx context.Context, providerPlat
 		return errors.Wrap(err, "failed to link provider binary object store ref", errors.WithSpan(span))
 	}
 
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.TerraformProviderPlatformUpload(providerPlatform, providerVersion, provider, checksum.Sum(nil), counter.n)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Uploaded a provider platform binary.",
-		"providerPlatformID", providerPlatform.Metadata.ID,
-		"providerVersionID", providerVersion.Metadata.ID,
-	)
 
 	return nil
 }
@@ -1389,7 +1392,10 @@ func (s *service) UploadProviderVersionReadme(ctx context.Context, providerVersi
 	}
 
 	// Upload before, and outside, the DB update so the slow write doesn't hold a transaction open.
-	readmeRetainFn, readmeKey, err := s.registryStore.UploadProviderVersionReadme(ctx, providerVersion, provider, reader)
+	checksum := sha256.New()
+	counter := &byteCounter{}
+	readmeRetainFn, readmeKey, err := s.registryStore.UploadProviderVersionReadme(ctx, providerVersion, provider,
+		io.TeeReader(reader, io.MultiWriter(checksum, counter)))
 	if err != nil {
 		return errors.Wrap(err, "failed to upload provider version readme", errors.WithSpan(span))
 	}
@@ -1416,14 +1422,14 @@ func (s *service) UploadProviderVersionReadme(ctx context.Context, providerVersi
 		return errors.Wrap(err, "failed to link provider readme object store ref", errors.WithSpan(span))
 	}
 
+	if err := audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformProviderVersionUpload(
+		providerVersion, provider, audit.UploadFileReadme, checksum.Sum(nil), counter.n, nil)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Uploaded a provider version README.",
-		"providerVersionID", providerVersion.Metadata.ID,
-		"providerID", providerVersion.ProviderID,
-	)
 
 	return nil
 }
@@ -1515,14 +1521,15 @@ func (s *service) UploadProviderVersionDocs(ctx context.Context, providerVersion
 		return errors.Wrap(err, "failed to enqueue provider docs processing work item", errors.WithSpan(span))
 	}
 
+	docsSHA256 := sha256.Sum256(docsPackage)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformProviderVersionUpload(
+		providerVersion, provider, audit.UploadFileDocs, docsSHA256[:], int64(len(docsPackage)), nil)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("uploaded a provider version docs package",
-		"providerVersionID", providerVersion.Metadata.ID,
-		"providerID", providerVersion.ProviderID,
-	)
 
 	return nil
 }
@@ -1557,7 +1564,10 @@ func (s *service) UploadProviderVersionSHA256Sums(ctx context.Context, providerV
 	}
 
 	// Upload before, and outside, the DB update so the slow write doesn't hold a transaction open.
-	sumsRetainFn, sumsKey, err := s.registryStore.UploadProviderVersionSHASums(ctx, providerVersion, provider, reader)
+	checksum := sha256.New()
+	counter := &byteCounter{}
+	sumsRetainFn, sumsKey, err := s.registryStore.UploadProviderVersionSHASums(ctx, providerVersion, provider,
+		io.TeeReader(reader, io.MultiWriter(checksum, counter)))
 	if err != nil {
 		return errors.Wrap(err, "failed to upload provider version SHA sums", errors.WithSpan(span))
 	}
@@ -1584,14 +1594,14 @@ func (s *service) UploadProviderVersionSHA256Sums(ctx context.Context, providerV
 		return errors.Wrap(err, "failed to link provider SHA sums object store ref", errors.WithSpan(span))
 	}
 
+	if err := audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformProviderVersionUpload(
+		providerVersion, provider, audit.UploadFileSHASums, checksum.Sum(nil), counter.n, nil)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Uploaded provider version SHA256 sums.",
-		"providerVersionID", providerVersion.Metadata.ID,
-		"providerID", providerVersion.ProviderID,
-	)
 
 	return nil
 }
@@ -1672,6 +1682,10 @@ func (s *service) UploadProviderVersionSHA256SumsSignature(ctx context.Context, 
 
 	gpgKey := searchKeyResult.GPGKeys[0]
 
+	// Hashed before the upload drains the buffer.
+	sigSHA256 := sha256.Sum256(sigBuffer.Bytes())
+	sigSize := int64(sigBuffer.Len())
+
 	// Upload before, and outside, the DB update so the slow write doesn't hold a transaction open.
 	sigRetainFn, sigKey, err := s.registryStore.UploadProviderVersionSHASumsSignature(ctx, providerVersion, provider, &sigBuffer)
 	if err != nil {
@@ -1702,14 +1716,14 @@ func (s *service) UploadProviderVersionSHA256SumsSignature(ctx context.Context, 
 		return errors.Wrap(err, "failed to link provider SHA sums signature object store ref", errors.WithSpan(span))
 	}
 
+	if err := audit.CreateAuditEvent(txContext, s.dbClient, audit.TerraformProviderVersionUpload(
+		providerVersion, provider, audit.UploadFileSHASumsSignature, sigSHA256[:], sigSize, &gpgKey)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Uploaded provider version SHA256 sums signature.",
-		"providerVersionID", providerVersion.Metadata.ID,
-		"providerID", providerVersion.ProviderID,
-	)
 
 	return nil
 }
@@ -1761,6 +1775,16 @@ func (s *service) GetProviderPlatformDownloadURLs(ctx context.Context, providerP
 		SHASumsURL:          shaSumsURL,
 		SHASumsSignatureURL: shaSumsSignatureURL,
 	}, nil
+}
+
+// byteCounter counts the bytes written through it, to measure an upload as it streams.
+type byteCounter struct {
+	n int64
+}
+
+func (c *byteCounter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	return len(p), nil
 }
 
 func (s *service) getProviderPlatformByID(ctx context.Context, id string) (*models.TerraformProviderPlatform, error) {

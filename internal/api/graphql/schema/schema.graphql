@@ -11,3 +11,10 @@ Rate limiting charges a query the sum of its fields' costs, so this is what make
 field count for more than a cheap one selected alongside it.
 """
 directive @complexity(value: Int!) on FIELD_DEFINITION
+
+"""
+listSize states how many elements a list field that isn't a paginated connection is assumed to
+return, in place of the default the complexity calculator assumes. Its selections are charged that
+many times, so a list known to be long, or known to be short, is charged for its real fan out.
+"""
+directive @listSize(assumedSize: Int!) on FIELD_DEFINITION

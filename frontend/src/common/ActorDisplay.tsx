@@ -6,7 +6,7 @@ import graphql from 'babel-plugin-relay/macro';
 import { useFragment } from 'react-relay/hooks';
 import Link from '../routes/Link';
 import Gravatar from './Gravatar';
-import { FederatedRegistryIcon, JobIcon, TharsisIcon, UnavailableResourceIcon, UserIcon, VCSProviderIcon } from './Icons';
+import { DeletedUserIcon, FederatedRegistryIcon, JobIcon, TharsisIcon, UnavailableResourceIcon, UserIcon, VCSProviderIcon } from './Icons';
 import { ActorDisplayFragment_actor$key } from './__generated__/ActorDisplayFragment_actor.graphql';
 
 // ActorFields are the values an actor is rendered from. They mirror the Actor GraphQL type: trn is the
@@ -134,7 +134,7 @@ export function ActorAvatar({ description, size }: { description: ActorDescripti
         case 'federatedRegistry':
             return <Avatar variant="rounded" sx={iconSx}><FederatedRegistryIcon sx={iconFontSize} /></Avatar>;
         case 'deletedUser':
-            return <Avatar sx={{ ...iconSx, bgcolor: 'action.disabledBackground', color: 'text.disabled' }}><UserIcon sx={iconFontSize} /></Avatar>;
+            return <Avatar sx={{ ...iconSx, bgcolor: 'action.disabledBackground', color: 'text.disabled' }}><DeletedUserIcon sx={iconFontSize} /></Avatar>;
         default:
             return <Avatar sx={iconSx}><UnavailableResourceIcon sx={iconFontSize} /></Avatar>;
     }

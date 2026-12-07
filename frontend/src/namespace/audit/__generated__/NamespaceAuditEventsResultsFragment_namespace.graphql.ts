@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<35a0549d282448ee1c96fda3cd7f5150>>
+ * @generated SignedSource<<f36603c97e8756335e2295a10cc738d9>>
  * @lightSyntaxTransform
  */
 
@@ -43,59 +43,15 @@ return {
   "argumentDefinitions": [
     {
       "kind": "RootArgument",
-      "name": "actions"
-    },
-    {
-      "kind": "RootArgument",
-      "name": "actorId"
-    },
-    {
-      "kind": "RootArgument",
-      "name": "actorIp"
-    },
-    {
-      "kind": "RootArgument",
-      "name": "actorTypes"
-    },
-    {
-      "kind": "RootArgument",
-      "name": "adminModeOnly"
-    },
-    {
-      "kind": "RootArgument",
       "name": "after"
     },
     {
       "kind": "RootArgument",
+      "name": "filter"
+    },
+    {
+      "kind": "RootArgument",
       "name": "first"
-    },
-    {
-      "kind": "RootArgument",
-      "name": "includeDescendants"
-    },
-    {
-      "kind": "RootArgument",
-      "name": "requestId"
-    },
-    {
-      "kind": "RootArgument",
-      "name": "resourceTypes"
-    },
-    {
-      "kind": "RootArgument",
-      "name": "results"
-    },
-    {
-      "kind": "RootArgument",
-      "name": "targetId"
-    },
-    {
-      "kind": "RootArgument",
-      "name": "timeRangeEnd"
-    },
-    {
-      "kind": "RootArgument",
-      "name": "timeRangeStart"
     }
   ],
   "kind": "Fragment",
@@ -134,63 +90,8 @@ return {
       "args": [
         {
           "kind": "Variable",
-          "name": "actions",
-          "variableName": "actions"
-        },
-        {
-          "kind": "Variable",
-          "name": "actorId",
-          "variableName": "actorId"
-        },
-        {
-          "kind": "Variable",
-          "name": "actorIp",
-          "variableName": "actorIp"
-        },
-        {
-          "kind": "Variable",
-          "name": "actorTypes",
-          "variableName": "actorTypes"
-        },
-        {
-          "kind": "Variable",
-          "name": "adminModeOnly",
-          "variableName": "adminModeOnly"
-        },
-        {
-          "kind": "Variable",
-          "name": "includeDescendants",
-          "variableName": "includeDescendants"
-        },
-        {
-          "kind": "Variable",
-          "name": "requestId",
-          "variableName": "requestId"
-        },
-        {
-          "kind": "Variable",
-          "name": "resourceTypes",
-          "variableName": "resourceTypes"
-        },
-        {
-          "kind": "Variable",
-          "name": "results",
-          "variableName": "results"
-        },
-        {
-          "kind": "Variable",
-          "name": "targetId",
-          "variableName": "targetId"
-        },
-        {
-          "kind": "Variable",
-          "name": "timeRangeEnd",
-          "variableName": "timeRangeEnd"
-        },
-        {
-          "kind": "Variable",
-          "name": "timeRangeStart",
-          "variableName": "timeRangeStart"
+          "name": "filter",
+          "variableName": "filter"
         }
       ],
       "concreteType": "AuditEventConnection",
@@ -275,6 +176,6 @@ return {
 };
 })();
 
-(node as any).hash = "1af32313208a5233f876ac39ca2620ed";
+(node as any).hash = "cb406496c7112a89b08453d82c218f4b";
 
 export default node;

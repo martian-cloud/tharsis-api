@@ -52,7 +52,7 @@ func TestCheckpointKeyManager_SignAndVerify(t *testing.T) {
 	plugin, err := memory.New(nil)
 	require.NoError(t, err)
 
-	manager := newCheckpointKeyManager(testLogger, &db.Client{AsymSigningKeys: mockKeys}, &CheckpointKeyManagerOptions{
+	manager := newCheckpointKeyManager(testLogger, &db.Client{AsymSigningKeys: mockKeys, Transactions: passthroughTransactions(t)}, &CheckpointKeyManagerOptions{
 		Plugin:     plugin,
 		PluginType: "memory",
 	})
@@ -117,7 +117,7 @@ func TestCheckpointKeyManager_SignerRejectsBadSignatures(t *testing.T) {
 	plugin, err := memory.New(nil)
 	require.NoError(t, err)
 
-	manager := newCheckpointKeyManager(testLogger, &db.Client{AsymSigningKeys: mockKeys}, &CheckpointKeyManagerOptions{
+	manager := newCheckpointKeyManager(testLogger, &db.Client{AsymSigningKeys: mockKeys, Transactions: passthroughTransactions(t)}, &CheckpointKeyManagerOptions{
 		Plugin:     badSigner{plugin},
 		PluginType: "memory",
 	})
@@ -154,7 +154,7 @@ func TestCheckpointKeyManager_PublishedKeysCache(t *testing.T) {
 	newManager := func(t *testing.T) (*checkpointKeyManager, *db.MockAsymSigningKeys) {
 		testLogger, _ := logger.NewForTest()
 		mockKeys := db.NewMockAsymSigningKeys(t)
-		return newCheckpointKeyManager(testLogger, &db.Client{AsymSigningKeys: mockKeys}, &CheckpointKeyManagerOptions{PluginType: "memory"}), mockKeys
+		return newCheckpointKeyManager(testLogger, &db.Client{AsymSigningKeys: mockKeys, Transactions: passthroughTransactions(t)}, &CheckpointKeyManagerOptions{PluginType: "memory"}), mockKeys
 	}
 
 	t.Run("served from the cache until invalidated", func(t *testing.T) {

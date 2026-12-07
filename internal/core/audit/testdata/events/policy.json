@@ -1,0 +1,35 @@
+{
+  "action": "policy.create",
+  "actor": {
+    "auth": {
+      "method": "user_session",
+      "token_id": "6a1e3c52-9f0d-4b8e-a7c1-2d4f5e6a7b8c"
+    },
+    "id": "1f6b9a20-3c4d-4e5f-8a9b-0c1d2e3f4a5b",
+    "type": "user"
+  },
+  "details": {
+    "enforcement_level": "hard_mandatory",
+    "kind": "opa",
+    "package_source": "registry.example.com/policies/base",
+    "speculative_run_enforcement_level": "advisory",
+    "stage": "post_plan"
+  },
+  "details_schema": "policy",
+  "event_id": "019a5f3e-8c00-7d2a-9b1c-4e5f6a7b0013",
+  "group_id": "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e",
+  "namespace_path_snapshot": "prod/payments",
+  "occurred_at": "2026-11-09T12:00:00.000000Z",
+  "outcome": {
+    "result": "success"
+  },
+  "request_id": "req-1",
+  "root_group_id": "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d",
+  "schema_version": 1,
+  "targets": [
+    {
+      "id": "1f6b9a20-3c4d-4e5f-8a9b-0c1d2e3f00db",
+      "type": "policy"
+    }
+  ]
+}

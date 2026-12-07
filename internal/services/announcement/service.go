@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/email"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/email/builder"
@@ -205,6 +206,10 @@ func (s *service) CreateAnnouncement(ctx context.Context, input *CreateAnnouncem
 		return nil, errors.Wrap(err, "failed to create announcement", errors.WithSpan(span))
 	}
 
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.AnnouncementCreate(created)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if input.SendEmail {
 		emailSubject := defaultAnnouncementEmailSubject
 		if input.EmailSubject != nil && *input.EmailSubject != "" {
@@ -228,12 +233,6 @@ func (s *service) CreateAnnouncement(ctx context.Context, input *CreateAnnouncem
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("created announcement.",
-		"announcement_id", created.Metadata.ID,
-		"announcement_type", created.Type,
-		"sends_email", input.SendEmail,
-	)
 
 	return created, nil
 }
@@ -261,6 +260,9 @@ func (s *service) UpdateAnnouncement(ctx context.Context, input *UpdateAnnouncem
 		return nil, errors.New("announcement not found", errors.WithErrorCode(errors.ENotFound))
 	}
 
+	// The update replaces fields of existing, so the audit event's changed fields compare against a copy.
+	previous := *existing
+
 	existing.EndTime = input.EndTime
 
 	if input.Message != nil {
@@ -287,14 +289,29 @@ func (s *service) UpdateAnnouncement(ctx context.Context, input *UpdateAnnouncem
 		return nil, errors.Wrap(err, "failed to validate updated announcement model", errors.WithSpan(span))
 	}
 
-	updated, err := s.dbClient.Announcements.UpdateAnnouncement(ctx, existing)
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to roll back UpdateAnnouncement transaction: %v", txErr)
+		}
+	}()
+
+	updated, err := s.dbClient.Announcements.UpdateAnnouncement(txContext, existing)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to update announcement", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Updated announcement.",
-		"announcement_id", updated.Metadata.ID,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.AnnouncementUpdate(&previous, updated)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit transaction", errors.WithSpan(span))
+	}
 
 	return updated, nil
 }
@@ -326,13 +343,28 @@ func (s *service) DeleteAnnouncement(ctx context.Context, input *DeleteAnnouncem
 		announcement.Metadata.Version = *input.MetadataVersion
 	}
 
-	if err = s.dbClient.Announcements.DeleteAnnouncement(ctx, announcement); err != nil {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to roll back DeleteAnnouncement transaction: %v", txErr)
+		}
+	}()
+
+	if err = s.dbClient.Announcements.DeleteAnnouncement(txContext, announcement); err != nil {
 		return errors.Wrap(err, "failed to delete announcement", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Deleted announcement.",
-		"announcement_id", announcement.Metadata.ID,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.AnnouncementDelete(announcement)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit transaction", errors.WithSpan(span))
+	}
 
 	return nil
 }

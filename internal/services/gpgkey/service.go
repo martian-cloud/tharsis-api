@@ -11,7 +11,7 @@ import (
 	"github.com/aws/smithy-go/ptr"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -174,11 +174,6 @@ func (s *service) DeleteGPGKey(ctx context.Context, gpgKey *models.GPGKey) error
 		return err
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested deletion of a gpg key.",
-		"groupID", gpgKey.GroupID,
-		"gpgKeyID", gpgKey.Metadata.ID,
-	)
-
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return errors.Wrap(err, "failed to start a DB transaction", errors.WithSpan(span))
@@ -203,19 +198,8 @@ func (s *service) DeleteGPGKey(ctx context.Context, gpgKey *models.GPGKey) error
 		return errors.New("group ID does not exist: %s", gpgKey.GroupID, errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &group.FullPath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    models.TargetGroup,
-			TargetID:      group.Metadata.ID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				Name: gpgKey.GetHexGPGKeyID(),
-				ID:   gpgKey.Metadata.ID,
-				Type: string(models.TargetGPGKey),
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create an activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.GPGKeyDelete(gpgKey, group.FullPath)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	return s.dbClient.Transactions.CommitTx(txContext)
@@ -344,11 +328,6 @@ func (s *service) CreateGPGKey(ctx context.Context, input *CreateGPGKeyInput) (*
 		CreatedBy:   caller.GetActor(),
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested creation of a gpg key.",
-		"groupID", input.GroupID,
-		"gpgKeyID", toCreate.GetHexGPGKeyID(),
-	)
-
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to begin a DB transaction", errors.WithSpan(span))
@@ -383,14 +362,8 @@ func (s *service) CreateGPGKey(ctx context.Context, input *CreateGPGKeyInput) (*
 		return nil, errors.Wrap(err, "limit check failed", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &group.FullPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetGPGKey,
-			TargetID:      createdKey.Metadata.ID,
-		}); err != nil {
-		return nil, err
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.GPGKeyCreate(createdKey, group.FullPath)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {

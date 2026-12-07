@@ -13,7 +13,7 @@ import (
 	"github.com/apparentlymart/go-versions/versions"
 	"github.com/aws/smithy-go/ptr"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -396,24 +396,14 @@ func (s *service) CreateProviderVersionMirror(ctx context.Context, input *Create
 		return nil, errors.Wrap(err, "limit check failed", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &group.FullPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetTerraformProviderVersionMirror,
-			TargetID:      created.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.TerraformProviderVersionMirrorCreate(created, group.FullPath)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a terraform provider version mirror.",
-		"groupPath", input.GroupPath,
-		"versionMirrorID", created.Metadata.ID,
-	)
 
 	return created, nil
 }
@@ -487,37 +477,14 @@ func (s *service) DeleteProviderVersionMirror(ctx context.Context, input *Delete
 		return errors.Wrap(err, "failed to get group associated with version mirror", errors.WithSpan(span))
 	}
 
-	provider := &provider.Provider{
-		Hostname:  input.VersionMirror.RegistryHostname,
-		Namespace: input.VersionMirror.RegistryNamespace,
-		Type:      input.VersionMirror.Type,
-	}
-
-	providerName := fmt.Sprintf("%s/%s", provider, input.VersionMirror.SemanticVersion)
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &group.FullPath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    models.TargetGroup,
-			TargetID:      group.Metadata.ID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				Name: providerName,
-				ID:   input.VersionMirror.Metadata.ID,
-				Type: string(models.TargetTerraformProviderVersionMirror),
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.TerraformProviderVersionMirrorDelete(input.VersionMirror, group.FullPath)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Deleted a terraform provider version mirror.",
-		"groupID", input.VersionMirror.GroupID,
-		"providerName", providerName,
-		"semver", input.VersionMirror.SemanticVersion,
-	)
 
 	return nil
 }
@@ -636,16 +603,29 @@ func (s *service) DeleteProviderPlatformMirror(ctx context.Context, input *Delet
 		return err
 	}
 
-	if err = s.dbClient.TerraformProviderPlatformMirrors.DeletePlatformMirror(ctx, input.PlatformMirror); err != nil {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer DeleteProviderPlatformMirror: %v", txErr)
+		}
+	}()
+
+	if err = s.dbClient.TerraformProviderPlatformMirrors.DeletePlatformMirror(txContext, input.PlatformMirror); err != nil {
 		return errors.Wrap(err, "failed to delete provider platform mirror", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Deleted a terraform provider platform mirror.",
-		"groupID", versionMirror.GroupID,
-		"versionMirrorID", versionMirror.Metadata.ID,
-		"os", input.PlatformMirror.OS,
-		"architecture", input.PlatformMirror.Architecture,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.TerraformProviderPlatformMirrorDelete(input.PlatformMirror, versionMirror, versionMirror.GetGroupPath())); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return nil
 }
@@ -756,17 +736,14 @@ func (s *service) UploadInstallationPackage(ctx context.Context, input *UploadIn
 		return errors.Wrap(err, "failed to link provider platform mirror object store ref", errors.WithSpan(span))
 	}
 
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.TerraformProviderPlatformMirrorCreate(platformMirror, versionMirror, versionMirror.GetGroupPath())); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Uploaded a terraform provider installation package.",
-		"groupID", versionMirror.GroupID,
-		"versionMirrorID", versionMirror.Metadata.ID,
-		"platformMirrorID", platformMirror.Metadata.ID,
-		"os", input.OS,
-		"architecture", input.Architecture,
-	)
 
 	return nil
 }

@@ -2,9 +2,7 @@ package resolver
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -49,7 +47,7 @@ func TestAuditEventResolverActor(t *testing.T) {
 		"federated_registry": "FEDERATED_REGISTRY",
 	} {
 		t.Run(actorType, func(t *testing.T) {
-			r := auditEventResolverFor(t, fmt.Sprintf(`{"actor":{"type":%q,"id":%q,"auth":{"method":"internal"}},"outcome":{"result":"success"}}`, actorType, id))
+			r := auditEventResolverFor(t, fmt.Sprintf(`{"actor":{"type":%q,"id":%q,"auth":{"method":"user_session"}},"outcome":{"result":"success"}}`, actorType, id))
 
 			actor := r.Actor()
 			require.NotNil(t, actor)
@@ -83,19 +81,31 @@ func TestAuditEventResolverEnums(t *testing.T) {
 		"outcome":{"result":"denied","reason":"trust_policy_mismatch"}
 	}`)
 
-	assert.Equal(t, "SERVICE_ACCOUNT_TOKEN", r.AuthMethod())
-	assert.Equal(t, "NAMESPACE_MEMBERSHIP", r.Targets()[0].Type())
-	assert.Equal(t, graphql.ID(gid.ToGlobalID(types.NamespaceMembershipModelType, "m")), r.Targets()[0].ResourceID())
-	assert.Nil(t, r.Targets()[0].GroupPath())
+	assert.Equal(t, "SERVICE_ACCOUNT_TOKEN", *r.AuthMethod())
+	assert.Equal(t, "NAMESPACE_MEMBERSHIP", r.Targets(context.Background())[0].Type())
+	assert.Equal(t, graphql.ID(gid.ToGlobalID(types.NamespaceMembershipModelType, "m")), r.Targets(context.Background())[0].ResourceID())
+	assert.Nil(t, r.Targets(context.Background())[0].GroupPath())
 	assert.Equal(t, "DENIED", r.Outcome().Result())
 
-	withGroupPath := auditEventResolverFor(t, `{"actor":{"type":"system","auth":{"method":"internal"}},"outcome":{"result":"success"},
+	withGroupPath := auditEventResolverFor(t, `{"actor":{"type":"system"},"outcome":{"result":"success"},
 		"targets":[{"type":"service_account","id":"s","name":"deployer","group_path":"root/sub"}]}`)
-	assert.Equal(t, "root/sub", *withGroupPath.Targets()[0].GroupPath())
+	assert.Equal(t, "root/sub", *withGroupPath.Targets(context.Background())[0].GroupPath())
 	assert.Equal(t, "TRUST_POLICY_MISMATCH", *r.Outcome().Reason())
 
-	success := auditEventResolverFor(t, `{"actor":{"type":"system","auth":{"method":"internal"}},"outcome":{"result":"success"}}`)
+	success := auditEventResolverFor(t, `{"actor":{"type":"system"},"outcome":{"result":"success"}}`)
 	assert.Nil(t, success.Outcome().Reason())
+}
+
+func TestAuditEventResolverNamespaceType(t *testing.T) {
+	newResolver := func(groupID *string, lineageIDs []string) *AuditEventResolver {
+		r, err := newAuditEventResolver(&models.AuditEvent{EventBytes: []byte(`{}`), GroupID: groupID, LineageIDs: lineageIDs})
+		require.NoError(t, err)
+		return r
+	}
+
+	assert.Nil(t, newResolver(nil, nil).NamespaceType())
+	assert.Equal(t, "GROUP", *newResolver(new("g2"), []string{"g1", "g2"}).NamespaceType())
+	assert.Equal(t, "WORKSPACE", *newResolver(new("g2"), []string{"g1", "g2", "w1"}).NamespaceType())
 }
 
 func TestAuditEventResolverRequest(t *testing.T) {
@@ -117,97 +127,17 @@ func TestAuditEventResolverRequest(t *testing.T) {
 	assert.Nil(t, request.UserAgent())
 
 	// An action made outside a request has neither.
-	background := auditEventResolverFor(t, `{"actor":{"type":"system","auth":{"method":"internal"}},"outcome":{"result":"success"}}`)
+	background := auditEventResolverFor(t, `{"actor":{"type":"system"},"outcome":{"result":"success"}}`)
 	assert.Nil(t, background.Request())
 }
 
-// TestAuditEventDetailsCoverCatalog checks that every details schema with fields, retired ones included, has a
-// member of the AuditEventDetails union, so no event's details resolve to null by omission.
-func TestAuditEventDetailsCoverCatalog(t *testing.T) {
-	for _, name := range audit.DetailsSchemas() {
-		t.Run(name, func(t *testing.T) {
-			details, err := audit.ParseDetails(name, json.RawMessage(`{}`))
-			require.NoError(t, err)
-
-			if details == nil {
-				// A schema with no fields has no union member.
-				return
-			}
-			assert.NotNil(t, newAuditEventDetailsResolver(details), "add a member of AuditEventDetails for %s", name)
-		})
-	}
-}
-
-func TestAuditEventResolverDetails(t *testing.T) {
-	const (
-		memberID       = "7c2d4e6f-8a9b-4c0d-9e1f-2a3b4c5d6e7f"
-		previousRoleID = "3e4f5a6b-7c8d-4e9f-8a0b-1c2d3e4f5a6b"
-		roleID         = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
-	)
-
-	r := auditEventResolverFor(t, fmt.Sprintf(`{"actor":{"type":"system","auth":{"method":"internal"}},"outcome":{"result":"success"},
-		"details_schema":"membership.update",
-		"details":{"member_type":"service_account","member_id":%q,"previous_role_id":%q,"role_id":%q}}`, memberID, previousRoleID, roleID))
-
-	assert.Equal(t, "membership.update", *r.DetailsSchema())
-
-	details, err := r.Details()
-	require.NoError(t, err)
-	require.NotNil(t, details)
-
-	membership, ok := details.ToAuditEventMembershipUpdateDetails()
-	require.True(t, ok)
-	assert.Equal(t, "SERVICE_ACCOUNT", *membership.MemberType())
-	assert.Equal(t, graphql.ID(gid.ToGlobalID(types.ServiceAccountModelType, memberID)), *membership.MemberID())
-	assert.Equal(t, graphql.ID(gid.ToGlobalID(types.RoleModelType, previousRoleID)), *membership.PreviousRoleID())
-	assert.Equal(t, graphql.ID(gid.ToGlobalID(types.RoleModelType, roleID)), *membership.RoleID())
-
-	// A failed or denied event carries only the details known before it stopped, so missing fields are null.
-	partial, err := auditEventResolverFor(t, `{"actor":{"type":"system","auth":{"method":"internal"}},"outcome":{"result":"failure"},
-		"details_schema":"membership.update","details":{}}`).Details()
-	require.NoError(t, err)
-	membership, ok = partial.ToAuditEventMembershipUpdateDetails()
-	require.True(t, ok)
-	assert.Nil(t, membership.MemberType())
-	assert.Nil(t, membership.MemberID())
-	assert.Nil(t, membership.RoleID())
-
-	adminMode, err := auditEventResolverFor(t, `{"actor":{"type":"user","id":"u","auth":{"method":"user_session"}},"outcome":{"result":"success"},
-		"details_schema":"admin_mode","details":{"expires_at":"2026-11-09T12:30:00.000000Z"}}`).Details()
-	require.NoError(t, err)
-	adminModeDetails, ok := adminMode.ToAuditEventAdminModeDetails()
-	require.True(t, ok)
-	assert.Equal(t, "2026-11-09T12:30:00Z", adminModeDetails.ExpiresAt().Format(time.RFC3339))
-
-	// A schema with no fields, or one this API doesn't know, resolves to null.
-	for _, schema := range []string{"empty", "no.such_schema"} {
-		details, err = auditEventResolverFor(t, fmt.Sprintf(`{"actor":{"type":"system","auth":{"method":"internal"}},"outcome":{"result":"success"},
-			"details_schema":%q,"details":{}}`, schema)).Details()
-		require.NoError(t, err)
-		assert.Nil(t, details, schema)
-	}
-}
-
-// TestAuditTargetModelTypesCoverCatalog checks that every target type the event catalog allows has the model type
-// of the same name, so every target resolves to a global ID.
-func TestAuditTargetModelTypesCoverCatalog(t *testing.T) {
-	data, err := os.ReadFile("../../../core/audit/schema/v1/event.json")
-	require.NoError(t, err)
-
-	var envelope struct {
-		Defs struct {
-			TargetType struct{ Enum []string } `json:"target_type"`
-		} `json:"$defs"`
-	}
-	require.NoError(t, json.Unmarshal(data, &envelope))
-	require.NotEmpty(t, envelope.Defs.TargetType.Enum)
-
-	assert.Len(t, auditTargetModelTypes, len(envelope.Defs.TargetType.Enum))
-	for _, targetType := range envelope.Defs.TargetType.Enum {
-		modelType, ok := auditTargetModelTypes[audit.TargetType(targetType)]
-		if assert.True(t, ok, "add %s to auditTargetModelTypes", targetType) {
-			assert.Equal(t, targetType, modelType.Name())
-		}
+// TestAuditTargetTypesHaveModelTypes checks that every target type the event catalog allows is a model's TRN type,
+// so every target resolves to a global ID.
+func TestAuditTargetTypesHaveModelTypes(t *testing.T) {
+	require.NotEmpty(t, audit.TargetTypes())
+	for _, targetType := range audit.TargetTypes() {
+		_, ok := types.ModelTypeForTRNType(targetType)
+		assert.True(t, ok, "target type %s has no model type", targetType)
 	}
 }
 
@@ -217,7 +147,7 @@ func TestAuditEventConnectionArgsToInput(t *testing.T) {
 	targetID := graphql.ID(gid.ToGlobalID(types.WorkspaceModelType, recordID))
 	includeDescendants := false
 	adminModeOnly := true
-	args := &AuditEventConnectionQueryArgs{
+	args := &AuditEventConnectionQueryArgs{Filter: &AuditEventFilterInput{
 		ActorTypes:         &[]string{"SERVICE_ACCOUNT"},
 		ResourceTypes:      &[]string{"NAMESPACE_MEMBERSHIP"},
 		Results:            &[]string{"FAILURE", "DENIED"},
@@ -225,23 +155,42 @@ func TestAuditEventConnectionArgsToInput(t *testing.T) {
 		TargetID:           &targetID,
 		RequestID:          ptr.String("req-1"),
 		IncludeDescendants: &includeDescendants,
-	}
+		Exclude: &AuditEventExclusionsInput{
+			Actions:       &[]string{"run.create"},
+			ActorID:       ptr.String(gid.ToGlobalID(types.ServiceAccountModelType, recordID)),
+			ActorTypes:    &[]string{"JOB"},
+			ResourceTypes: &[]string{"VARIABLE"},
+			Results:       &[]string{"SUCCESS"},
+		},
+	}}
 
 	input, err := args.toInput(t.Context(), ptr.String("root"))
 	require.NoError(t, err)
 
 	// The enums become the catalog's values, and the target's global ID its record ID.
 	assert.Equal(t, []audit.ActorType{audit.ActorTypeServiceAccount}, input.Filter.ActorTypes)
-	assert.Equal(t, []audit.TargetType{audit.TargetTypeNamespaceMembership}, input.Filter.ResourceTypes)
+	assert.Equal(t, []trn.Type{trn.TypeNamespaceMembership}, input.Filter.ResourceTypes)
 	assert.Equal(t, []audit.OutcomeResult{audit.OutcomeResultFailure, audit.OutcomeResultDenied}, input.Filter.OutcomeResults)
 	assert.True(t, input.Filter.AdminModeOnly)
 	assert.Equal(t, recordID, *input.Filter.TargetID)
 	assert.Equal(t, "req-1", *input.Filter.RequestID)
 	assert.False(t, *input.Filter.IncludeDescendants)
+	assert.Equal(t, auditevent.EventExclusions{
+		ActorID:        ptr.String(recordID),
+		Actions:        []audit.Action{audit.ActionRunCreate},
+		ActorTypes:     []audit.ActorType{audit.ActorTypeJob},
+		ResourceTypes:  []trn.Type{trn.TypeVariable},
+		OutcomeResults: []audit.OutcomeResult{audit.OutcomeResultSuccess},
+	}, input.Filter.Exclude)
+
+	// Without a filter, every event in the default range is searched.
+	input, err = (&AuditEventConnectionQueryArgs{First: ptr.Int32(10)}).toInput(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, &auditevent.EventFilter{}, input.Filter)
 
 	// A global ID of a type that is never an audit target is rejected.
 	notATarget := graphql.ID(gid.ToGlobalID(types.AuditEventModelType, recordID))
-	_, err = (&AuditEventConnectionQueryArgs{TargetID: &notATarget}).toInput(t.Context(), nil)
+	_, err = (&AuditEventConnectionQueryArgs{Filter: &AuditEventFilterInput{TargetID: &notATarget}}).toInput(t.Context(), nil)
 	assert.Error(t, err)
 }
 
@@ -302,7 +251,7 @@ func TestAuditEventConnectionArgsToInputTRNs(t *testing.T) {
 
 	t.Run("target and actor TRNs become record IDs", func(t *testing.T) {
 		targetID := graphql.ID(workspaceTRN)
-		input, err := (&AuditEventConnectionQueryArgs{TargetID: &targetID, ActorID: &userTRN}).toInput(ctx, nil)
+		input, err := (&AuditEventConnectionQueryArgs{Filter: &AuditEventFilterInput{TargetID: &targetID, ActorID: &userTRN}}).toInput(ctx, nil)
 		require.NoError(t, err)
 		assert.Equal(t, workspaceID, *input.Filter.TargetID)
 		assert.Equal(t, userID, *input.Filter.ActorID)
@@ -310,45 +259,45 @@ func TestAuditEventConnectionArgsToInputTRNs(t *testing.T) {
 
 	t.Run("a target TRN of a type that is never an audit target is rejected", func(t *testing.T) {
 		targetID := graphql.ID(auditEventTRN)
-		_, err := (&AuditEventConnectionQueryArgs{TargetID: &targetID}).toInput(ctx, nil)
+		_, err := (&AuditEventConnectionQueryArgs{Filter: &AuditEventFilterInput{TargetID: &targetID}}).toInput(ctx, nil)
 		assert.Equal(t, errors.EInvalid, errors.ErrorCode(err))
 	})
 
 	t.Run("a TRN naming no resource is not found", func(t *testing.T) {
 		targetID := graphql.ID(trn.TypeWorkspace.Build("root/missing"))
-		_, err := (&AuditEventConnectionQueryArgs{TargetID: &targetID}).toInput(ctx, nil)
+		_, err := (&AuditEventConnectionQueryArgs{Filter: &AuditEventFilterInput{TargetID: &targetID}}).toInput(ctx, nil)
 		assert.Equal(t, errors.ENotFound, errors.ErrorCode(err))
 	})
 
 	t.Run("an actor ID that is neither a global ID nor a TRN is invalid", func(t *testing.T) {
-		_, err := (&AuditEventConnectionQueryArgs{ActorID: ptr.String("not-an-id")}).toInput(ctx, nil)
+		_, err := (&AuditEventConnectionQueryArgs{Filter: &AuditEventFilterInput{ActorID: ptr.String("not-an-id")}}).toInput(ctx, nil)
 		assert.Equal(t, errors.EInvalid, errors.ErrorCode(err))
 	})
 
 	t.Run("a record's bare UUID is refused for the actor and the target", func(t *testing.T) {
-		_, err := (&AuditEventConnectionQueryArgs{ActorID: ptr.String(userID)}).toInput(ctx, nil)
+		_, err := (&AuditEventConnectionQueryArgs{Filter: &AuditEventFilterInput{ActorID: ptr.String(userID)}}).toInput(ctx, nil)
 		assert.Equal(t, errors.EInvalid, errors.ErrorCode(err))
 		assert.ErrorContains(t, err, "actorId must be a global ID or TRN")
 
 		targetID := graphql.ID(workspaceID)
-		_, err = (&AuditEventConnectionQueryArgs{TargetID: &targetID}).toInput(ctx, nil)
+		_, err = (&AuditEventConnectionQueryArgs{Filter: &AuditEventFilterInput{TargetID: &targetID}}).toInput(ctx, nil)
 		assert.Equal(t, errors.EInvalid, errors.ErrorCode(err))
 		assert.ErrorContains(t, err, "targetId must be a global ID or TRN")
 	})
 
 	t.Run("an actor global ID is a principal's", func(t *testing.T) {
 		serviceAccountGID := gid.ToGlobalID(types.ServiceAccountModelType, userID)
-		input, err := (&AuditEventConnectionQueryArgs{ActorID: &serviceAccountGID}).toInput(ctx, nil)
+		input, err := (&AuditEventConnectionQueryArgs{Filter: &AuditEventFilterInput{ActorID: &serviceAccountGID}}).toInput(ctx, nil)
 		require.NoError(t, err)
 		assert.Equal(t, userID, *input.Filter.ActorID)
 
 		// A workspace is never an actor, so its ID would match nothing.
 		workspaceGID := gid.ToGlobalID(types.WorkspaceModelType, workspaceID)
-		_, err = (&AuditEventConnectionQueryArgs{ActorID: &workspaceGID}).toInput(ctx, nil)
+		_, err = (&AuditEventConnectionQueryArgs{Filter: &AuditEventFilterInput{ActorID: &workspaceGID}}).toInput(ctx, nil)
 		assert.Equal(t, errors.EInvalid, errors.ErrorCode(err))
 
 		// A TRN of a non-principal resource is refused too.
-		_, err = (&AuditEventConnectionQueryArgs{ActorID: &workspaceTRN}).toInput(ctx, nil)
+		_, err = (&AuditEventConnectionQueryArgs{Filter: &AuditEventFilterInput{ActorID: &workspaceTRN}}).toInput(ctx, nil)
 		assert.Equal(t, errors.EInvalid, errors.ErrorCode(err))
 	})
 }

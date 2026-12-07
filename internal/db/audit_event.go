@@ -92,6 +92,10 @@ type AuditEventFilter struct {
 	ActorIPRange *string
 	// AdminModeOnly restricts the search to events made in admin mode, read from their small index.
 	AdminModeOnly bool
+	// ExcludedActions leaves out events with these catalog actions.
+	ExcludedActions []string
+	// ExcludedActorID leaves out events by this principal. Events without an actor ID are kept.
+	ExcludedActorID *string
 }
 
 // readsRareEventIndex reports whether the filter selects only failed or denied events, or only admin-mode events,
@@ -598,8 +602,16 @@ func auditEventFilterConditions(filter *AuditEventFilter, orderTable string) []e
 		conditions = append(conditions, goqu.I("e.action").In(filter.Actions))
 	}
 
+	if len(filter.ExcludedActions) > 0 {
+		conditions = append(conditions, goqu.I("e.action").NotIn(filter.ExcludedActions))
+	}
+
 	if filter.ActorID != nil {
 		conditions = append(conditions, goqu.I("e.actor_id").Eq(*filter.ActorID))
+	}
+
+	if filter.ExcludedActorID != nil {
+		conditions = append(conditions, goqu.L("e.actor_id IS DISTINCT FROM ?::uuid", *filter.ExcludedActorID))
 	}
 
 	if len(filter.ActorTypes) > 0 {

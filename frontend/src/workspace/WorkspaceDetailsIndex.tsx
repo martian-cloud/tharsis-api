@@ -234,7 +234,7 @@ function WorkspaceDetailsIndex(props: Props) {
                         display: "flex",
                         alignItems: "center"
                     }}>
-                    <NamespaceAvatar name={data.name} type="workspace" size="lg" sx={{ marginRight: 2 }} />
+                    <NamespaceAvatar name={data.name} size="lg" sx={{ marginRight: 2 }} />
                     <Stack>
                         <Stack direction="row" spacing={1} sx={{
                             alignItems: "center"

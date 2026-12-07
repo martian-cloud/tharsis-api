@@ -500,3 +500,39 @@ func (w *measurer) collect(sels []*sel, set *measuredSet) {
 		}
 	}
 }
+
+// TestAuditEventDetailsCostPerEvent checks that an audit event's details cost the same flat amount per event, however
+// deeply a query selects them. They're read from the event's bytes and their references are loaded in batches, and
+// the nested lists of their values would otherwise be charged as fanning out several times per level, which put a
+// page of events far over the limit.
+func TestAuditEventDetailsCostPerEvent(t *testing.T) {
+	sdl, err := schema.String()
+	require.NoError(t, err)
+	parsed, err := graphql.ParseSchema(sdl, nil)
+	require.NoError(t, err)
+	opts := complexity.DefaultOptions()
+	opts.MaxNestedLevels = maxQueryNestedLevels
+	calculator, err := complexity.NewCalculator(parsed.ASTSchema(), &opts)
+	require.NoError(t, err)
+
+	const value = `__typename
+		... on AuditEventStringValue { string }
+		... on AuditEventReferenceValue { resourceType resourceId resource { id ... on Role { name } } }`
+	page := func(details string) int {
+		cost, err := calculator.Calculate(`{ auditEvents(first: 50) { edges { node { id action `+details+` } } } }`, nil)
+		require.NoError(t, err)
+		return cost
+	}
+
+	deep := `details {
+		changedFields
+		changes { name summary previous { ` + value + ` ... on AuditEventListValue { items { ` + value + ` } } } current { ` + value + ` } }
+		fields { name value { ` + value + `
+			... on AuditEventListValue { items { ` + value + `
+				... on AuditEventObjectValue { fields { name value { ` + value + ` ... on AuditEventListValue { items { ` + value + ` } } } } } } }
+			... on AuditEventObjectValue { fields { name value { ` + value + ` ... on AuditEventObjectValue { fields { name value { ` + value + ` } } } } } }
+		} }
+	}`
+	assert.Equal(t, page("")+50*2, page(deep))
+	assert.Equal(t, page("details { changedFields }"), page(deep))
+}

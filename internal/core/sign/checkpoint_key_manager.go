@@ -55,6 +55,8 @@ type CheckpointKeyManagerOptions struct {
 	Plugin signingkey.Provider
 	// PluginType is the configured signing key provider plugin type, recorded on each key.
 	PluginType string
+	// RecordStatusChange records every key status change.
+	RecordStatusChange KeyStatusChangeRecorder
 	// DecommissionPeriod is how long a rotated-out key waits before its private key is deleted.
 	DecommissionPeriod time.Duration
 }
@@ -100,6 +102,7 @@ func newCheckpointKeyManager(logger logger.Logger, dbClient *db.Client, options 
 		// A key change whose database event this instance missed, as while its listener reconnects, is picked
 		// up on the next pass.
 		onTick:             func(context.Context) { manager.invalidatePublishedKeys() },
+		recordStatusChange: options.RecordStatusChange,
 		description:        "audit checkpoint key",
 		usage:              models.AsymSigningKeyUsageAuditCheckpoint,
 		pluginType:         options.PluginType,

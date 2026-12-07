@@ -10,12 +10,37 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
+
+const (
+	teamTestTeamID   = "0193a1b2-0000-7000-8000-000000000101"
+	teamTestUserID   = "0193a1b2-0000-7000-8000-000000000102"
+	teamTestCallerID = "0193a1b2-0000-7000-8000-000000000103"
+)
+
+// teamTestCaller is the concrete user the audit writer records, since it can't record a mock caller.
+var teamTestCaller = auth.NewUserCaller(&models.User{Metadata: models.ResourceMetadata{ID: teamTestCallerID}}, nil, nil, nil, nil)
+
+// teamTestAssertActivity asserts the audit actions written and that the single activity event is attributed to
+// teamTestCaller with the given action and target team.
+func teamTestAssertActivity(t *testing.T, rec *audittest.Recorder, action audit.Action, activityAction models.ActivityEventAction) {
+	t.Helper()
+	assert.Equal(t, []audit.Action{action}, rec.Actions())
+	activityEvents := rec.ActivityEvents()
+	require.Len(t, activityEvents, 1)
+	assert.Equal(t, activityAction, activityEvents[0].Action)
+	assert.Equal(t, models.TargetTeam, activityEvents[0].TargetType)
+	assert.Equal(t, teamTestTeamID, activityEvents[0].TargetID)
+	assert.Equal(t, teamTestCallerID, *activityEvents[0].UserID)
+	assert.Nil(t, activityEvents[0].NamespacePath)
+}
 
 func TestGetTeamByID(t *testing.T) {
 	teamID := "team-1"
@@ -294,17 +319,22 @@ func TestCreateTeam(t *testing.T) {
 			if test.expectTeam != nil {
 				mockCaller.On("GetSubject").Return("testSubject").Maybe()
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, teamTestCaller), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
-				mockTeams.On("CreateTeam", mock.Anything, test.expectTeam).Return(test.expectTeam, nil)
+				mockTeams.On("CreateTeam", mock.Anything, test.expectTeam).Return(func(_ context.Context, team *models.Team) (*models.Team, error) {
+					createdTeam := *team
+					createdTeam.Metadata.ID = teamTestTeamID
+					return &createdTeam, nil
+				})
 			}
 
 			dbClient := &db.Client{
 				Teams:        mockTeams,
 				Transactions: mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient)
@@ -313,6 +343,7 @@ func TestCreateTeam(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -320,7 +351,8 @@ func TestCreateTeam(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			assert.Equal(t, test.expectTeam, created)
+			assert.Equal(t, test.expectTeam.Name, created.Name)
+			teamTestAssertActivity(t, rec, audit.ActionTeamCreate, models.ActionCreate)
 		})
 	}
 }
@@ -328,7 +360,7 @@ func TestCreateTeam(t *testing.T) {
 func TestUpdateTeam(t *testing.T) {
 	sampleTeam := &models.Team{
 		Metadata: models.ResourceMetadata{
-			ID: "team-1",
+			ID: teamTestTeamID,
 		},
 		Name:        "team",
 		Description: "old description",
@@ -395,7 +427,12 @@ func TestUpdateTeam(t *testing.T) {
 			mockTeams := db.NewMockTeams(t)
 			mockTransactions := db.NewMockTransactions(t)
 
-			mockTeams.On("GetTeamByID", mock.Anything, test.input.ID).Return(test.existingTeam, nil)
+			var existingTeam *models.Team
+			if test.existingTeam != nil {
+				teamCopy := *test.existingTeam
+				existingTeam = &teamCopy
+			}
+			mockTeams.On("GetTeamByID", mock.Anything, test.input.ID).Return(existingTeam, nil)
 
 			if test.existingTeam != nil {
 				mockCaller.On("RequirePermission", mock.Anything, models.UpdateTeamPermission, mock.Anything).Return(test.authError)
@@ -404,7 +441,7 @@ func TestUpdateTeam(t *testing.T) {
 			if test.expectTeam != nil {
 				mockCaller.On("GetSubject").Return("testSubject").Maybe()
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, teamTestCaller), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -415,6 +452,7 @@ func TestUpdateTeam(t *testing.T) {
 				Teams:        mockTeams,
 				Transactions: mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient)
@@ -431,6 +469,8 @@ func TestUpdateTeam(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectTeam, created)
+			teamTestAssertActivity(t, rec, audit.ActionTeamUpdate, models.ActionUpdate)
+			assert.JSONEq(t, `{"changed_fields":["description"]}`, string(rec.Event(audit.ActionTeamUpdate).Details))
 		})
 	}
 }
@@ -460,32 +500,48 @@ func TestDeleteTeam(t *testing.T) {
 
 			mockCaller := auth.NewMockCaller(t)
 			mockTeams := db.NewMockTeams(t)
+			mockTransactions := db.NewMockTransactions(t)
+
+			team := &models.Team{Metadata: models.ResourceMetadata{ID: teamTestTeamID}, Name: "team-1"}
 
 			mockCaller.On("RequirePermission", mock.Anything, models.DeleteTeamPermission, mock.Anything).Return(test.authError)
 
 			if test.expectErrorCode == "" {
 				mockCaller.On("GetSubject").Return("testSubject").Maybe()
 
-				mockTeams.On("DeleteTeam", mock.Anything, &models.Team{}).Return(nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, teamTestCaller), nil)
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+
+				mockTeams.On("DeleteTeam", mock.Anything, team).Return(nil)
 			}
 
 			dbClient := &db.Client{
-				Teams: mockTeams,
+				Teams:        mockTeams,
+				Transactions: mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient)
 
-			err := service.DeleteTeam(auth.WithCaller(ctx, mockCaller), &DeleteTeamInput{Team: &models.Team{}})
+			err := service.DeleteTeam(auth.WithCaller(ctx, mockCaller), &DeleteTeamInput{Team: team})
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			// A team delete writes no activity event, as before.
+			assert.Equal(t, []audit.Action{audit.ActionTeamDelete}, rec.Actions())
+			assert.Empty(t, rec.ActivityEvents())
+			assert.Equal(t, []audit.Target{{Type: trn.TypeTeam, ID: teamTestTeamID, Name: "team-1"}},
+				rec.Event(audit.ActionTeamDelete).Targets)
 		})
 	}
 }
@@ -493,14 +549,14 @@ func TestDeleteTeam(t *testing.T) {
 func TestGetTeamMember(t *testing.T) {
 	sampleTeam := &models.Team{
 		Metadata: models.ResourceMetadata{
-			ID: "team-1",
+			ID: teamTestTeamID,
 		},
 		Name: "some-team",
 	}
 
 	sampleUser := &models.User{
 		Metadata: models.ResourceMetadata{
-			ID: "user-1",
+			ID: teamTestUserID,
 		},
 		Username: "some-user",
 	}
@@ -643,14 +699,14 @@ func TestGetTeamMembers(t *testing.T) {
 func TestAddUserToTeam(t *testing.T) {
 	sampleTeam := &models.Team{
 		Metadata: models.ResourceMetadata{
-			ID: "team-1",
+			ID: teamTestTeamID,
 		},
 		Name: "some-team",
 	}
 
 	sampleUser := &models.User{
 		Metadata: models.ResourceMetadata{
-			ID: "user-1",
+			ID: teamTestUserID,
 		},
 		Username: "some-user",
 	}
@@ -717,7 +773,7 @@ func TestAddUserToTeam(t *testing.T) {
 			if test.expectAdded != nil {
 				mockCaller.On("GetSubject").Return("testSubject").Maybe()
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, teamTestCaller), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -730,6 +786,7 @@ func TestAddUserToTeam(t *testing.T) {
 				TeamMembers:  mockTeamMembers,
 				Transactions: mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient)
@@ -752,6 +809,9 @@ func TestAddUserToTeam(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectAdded, added)
+			teamTestAssertActivity(t, rec, audit.ActionTeamMemberAdd, models.ActionAddMember)
+			assert.JSONEq(t, `{"userId":"`+teamTestUserID+`","maintainer":true}`, string(rec.ActivityEvents()[0].Payload))
+			assert.JSONEq(t, `{"user_id":"`+teamTestUserID+`","maintainer":true}`, string(rec.Event(audit.ActionTeamMemberAdd).Details))
 		})
 	}
 }
@@ -759,14 +819,14 @@ func TestAddUserToTeam(t *testing.T) {
 func TestUpdateTeamMember(t *testing.T) {
 	sampleTeam := &models.Team{
 		Metadata: models.ResourceMetadata{
-			ID: "team-1",
+			ID: teamTestTeamID,
 		},
 		Name: "some-team",
 	}
 
 	sampleUser := &models.User{
 		Metadata: models.ResourceMetadata{
-			ID: "user-1",
+			ID: teamTestUserID,
 		},
 		Username: "some-user",
 	}
@@ -850,7 +910,7 @@ func TestUpdateTeamMember(t *testing.T) {
 			if test.expectUpdated != nil {
 				mockCaller.On("GetSubject").Return("testSubject").Maybe()
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, teamTestCaller), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -863,6 +923,7 @@ func TestUpdateTeamMember(t *testing.T) {
 				TeamMembers:  mockTeamMembers,
 				Transactions: mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient)
@@ -885,6 +946,8 @@ func TestUpdateTeamMember(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectUpdated, added)
+			teamTestAssertActivity(t, rec, audit.ActionTeamMemberUpdate, models.ActionUpdateMember)
+			assert.JSONEq(t, `{"userId":"`+teamTestUserID+`","maintainer":true}`, string(rec.ActivityEvents()[0].Payload))
 		})
 	}
 }
@@ -913,47 +976,58 @@ func TestDeleteTeamMember(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockTeams := db.NewMockTeams(t)
 			mockTeamMembers := db.NewMockTeamMembers(t)
 			mockTransactions := db.NewMockTransactions(t)
 
 			mockCaller.On("RequirePermission", mock.Anything, models.UpdateTeamPermission, mock.Anything).Return(test.authError)
 
 			if test.expectErrorCode == "" {
+				mockTeams.On("GetTeamByID", mock.Anything, teamTestTeamID).
+					Return(&models.Team{Metadata: models.ResourceMetadata{ID: teamTestTeamID}, Name: "team-1"}, nil)
+
 				mockCaller.On("GetSubject").Return("testSubject").Maybe()
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, teamTestCaller), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
 				mockTeamMembers.On("RemoveUserFromTeam", mock.Anything, &models.TeamMember{
-					UserID: "user-1",
-					TeamID: "team-1",
+					UserID: teamTestUserID,
+					TeamID: teamTestTeamID,
 				}).Return(nil)
 			}
 
 			dbClient := &db.Client{
+				Teams:        mockTeams,
 				TeamMembers:  mockTeamMembers,
 				Transactions: mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient)
 
 			input := &RemoveUserFromTeamInput{TeamMember: &models.TeamMember{
-				UserID: "user-1",
-				TeamID: "team-1",
+				UserID: teamTestUserID,
+				TeamID: teamTestTeamID,
 			}}
 
 			err := service.RemoveUserFromTeam(auth.WithCaller(ctx, mockCaller), input)
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			teamTestAssertActivity(t, rec, audit.ActionTeamMemberRemove, models.ActionRemoveMember)
+			assert.JSONEq(t, `{"userId":"`+teamTestUserID+`"}`, string(rec.ActivityEvents()[0].Payload))
+			assert.JSONEq(t, `{"user_id":"`+teamTestUserID+`"}`, string(rec.Event(audit.ActionTeamMemberRemove).Details))
 		})
 	}
 }

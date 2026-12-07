@@ -1,6 +1,7 @@
 package email
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -9,10 +10,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 func TestNewService(t *testing.T) {
@@ -445,6 +449,100 @@ func TestGetSuppressionByID(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, test.result, got)
+		})
+	}
+}
+
+func TestDeleteSuppression(t *testing.T) {
+	suppressionID := "0193a1b2-0000-7000-8000-000000000351"
+
+	type testCase struct {
+		name            string
+		result          *models.EmailSuppression
+		deleteErr       error
+		expectErrorCode errors.CodeType
+		withCaller      bool
+		isAdmin         bool
+	}
+
+	tests := []testCase{
+		{
+			name:            "no caller returns unauthorized",
+			expectErrorCode: errors.EUnauthorized,
+		},
+		{
+			name:            "non-admin caller is forbidden",
+			withCaller:      true,
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:            "suppression not found",
+			withCaller:      true,
+			isAdmin:         true,
+			expectErrorCode: errors.ENotFound,
+		},
+		{
+			name:            "a failed delete records nothing",
+			withCaller:      true,
+			isAdmin:         true,
+			result:          &models.EmailSuppression{Metadata: models.ResourceMetadata{ID: suppressionID}, Address: "jane@example.invalid"},
+			deleteErr:       errors.New("boom", errors.WithErrorCode(errors.EInternal)),
+			expectErrorCode: errors.EInternal,
+		},
+		{
+			name:       "admin deletes the suppression",
+			withCaller: true,
+			isAdmin:    true,
+			result:     &models.EmailSuppression{Metadata: models.ResourceMetadata{ID: suppressionID}, Address: "jane@example.invalid"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+
+			mockSuppressions := db.NewMockEmailSuppressions(t)
+			mockTransactions := db.NewMockTransactions(t)
+			mockCaller := auth.NewMockCaller(t)
+
+			if test.withCaller {
+				ctx = auth.WithCaller(ctx, mockCaller)
+				mockCaller.On("IsAdminModeActivated", mock.Anything).Return(test.isAdmin)
+
+				if test.isAdmin {
+					mockSuppressions.On("GetSuppressionByID", mock.Anything, suppressionID).Return(test.result, nil)
+				}
+
+				if test.result != nil {
+					mockTransactions.On("BeginTx", mock.Anything).Return(func(ctx context.Context) (context.Context, error) {
+						return auth.WithCaller(ctx, &auth.SystemCaller{}), nil
+					})
+					mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+					mockSuppressions.On("DeleteSuppression", mock.Anything, test.result).Return(test.deleteErr)
+					if test.deleteErr == nil {
+						mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+					}
+				}
+			}
+
+			dbClient := &db.Client{EmailSuppressions: mockSuppressions, Transactions: mockTransactions}
+			rec := audittest.Stub(t, dbClient)
+			testLogger, _ := logger.NewForTest()
+			service := &service{logger: testLogger, dbClient: dbClient}
+
+			err := service.DeleteSuppression(ctx, &DeleteSuppressionInput{ID: suppressionID})
+			if test.expectErrorCode != "" {
+				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, []audit.Action{audit.ActionEmailSuppressionDelete}, rec.Actions())
+			event := rec.Event(audit.ActionEmailSuppressionDelete)
+			// The suppression is named by ID only; its address is personal data.
+			assert.Equal(t, []audit.Target{{Type: trn.TypeEmailSuppression, ID: suppressionID}}, event.Targets)
+			assert.JSONEq(t, `{}`, string(event.Details))
 		})
 	}
 }

@@ -243,7 +243,7 @@ function GroupDetailsIndex(props: GroupDetailsIndexProps) {
                             marginBottom: 3,
                             alignItems: "center"
                         }}>
-                        <NamespaceAvatar name={data.name} type="group" size="lg" sx={{ marginRight: 2 }} />
+                        <NamespaceAvatar name={data.name} size="lg" sx={{ marginRight: 2 }} />
                         <Stack>
                             <Typography noWrap variant="h5" sx={{ maxWidth: 400, fontWeight: "bold" }}>{data.name}</Typography>
                             <Typography color="textSecondary" variant="subtitle2">{data.description}</Typography>

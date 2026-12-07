@@ -2,7 +2,6 @@ import MiddleDot from '@/common/MiddleDot';
 import {
     Box, alpha, Chip, Link,
     ListItem,
-    ListItemSecondaryAction,
     ListItemText,
     Stack,
     Tooltip, useTheme
@@ -55,8 +54,10 @@ function HomeRunListItem({ fragmentRef, last }: Props) {
     }, [data.workspace.fullPath]);
 
     return (
+        // The avatar goes in secondaryAction, which reserves its space, so a long path wraps before it.
         <ListItem
             divider={!last}
+            secondaryAction={<ActorDisplay fragmentRef={data.createdByActor} variant="avatar" size={20} />}
         >
             <ListItemText
                 primary={
@@ -109,9 +110,6 @@ function HomeRunListItem({ fragmentRef, last }: Props) {
             {data.isDestroy && (
                 <Chip size="small" label="Destroy" sx={{ position: 'absolute', top: 12, right: 16, color: 'runStatus.destroy' }} />
             )}
-            <ListItemSecondaryAction>
-                <ActorDisplay fragmentRef={data.createdByActor} variant="avatar" size={20} />
-            </ListItemSecondaryAction>
         </ListItem>
     );
 }

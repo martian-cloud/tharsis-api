@@ -15,6 +15,8 @@ import (
 	mock "github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -645,6 +647,37 @@ func TestCreateProviderVersionMirror(t *testing.T) {
 			},
 			expectCreated:         sampleCreatedMirror,
 			limit:                 5,
+			injectMirrorsPerGroup: 5,
+		},
+		{
+			name: "provider version mirror limit exceeded",
+			input: &CreateProviderVersionMirrorInput{
+				RegistryHostname:  registryHostname,
+				RegistryNamespace: registryNamespace,
+				Type:              providerType,
+				SemanticVersion:   semanticVersion,
+				GroupPath:         namespace,
+			},
+			listVersions: []provider.VersionInfo{
+				{
+					Version: semanticVersion,
+					Platforms: []provider.Platform{
+						{OS: "windows", Arch: "amd64"},
+					},
+				},
+			},
+			packageInfo: &provider.PackageInfo{
+				SHASumsURL:          "https://registry.terraform.io/v1/providers/checksums",
+				SHASumsSignatureURL: "https://registry.terraform.io/v1/providers/signatures",
+				GPGASCIIArmors:      []string{hashicorpGPGKey},
+			},
+			checksums: sampleCreatedMirror.Digests,
+			group: &models.Group{
+				Metadata: models.ResourceMetadata{ID: groupID},
+				FullPath: namespace,
+			},
+			expectCreated:         sampleCreatedMirror,
+			limit:                 5,
 			injectMirrorsPerGroup: 6,
 			expectErrorCode:       errors.EInvalid,
 		},
@@ -743,10 +776,16 @@ func TestCreateProviderVersionMirror(t *testing.T) {
 			if test.expectCreated != nil {
 				mockCaller.On("GetActor").Return(mockCallerActor().WithSubject(mockSubject))
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+				// The audit write runs on the transaction's context, so it carries a caller it can record.
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, providerMirrorTestUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 
-				mockVersionMirrors.On("CreateVersionMirror", mock.Anything, test.expectCreated).Return(test.expectCreated, nil)
+				mockVersionMirrors.On("CreateVersionMirror", mock.Anything, test.expectCreated).Return(
+					func(_ context.Context, toCreate *models.TerraformProviderVersionMirror) (*models.TerraformProviderVersionMirror, error) {
+						created := *toCreate
+						created.Metadata.ID = providerMirrorTestVersionMirrorID
+						return &created, nil
+					})
 				mockVersionMirrors.On("GetVersionMirrors", mock.Anything, &db.GetProviderVersionMirrorsInput{
 					Filter: &db.TerraformProviderVersionMirrorFilter{
 						GroupID: &groupID,
@@ -769,6 +808,7 @@ func TestCreateProviderVersionMirror(t *testing.T) {
 				Transactions:                    mockTransactions,
 				TerraformProviderVersionMirrors: mockVersionMirrors,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			mockResolver := provider.NewMockRegistryProtocol(t)
 			if test.listVersions != nil {
@@ -794,6 +834,7 @@ func TestCreateProviderVersionMirror(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -801,14 +842,34 @@ func TestCreateProviderVersionMirror(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			assert.Equal(t, test.expectCreated, created)
+			expectCreated := *test.expectCreated
+			expectCreated.Metadata.ID = providerMirrorTestVersionMirrorID
+			assert.Equal(t, &expectCreated, created)
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformProviderVersionMirrorCreate}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformProviderVersionMirrorCreate)
+			assert.Equal(t, []audit.Target{{
+				Type:      trn.TypeTerraformProviderVersionMirror,
+				ID:        providerMirrorTestVersionMirrorID,
+				Name:      "hashicorp/aws/5.2.0",
+				GroupPath: namespace,
+			}}, event.Targets)
+			assert.JSONEq(t, `{"registry_hostname":"registry.terraform.io","registry_namespace":"hashicorp","type":"aws","version":"5.2.0"}`,
+				string(event.Details))
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionCreate, activityEvents[0].Action)
+			assert.Equal(t, models.TargetTerraformProviderVersionMirror, activityEvents[0].TargetType)
+			assert.Equal(t, providerMirrorTestVersionMirrorID, activityEvents[0].TargetID)
+			assert.Equal(t, &namespace, activityEvents[0].NamespacePath)
 		})
 	}
 }
 
 func TestDeleteProviderVersionMirror(t *testing.T) {
-	versionMirrorID := "version-mirror-id"
-	groupID := "group-1"
+	versionMirrorID := providerMirrorTestVersionMirrorID
+	groupID := "0193a1b2-0000-7000-8000-000000000002"
 	namespace := "some/group"
 
 	sampleGroup := &models.Group{
@@ -886,7 +947,8 @@ func TestDeleteProviderVersionMirror(t *testing.T) {
 			if test.expectErrorCode == "" {
 				mockCaller.On("GetSubject").Return("testSubject").Maybe()
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				// The audit write runs on the transaction's context, so it carries a caller it can record.
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, providerMirrorTestUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -901,6 +963,7 @@ func TestDeleteProviderVersionMirror(t *testing.T) {
 				TerraformProviderVersionMirrors:  mockVersionMirrors,
 				TerraformProviderPlatformMirrors: mockPlatformMirrors,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := &service{logger: logger, dbClient: dbClient}
@@ -909,12 +972,25 @@ func TestDeleteProviderVersionMirror(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformProviderVersionMirrorDelete}, rec.Actions())
+			assert.Equal(t, namespace, rec.Event(audit.ActionTerraformProviderVersionMirrorDelete).NamespacePathSnapshot)
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionDeleteChildResource, activityEvents[0].Action)
+			assert.Equal(t, models.TargetGroup, activityEvents[0].TargetType)
+			assert.Equal(t, groupID, activityEvents[0].TargetID)
+			assert.Equal(t, &namespace, activityEvents[0].NamespacePath)
+			assert.JSONEq(t, `{"name":"hashicorp/aws/1.0.0","id":"`+versionMirrorID+`","type":"TERRAFORM_PROVIDER_VERSION_MIRROR"}`,
+				string(activityEvents[0].Payload))
 		})
 	}
 }
@@ -1187,10 +1263,12 @@ func TestGetProviderPlatformMirrors(t *testing.T) {
 }
 
 func TestDeleteProviderPlatformMirror(t *testing.T) {
-	versionMirrorID := "version-mirror-id"
-	groupID := "group-1"
+	versionMirrorID := providerMirrorTestVersionMirrorID
+	groupID := "0193a1b2-0000-7000-8000-000000000002"
+	platformMirrorID := "0193a1b2-0000-7000-8000-000000000003"
 
 	samplePlatformMirror := &models.TerraformProviderPlatformMirror{
+		Metadata:        models.ResourceMetadata{ID: platformMirrorID},
 		VersionMirrorID: versionMirrorID,
 		OS:              "windows",
 		Architecture:    "amd64",
@@ -1226,20 +1304,32 @@ func TestDeleteProviderPlatformMirror(t *testing.T) {
 
 			mockVersionMirrors.On("GetVersionMirrorByID", mock.Anything, versionMirrorID).
 				Return(&models.TerraformProviderVersionMirror{
-					Metadata: models.ResourceMetadata{ID: versionMirrorID},
-					GroupID:  groupID,
+					Metadata: models.ResourceMetadata{
+						ID:  versionMirrorID,
+						TRN: trn.TypeTerraformProviderVersionMirror.Build("root-group/registry.terraform.io/hashicorp/aws/1.0.0"),
+					},
+					GroupID: groupID,
 				}, nil)
+
+			mockTransactions := db.NewMockTransactions(t)
 
 			if test.expectErrorCode == "" {
 				mockCaller.On("GetSubject").Return("testSubject").Maybe()
+
+				// The audit write runs on the transaction's context, so it carries a caller it can record.
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, providerMirrorTestUserCaller()), nil)
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
 				mockPlatformMirrors.On("DeletePlatformMirror", mock.Anything, samplePlatformMirror).Return(nil)
 			}
 
 			dbClient := &db.Client{
+				Transactions:                     mockTransactions,
 				TerraformProviderVersionMirrors:  mockVersionMirrors,
 				TerraformProviderPlatformMirrors: mockPlatformMirrors,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := &service{logger: logger, dbClient: dbClient}
@@ -1248,12 +1338,23 @@ func TestDeleteProviderPlatformMirror(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformProviderPlatformMirrorDelete}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformProviderPlatformMirrorDelete)
+			assert.Equal(t, "root-group", event.NamespacePathSnapshot)
+			assert.Equal(t, []audit.Target{
+				{Type: trn.TypeTerraformProviderPlatformMirror, ID: platformMirrorID, GroupPath: "root-group"},
+				{Type: trn.TypeTerraformProviderVersionMirror, ID: versionMirrorID, Name: "///", GroupPath: "root-group"},
+			}, event.Targets)
+			assert.JSONEq(t, `{"os":"windows","arch":"amd64"}`, string(event.Details))
+			assert.Empty(t, rec.ActivityEvents())
 		})
 	}
 }
@@ -1261,7 +1362,9 @@ func TestDeleteProviderPlatformMirror(t *testing.T) {
 func TestUploadInstallationPackage(t *testing.T) {
 	validPackageData := "package-data"
 	validPackageChecksum := "5f0ba01fa9b567c766a6f60c1ea51c691cbf04fa4939a118e6cde5c475319311" // Sum of above string.
-	versionMirrorID := "version-mirror-1"
+	// Audit event targets must be record IDs.
+	versionMirrorID := providerMirrorTestVersionMirrorID
+	platformMirrorID := "0193a1b2-0000-7000-8000-000000000003"
 	groupID := "group-1"
 
 	type testCase struct {
@@ -1283,10 +1386,15 @@ func TestUploadInstallationPackage(t *testing.T) {
 				Architecture:    "amd64",
 			},
 			versionMirror: &models.TerraformProviderVersionMirror{
-				Metadata:        models.ResourceMetadata{ID: versionMirrorID},
-				Type:            "null",
-				SemanticVersion: "0.1.0",
-				GroupID:         groupID,
+				Metadata: models.ResourceMetadata{
+					ID:  versionMirrorID,
+					TRN: trn.TypeTerraformProviderVersionMirror.Build("root-group/registry.terraform.io/hashicorp/null/0.1.0"),
+				},
+				RegistryHostname:  "registry.terraform.io",
+				RegistryNamespace: "hashicorp",
+				Type:              "null",
+				SemanticVersion:   "0.1.0",
+				GroupID:           groupID,
 				Digests: provider.Checksums{
 					provider.GetPackageName(
 						"null",
@@ -1349,10 +1457,15 @@ func TestUploadInstallationPackage(t *testing.T) {
 				Architecture:    "amd64",
 			},
 			versionMirror: &models.TerraformProviderVersionMirror{
-				Metadata:        models.ResourceMetadata{ID: versionMirrorID},
-				Type:            "null",
-				SemanticVersion: "0.1.0",
-				GroupID:         groupID,
+				Metadata: models.ResourceMetadata{
+					ID:  versionMirrorID,
+					TRN: trn.TypeTerraformProviderVersionMirror.Build("root-group/registry.terraform.io/hashicorp/null/0.1.0"),
+				},
+				RegistryHostname:  "registry.terraform.io",
+				RegistryNamespace: "hashicorp",
+				Type:              "null",
+				SemanticVersion:   "0.1.0",
+				GroupID:           groupID,
 				Digests: provider.Checksums{
 					provider.GetPackageName(
 						"null",
@@ -1410,7 +1523,7 @@ func TestUploadInstallationPackage(t *testing.T) {
 			if test.expectErrorCode == "" {
 				// The store sets *key and returns a retain func; the service uses the key for the DB record.
 				const fakeKey = "provider-mirror/providers/some-uuid.zip"
-				mockObjectStoreRefs.On("LinkRef", mock.Anything, fakeKey, db.ObjectStoreRefOwnerProviderMirrorPlatform, "platform-mirror-id").
+				mockObjectStoreRefs.On("LinkRef", mock.Anything, fakeKey, db.ObjectStoreRefOwnerProviderMirrorPlatform, platformMirrorID).
 					Return(nil)
 				retainFn := db.RetainObjectRefFunc(func(ctx context.Context, ownerID string) error {
 					return mockObjectStoreRefs.LinkRef(ctx, fakeKey, db.ObjectStoreRefOwnerProviderMirrorPlatform, ownerID)
@@ -1418,7 +1531,7 @@ func TestUploadInstallationPackage(t *testing.T) {
 				mockStore.On("UploadProviderPlatformPackage", mock.Anything, mock.Anything).
 					Return(retainFn, fakeKey, nil)
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, providerMirrorTestUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 
 				// The DB assigns the ID; the service sets ObjectStoreKey to the key the store wrote.
@@ -1428,7 +1541,7 @@ func TestUploadInstallationPackage(t *testing.T) {
 						m.Architecture == test.input.Architecture &&
 						m.ObjectStoreKey == fakeKey
 				})).Return(&models.TerraformProviderPlatformMirror{
-					Metadata:        models.ResourceMetadata{ID: "platform-mirror-id"},
+					Metadata:        models.ResourceMetadata{ID: platformMirrorID},
 					VersionMirrorID: versionMirrorID,
 					OS:              test.input.OS,
 					Architecture:    test.input.Architecture,
@@ -1442,6 +1555,7 @@ func TestUploadInstallationPackage(t *testing.T) {
 				TerraformProviderVersionMirrors:  mockVersionMirrors,
 				TerraformProviderPlatformMirrors: mockPlatformMirrors,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := &service{logger: logger, dbClient: dbClient, mirrorStore: mockStore}
@@ -1450,12 +1564,24 @@ func TestUploadInstallationPackage(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
+			require.Equal(t, []audit.Action{audit.ActionTerraformProviderPlatformMirrorCreate}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformProviderPlatformMirrorCreate)
+			assert.Equal(t, []audit.Target{
+				{Type: trn.TypeTerraformProviderPlatformMirror, ID: platformMirrorID, GroupPath: "root-group"},
+				{
+					Type:      trn.TypeTerraformProviderVersionMirror,
+					ID:        versionMirrorID,
+					Name:      "hashicorp/null/0.1.0",
+					GroupPath: "root-group",
+				},
+			}, event.Targets)
+			assert.JSONEq(t, `{"os":"windows","arch":"amd64"}`, string(event.Details))
+			assert.Empty(t, rec.ActivityEvents())
 		})
 	}
 }
@@ -1806,6 +1932,17 @@ func parseChecksumString(t *testing.T, checksum string) []byte {
 	require.Nil(t, err)
 
 	return parsed
+}
+
+// providerMirrorTestVersionMirrorID is the version mirror ID the tests' audit events target.
+const providerMirrorTestVersionMirrorID = "0193a1b2-0000-7000-8000-000000000001"
+
+// providerMirrorTestUserCaller returns a concrete user caller, which the audit write can record.
+func providerMirrorTestUserCaller() *auth.UserCaller {
+	return auth.NewUserCaller(&models.User{
+		Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000ff"},
+		Username: "user1",
+	}, nil, nil, nil, nil)
 }
 
 // mockCallerActor returns a valid user actor for mock caller GetActor stubs.
