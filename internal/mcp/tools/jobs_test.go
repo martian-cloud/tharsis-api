@@ -82,7 +82,7 @@ func TestGetJobHandler(t *testing.T) {
 			mockJobService.On("GetJobByID", mock.Anything, gid.FromGlobalID(jobID)).Return(tt.jobModel, tt.returnErr)
 
 			catalog := &services.Catalog{JobService: mockJobService}
-			catalog.Init()
+			catalog.Init(nil)
 
 			_, handler := GetJob(&ToolContext{servicesCatalog: catalog})
 			_, output, err := handler(context.Background(), nil, getJobInput{ID: jobID})
@@ -123,7 +123,7 @@ func TestGetJobLogsHandler(t *testing.T) {
 				mockJobService.On("ReadLogs", mock.Anything, gid.FromGlobalID(jobID), 0, defaultLogLimit+1).Return(io.NopCloser(strings.NewReader(logs)), nil)
 
 				catalog := &services.Catalog{JobService: mockJobService}
-				catalog.Init()
+				catalog.Init(nil)
 				return catalog
 			},
 			validate: func(t *testing.T, output getJobLogsOutput) {
@@ -141,7 +141,7 @@ func TestGetJobLogsHandler(t *testing.T) {
 				mockJobService.On("GetJobByID", mock.Anything, gid.FromGlobalID(jobID)).Return(nil, errors.New("not found"))
 
 				catalog := &services.Catalog{JobService: mockJobService}
-				catalog.Init()
+				catalog.Init(nil)
 				return catalog
 			},
 			expectError: true,
@@ -157,7 +157,7 @@ func TestGetJobLogsHandler(t *testing.T) {
 				mockJobService.On("ReadLogs", mock.Anything, gid.FromGlobalID(jobID), 100, 1001).Return(io.NopCloser(strings.NewReader(logs)), nil)
 
 				catalog := &services.Catalog{JobService: mockJobService}
-				catalog.Init()
+				catalog.Init(nil)
 				return catalog
 			},
 			validate: func(t *testing.T, output getJobLogsOutput) {
@@ -174,7 +174,7 @@ func TestGetJobLogsHandler(t *testing.T) {
 				}, nil)
 
 				catalog := &services.Catalog{JobService: mockJobService}
-				catalog.Init()
+				catalog.Init(nil)
 				return catalog
 			},
 			expectError: true,
@@ -190,7 +190,7 @@ func TestGetJobLogsHandler(t *testing.T) {
 				mockJobService.On("ReadLogs", mock.Anything, gid.FromGlobalID(jobID), 0, 11).Return(io.NopCloser(strings.NewReader("01234567890")), nil)
 
 				catalog := &services.Catalog{JobService: mockJobService}
-				catalog.Init()
+				catalog.Init(nil)
 				return catalog
 			},
 			validate: func(t *testing.T, output getJobLogsOutput) {

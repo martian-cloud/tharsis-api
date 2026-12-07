@@ -159,7 +159,7 @@ func TestGetOutputVisibility(t *testing.T) {
 	childGroup := &models.Group{FullPath: "root/child", ParentID: "root-id", Metadata: models.ResourceMetadata{ID: "child-id"}}
 
 	t.Run("returns value from namespace when set", func(t *testing.T) {
-		v := models.OutputVisibilityBlockAccess
+		v := models.OutputVisibilityDirectGroupOnly
 		group := &models.Group{
 			FullPath:         "root/child",
 			OutputVisibility: &v,
@@ -171,7 +171,7 @@ func TestGetOutputVisibility(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, result.Inherited)
 		assert.Equal(t, "root/child", result.NamespacePath)
-		assert.Equal(t, models.OutputVisibilityBlockAccess, result.Value)
+		assert.Equal(t, models.OutputVisibilityDirectGroupOnly, result.Value)
 	})
 
 	t.Run("returns default for root group without setting", func(t *testing.T) {

@@ -637,11 +637,6 @@ enum AuditEventServiceAccountLoginMethod {
   OIDC_FEDERATED
 }
 
-type AuditEventUserAuditPIIEraseDetails {
-  erasureRef: String
-  keyId: String
-}
-
 type AuditEventTarget {
   groupPath: String
   name: String
@@ -691,6 +686,11 @@ enum AuditEventTargetType {
   WORKSPACE
   WORKSPACE_ROLE_BINDING
   WORKSPACE_VCS_PROVIDER_LINK
+}
+
+type AuditEventUserAuditPIIEraseDetails {
+  erasureRef: String
+  keyId: String
 }
 
 type AuditEventVerification {
@@ -2661,7 +2661,6 @@ input NamespaceOutputVisibilityInput {
 }
 
 enum NamespaceOutputVisibilityLevel {
-  block_access
   direct_group_and_subgroups
   direct_group_only
   global

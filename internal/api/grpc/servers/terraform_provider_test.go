@@ -42,7 +42,7 @@ func emptyPageInfo() *pagination.PageInfo {
 func TestTerraformProviderServer_GetTerraformProviderVersionsFilters(t *testing.T) {
 	svc := &providerListStub{}
 	catalog := &services.Catalog{TerraformProviderRegistryService: svc}
-	catalog.Init()
+	catalog.Init(nil)
 	ctx := auth.WithCaller(context.Background(), &auth.SystemCaller{})
 
 	_, err := NewTerraformProviderServer(catalog).GetTerraformProviderVersions(ctx, &pb.GetTerraformProviderVersionsRequest{
@@ -60,7 +60,7 @@ func TestTerraformProviderServer_GetTerraformProviderVersionsFilters(t *testing.
 func TestTerraformProviderServer_GetTerraformProviderPlatformsFilters(t *testing.T) {
 	svc := &providerListStub{}
 	catalog := &services.Catalog{TerraformProviderRegistryService: svc}
-	catalog.Init()
+	catalog.Init(nil)
 	ctx := auth.WithCaller(context.Background(), &auth.SystemCaller{})
 
 	_, err := NewTerraformProviderServer(catalog).GetTerraformProviderPlatforms(ctx, &pb.GetTerraformProviderPlatformsRequest{

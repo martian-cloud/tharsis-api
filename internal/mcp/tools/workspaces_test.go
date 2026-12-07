@@ -81,7 +81,7 @@ func TestGetWorkspaceHandler(t *testing.T) {
 			mockWorkspaceService.On("GetWorkspaceByID", mock.Anything, gid.FromGlobalID(workspaceID)).Return(tt.workspaceModel, tt.returnErr)
 
 			catalog := &services.Catalog{WorkspaceService: mockWorkspaceService}
-			catalog.Init()
+			catalog.Init(nil)
 
 			_, handler := GetWorkspace(&ToolContext{servicesCatalog: catalog})
 			_, output, err := handler(context.Background(), nil, getWorkspaceInput{ID: workspaceID})

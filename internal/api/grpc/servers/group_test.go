@@ -82,7 +82,7 @@ func TestGroupServer_UpdateGroupNamespaceSettings(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			svc := &groupUpdateStub{}
 			catalog := &services.Catalog{GroupService: svc}
-			catalog.Init()
+			catalog.Init(nil)
 
 			test.req.Id = gid.ToGlobalID(types.GroupModelType, testGroupID)
 			ctx := auth.WithCaller(context.Background(), &auth.SystemCaller{})

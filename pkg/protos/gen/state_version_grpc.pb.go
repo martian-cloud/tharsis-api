@@ -19,12 +19,13 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	StateVersions_GetStateVersionByID_FullMethodName       = "/martiancloud.tharsis.api.state_version.StateVersions/GetStateVersionByID"
-	StateVersions_GetRunStateVersion_FullMethodName        = "/martiancloud.tharsis.api.state_version.StateVersions/GetRunStateVersion"
-	StateVersions_GetStateVersions_FullMethodName          = "/martiancloud.tharsis.api.state_version.StateVersions/GetStateVersions"
-	StateVersions_CreateStateVersion_FullMethodName        = "/martiancloud.tharsis.api.state_version.StateVersions/CreateStateVersion"
-	StateVersions_GetStateVersionOutputByID_FullMethodName = "/martiancloud.tharsis.api.state_version.StateVersions/GetStateVersionOutputByID"
-	StateVersions_GetStateVersionOutputs_FullMethodName    = "/martiancloud.tharsis.api.state_version.StateVersions/GetStateVersionOutputs"
+	StateVersions_GetStateVersionByID_FullMethodName        = "/martiancloud.tharsis.api.state_version.StateVersions/GetStateVersionByID"
+	StateVersions_GetRunStateVersion_FullMethodName         = "/martiancloud.tharsis.api.state_version.StateVersions/GetRunStateVersion"
+	StateVersions_GetCurrentWorkspaceOutputs_FullMethodName = "/martiancloud.tharsis.api.state_version.StateVersions/GetCurrentWorkspaceOutputs"
+	StateVersions_GetStateVersions_FullMethodName           = "/martiancloud.tharsis.api.state_version.StateVersions/GetStateVersions"
+	StateVersions_CreateStateVersion_FullMethodName         = "/martiancloud.tharsis.api.state_version.StateVersions/CreateStateVersion"
+	StateVersions_GetStateVersionOutputByID_FullMethodName  = "/martiancloud.tharsis.api.state_version.StateVersions/GetStateVersionOutputByID"
+	StateVersions_GetStateVersionOutputs_FullMethodName     = "/martiancloud.tharsis.api.state_version.StateVersions/GetStateVersionOutputs"
 )
 
 // StateVersionsClient is the client API for StateVersions service.
@@ -38,6 +39,9 @@ type StateVersionsClient interface {
 	// GetRunStateVersion returns the StateVersion a Run's apply created. Returns NOT_FOUND when the run
 	// wrote no state, which is not an error condition for callers that only need it when it exists.
 	GetRunStateVersion(ctx context.Context, in *GetRunStateVersionRequest, opts ...grpc.CallOption) (*StateVersion, error)
+	// GetCurrentWorkspaceOutputs returns the outputs of a workspace's current StateVersion, with no outputs if
+	// the workspace has no state. Returns NOT_FOUND if the workspace doesn't exist or the caller can't read its outputs.
+	GetCurrentWorkspaceOutputs(ctx context.Context, in *GetCurrentWorkspaceOutputsRequest, opts ...grpc.CallOption) (*GetCurrentWorkspaceOutputsResponse, error)
 	// GetStateVersions returns a paginated list of StateVersions for a workspace.
 	GetStateVersions(ctx context.Context, in *GetStateVersionsRequest, opts ...grpc.CallOption) (*GetStateVersionsResponse, error)
 	// CreateStateVersion creates a new StateVersion.
@@ -70,6 +74,16 @@ func (c *stateVersionsClient) GetRunStateVersion(ctx context.Context, in *GetRun
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(StateVersion)
 	err := c.cc.Invoke(ctx, StateVersions_GetRunStateVersion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *stateVersionsClient) GetCurrentWorkspaceOutputs(ctx context.Context, in *GetCurrentWorkspaceOutputsRequest, opts ...grpc.CallOption) (*GetCurrentWorkspaceOutputsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetCurrentWorkspaceOutputsResponse)
+	err := c.cc.Invoke(ctx, StateVersions_GetCurrentWorkspaceOutputs_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +141,9 @@ type StateVersionsServer interface {
 	// GetRunStateVersion returns the StateVersion a Run's apply created. Returns NOT_FOUND when the run
 	// wrote no state, which is not an error condition for callers that only need it when it exists.
 	GetRunStateVersion(context.Context, *GetRunStateVersionRequest) (*StateVersion, error)
+	// GetCurrentWorkspaceOutputs returns the outputs of a workspace's current StateVersion, with no outputs if
+	// the workspace has no state. Returns NOT_FOUND if the workspace doesn't exist or the caller can't read its outputs.
+	GetCurrentWorkspaceOutputs(context.Context, *GetCurrentWorkspaceOutputsRequest) (*GetCurrentWorkspaceOutputsResponse, error)
 	// GetStateVersions returns a paginated list of StateVersions for a workspace.
 	GetStateVersions(context.Context, *GetStateVersionsRequest) (*GetStateVersionsResponse, error)
 	// CreateStateVersion creates a new StateVersion.
@@ -150,6 +167,9 @@ func (UnimplementedStateVersionsServer) GetStateVersionByID(context.Context, *Ge
 }
 func (UnimplementedStateVersionsServer) GetRunStateVersion(context.Context, *GetRunStateVersionRequest) (*StateVersion, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRunStateVersion not implemented")
+}
+func (UnimplementedStateVersionsServer) GetCurrentWorkspaceOutputs(context.Context, *GetCurrentWorkspaceOutputsRequest) (*GetCurrentWorkspaceOutputsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetCurrentWorkspaceOutputs not implemented")
 }
 func (UnimplementedStateVersionsServer) GetStateVersions(context.Context, *GetStateVersionsRequest) (*GetStateVersionsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetStateVersions not implemented")
@@ -216,6 +236,24 @@ func _StateVersions_GetRunStateVersion_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(StateVersionsServer).GetRunStateVersion(ctx, req.(*GetRunStateVersionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StateVersions_GetCurrentWorkspaceOutputs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetCurrentWorkspaceOutputsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StateVersionsServer).GetCurrentWorkspaceOutputs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StateVersions_GetCurrentWorkspaceOutputs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StateVersionsServer).GetCurrentWorkspaceOutputs(ctx, req.(*GetCurrentWorkspaceOutputsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -306,6 +344,10 @@ var StateVersions_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetRunStateVersion",
 			Handler:    _StateVersions_GetRunStateVersion_Handler,
+		},
+		{
+			MethodName: "GetCurrentWorkspaceOutputs",
+			Handler:    _StateVersions_GetCurrentWorkspaceOutputs_Handler,
 		},
 		{
 			MethodName: "GetStateVersions",

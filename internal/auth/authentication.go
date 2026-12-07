@@ -14,7 +14,6 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/namespace"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 )
 
@@ -61,18 +60,16 @@ func NewAuthenticator(
 	jwtKeyManager sign.JWTKeyManager,
 	dbClient *db.Client,
 	maintenanceMonitor maintenance.Monitor,
-	inheritedSettingResolver namespace.InheritedSettingResolver,
 	issuerURL string,
 ) Authenticator {
 	return newAuthenticator(
 		&apiKeyAuthenticator{dbClient: dbClient, maintenanceMonitor: maintenanceMonitor},
 		[]tokenAuthenticator{
 			&tharsisIDPTokenAuthenticator{
-				issuerURL:                issuerURL,
-				jwtKeyManager:            jwtKeyManager,
-				dbClient:                 dbClient,
-				maintenanceMonitor:       maintenanceMonitor,
-				inheritedSettingResolver: inheritedSettingResolver,
+				issuerURL:          issuerURL,
+				jwtKeyManager:      jwtKeyManager,
+				dbClient:           dbClient,
+				maintenanceMonitor: maintenanceMonitor,
 			},
 			userAuth,
 			federatedRegistryAuth,
@@ -120,11 +117,10 @@ func (a *authenticator) Authenticate(ctx context.Context, tokenString string, us
 }
 
 type tharsisIDPTokenAuthenticator struct {
-	issuerURL                string
-	jwtKeyManager            sign.JWTKeyManager
-	dbClient                 *db.Client
-	maintenanceMonitor       maintenance.Monitor
-	inheritedSettingResolver namespace.InheritedSettingResolver
+	issuerURL          string
+	jwtKeyManager      sign.JWTKeyManager
+	dbClient           *db.Client
+	maintenanceMonitor maintenance.Monitor
 }
 
 func (t *tharsisIDPTokenAuthenticator) Use(token jwt.Token) bool {
@@ -210,7 +206,6 @@ func (t *tharsisIDPTokenAuthenticator) Authenticate(ctx context.Context, tokenSt
 			runID,
 			workspaceID,
 			t.dbClient,
-			t.inheritedSettingResolver,
 			useCache,
 		), nil
 	case VCSWorkspaceLinkTokenType:

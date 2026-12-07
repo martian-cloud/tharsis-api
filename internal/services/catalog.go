@@ -4,6 +4,8 @@ package services
 import (
 	"context"
 
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
@@ -88,25 +90,22 @@ type Catalog struct {
 	VCSService                       vcs.Service
 	VersionService                   version.Service
 	WorkspaceService                 workspace.Service
+	dbClient                         *db.Client
 	gidFetchers                      map[string]modelFetcherFunc
 	trnFetchers                      map[trn.Type]modelFetcherFunc
 }
 
 // FetchModel retrieves a resource model by its Global ID (GID) or Tharsis Resource Name (TRN)
-// It automatically detects the identifier type and uses the appropriate fetcher
+// A TRN is first resolved to an ID in the DB, so both forms end in the service's GetXByID
+// and get the same permission check.
 func (c *Catalog) FetchModel(ctx context.Context, value string) (models.Model, error) {
 	if trn.IsTRN(value) {
-		parsed, err := trn.ParseAny(value)
+		model, err := c.lookupModelByTRN(ctx, value)
 		if err != nil {
-			return nil, errors.Wrap(err, "invalid TRN format", errors.WithErrorCode(errors.EInvalid))
+			return nil, err
 		}
 
-		fetchByTRN, ok := c.getModelFetcherByTRNType(parsed.Type())
-		if !ok {
-			return nil, errors.New("unsupported resource type: TRN with model type '%s' cannot be resolved", parsed.Type(), errors.WithErrorCode(errors.EInvalid))
-		}
-
-		return fetchByTRN(ctx, value)
+		return c.gidFetchers[model.GetModelType().GIDCode()](ctx, model.GetID())
 	}
 
 	parsedGID, err := gid.ParseGlobalID(value)
@@ -123,24 +122,13 @@ func (c *Catalog) FetchModel(ctx context.Context, value string) (models.Model, e
 	return fetchByID(ctx, parsedGID.ID)
 }
 
-// FetchModelID extracts a model's unique identifier from either a GID or TRN
-// Returns the raw ID without fetching the entire model when possible
+// FetchModelID extracts a model's unique identifier from either a GID or TRN.
+// Like a GID, a TRN is not permission checked here; the service that receives the ID authorizes it.
 func (c *Catalog) FetchModelID(ctx context.Context, value string) (string, error) {
-	// If the value is a TRN, fetch it using the appropriate method
 	if trn.IsTRN(value) {
-		parsed, err := trn.ParseAny(value)
+		model, err := c.lookupModelByTRN(ctx, value)
 		if err != nil {
-			return "", errors.Wrap(err, "invalid TRN format", errors.WithErrorCode(errors.EInvalid))
-		}
-
-		fetchByTRN, ok := c.getModelFetcherByTRNType(parsed.Type())
-		if !ok {
-			return "", errors.New("unsupported resource type: TRN with model type '%s' has no registered handler", parsed.Type(), errors.WithErrorCode(errors.EInvalid))
-		}
-
-		model, err := fetchByTRN(ctx, value)
-		if err != nil {
-			return "", errors.Wrap(err, "failed to retrieve resource by TRN")
+			return "", err
 		}
 
 		return model.GetID(), nil
@@ -154,9 +142,12 @@ func (c *Catalog) FetchModelID(ctx context.Context, value string) (string, error
 	return parsedGID.ID, nil
 }
 
-// Init registers all service-specific model fetchers for both GID and TRN identifiers
+// Init registers all service-specific model fetchers for both GID and TRN identifiers.
+// The DB client is used to resolve TRNs to IDs.
 // Must be called after creating a Catalog instance to enable model resolution
-func (c *Catalog) Init() {
+func (c *Catalog) Init(dbClient *db.Client) {
+	c.dbClient = dbClient
+
 	// Add model fetchers
 	// Methods are sorted alphabetically by service name
 
@@ -166,7 +157,7 @@ func (c *Catalog) Init() {
 			return c.AnnouncementService.GetAnnouncementByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.AnnouncementService.GetAnnouncementByTRN(ctx, value)
+			return asModel(c.dbClient.Announcements.GetAnnouncementByTRN(ctx, value))
 		},
 	)
 
@@ -176,7 +167,7 @@ func (c *Catalog) Init() {
 			return c.AuditEventService.GetAuditEventByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.AuditEventService.GetAuditEventByTRN(ctx, value)
+			return asModel(c.dbClient.AuditEvents.GetAuditEventByTRN(ctx, value))
 		},
 	)
 
@@ -185,7 +176,7 @@ func (c *Catalog) Init() {
 			return c.AuditEventService.GetAuditLogByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.AuditEventService.GetAuditLogByTRN(ctx, value)
+			return asModel(c.dbClient.AuditLogs.GetAuditLogByTRN(ctx, value))
 		},
 	)
 
@@ -195,7 +186,7 @@ func (c *Catalog) Init() {
 			return c.EmailService.GetOutboxItemByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.EmailService.GetOutboxItemByTRN(ctx, value)
+			return asModel(c.dbClient.EmailOutboxItems.GetOutboxItemByTRN(ctx, value))
 		},
 	)
 	c.addModelFetchers(types.EmailRecipientModelType,
@@ -203,7 +194,7 @@ func (c *Catalog) Init() {
 			return c.EmailService.GetRecipientByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.EmailService.GetRecipientByTRN(ctx, value)
+			return asModel(c.dbClient.EmailRecipients.GetRecipientByTRN(ctx, value))
 		},
 	)
 	c.addModelFetchers(types.EmailSuppressionModelType,
@@ -211,7 +202,7 @@ func (c *Catalog) Init() {
 			return c.EmailService.GetSuppressionByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.EmailService.GetSuppressionByTRN(ctx, value)
+			return asModel(c.dbClient.EmailSuppressions.GetSuppressionByTRN(ctx, value))
 		},
 	)
 
@@ -221,7 +212,7 @@ func (c *Catalog) Init() {
 			return c.FederatedRegistryService.GetFederatedRegistryByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.FederatedRegistryService.GetFederatedRegistryByTRN(ctx, value)
+			return asModel(c.dbClient.FederatedRegistries.GetFederatedRegistryByTRN(ctx, value))
 		},
 	)
 
@@ -231,7 +222,7 @@ func (c *Catalog) Init() {
 			return c.GPGKeyService.GetGPGKeyByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.GPGKeyService.GetGPGKeyByTRN(ctx, value)
+			return asModel(c.dbClient.GPGKeys.GetGPGKeyByTRN(ctx, value))
 		},
 	)
 
@@ -241,7 +232,7 @@ func (c *Catalog) Init() {
 			return c.GroupService.GetGroupByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.GroupService.GetGroupByTRN(ctx, value)
+			return asModel(c.dbClient.Groups.GetGroupByTRN(ctx, value))
 		},
 	)
 
@@ -250,7 +241,7 @@ func (c *Catalog) Init() {
 			return c.NamespaceMembershipService.GetNamespaceMembershipByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.NamespaceMembershipService.GetNamespaceMembershipByTRN(ctx, value)
+			return asModel(c.dbClient.NamespaceMemberships.GetNamespaceMembershipByTRN(ctx, value))
 		},
 	)
 
@@ -260,7 +251,7 @@ func (c *Catalog) Init() {
 			return c.JobService.GetJobByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.JobService.GetJobByTRN(ctx, value)
+			return asModel(c.dbClient.Jobs.GetJobByTRN(ctx, value))
 		},
 	)
 
@@ -270,7 +261,7 @@ func (c *Catalog) Init() {
 			return c.ManagedIdentityService.GetManagedIdentityByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.ManagedIdentityService.GetManagedIdentityByTRN(ctx, value)
+			return asModel(c.dbClient.ManagedIdentities.GetManagedIdentityByTRN(ctx, value))
 		},
 	)
 
@@ -279,7 +270,7 @@ func (c *Catalog) Init() {
 			return c.ManagedIdentityService.GetManagedIdentityAccessRuleByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.ManagedIdentityService.GetManagedIdentityAccessRuleByTRN(ctx, value)
+			return asModel(c.dbClient.ManagedIdentities.GetManagedIdentityAccessRuleByTRN(ctx, value))
 		},
 	)
 
@@ -289,7 +280,7 @@ func (c *Catalog) Init() {
 			return c.PolicyService.GetPolicyByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.PolicyService.GetPolicyByTRN(ctx, value)
+			return asModel(c.dbClient.Policies.GetPolicyByTRN(ctx, value))
 		},
 	)
 
@@ -299,7 +290,7 @@ func (c *Catalog) Init() {
 			return c.PackageService.GetPackageByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.PackageService.GetPackageByTRN(ctx, value)
+			return asModel(c.dbClient.Packages.GetPackageByTRN(ctx, value))
 		},
 	)
 
@@ -308,7 +299,7 @@ func (c *Catalog) Init() {
 			return c.PackageService.GetPackageVersionByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.PackageService.GetPackageVersionByTRN(ctx, value)
+			return asModel(c.dbClient.PackageVersions.GetPackageVersionByTRN(ctx, value))
 		},
 	)
 
@@ -318,7 +309,7 @@ func (c *Catalog) Init() {
 			return c.CleanupPolicyService.GetCleanupPolicyByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.CleanupPolicyService.GetCleanupPolicyByTRN(ctx, value)
+			return asModel(c.dbClient.CleanupPolicies.GetCleanupPolicyByTRN(ctx, value))
 		},
 	)
 
@@ -328,7 +319,7 @@ func (c *Catalog) Init() {
 			return c.RoleService.GetRoleByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.RoleService.GetRoleByTRN(ctx, value)
+			return asModel(c.dbClient.Roles.GetRoleByTRN(ctx, value))
 		},
 	)
 
@@ -337,7 +328,7 @@ func (c *Catalog) Init() {
 			return c.RunService.GetRunByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.RunService.GetRunByTRN(ctx, value)
+			return asModel(c.dbClient.Runs.GetRunByTRN(ctx, value))
 		},
 	)
 
@@ -347,7 +338,7 @@ func (c *Catalog) Init() {
 			return c.RunService.GetRunGateByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.RunService.GetRunGateByTRN(ctx, value)
+			return asModel(c.dbClient.RunGates.GetRunGateByTRN(ctx, value))
 		},
 	)
 
@@ -356,7 +347,7 @@ func (c *Catalog) Init() {
 			return c.RunService.GetRunGateApprovalByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.RunService.GetRunGateApprovalByTRN(ctx, value)
+			return asModel(c.dbClient.RunGateApprovals.GetRunGateApprovalByTRN(ctx, value))
 		},
 	)
 
@@ -366,7 +357,7 @@ func (c *Catalog) Init() {
 			return c.RunnerService.GetRunnerByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.RunnerService.GetRunnerByTRN(ctx, value)
+			return asModel(c.dbClient.Runners.GetRunnerByTRN(ctx, value))
 		},
 	)
 
@@ -375,7 +366,7 @@ func (c *Catalog) Init() {
 			return c.RunnerService.GetRunnerSessionByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.RunnerService.GetRunnerSessionByTRN(ctx, value)
+			return asModel(c.dbClient.RunnerSessions.GetRunnerSessionByTRN(ctx, value))
 		},
 	)
 
@@ -385,7 +376,7 @@ func (c *Catalog) Init() {
 			return c.ServiceAccountService.GetServiceAccountByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.ServiceAccountService.GetServiceAccountByTRN(ctx, value)
+			return asModel(c.dbClient.ServiceAccounts.GetServiceAccountByTRN(ctx, value))
 		},
 	)
 
@@ -395,7 +386,7 @@ func (c *Catalog) Init() {
 			return c.TeamService.GetTeamByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.TeamService.GetTeamByTRN(ctx, value)
+			return asModel(c.dbClient.Teams.GetTeamByTRN(ctx, value))
 		},
 	)
 
@@ -405,7 +396,7 @@ func (c *Catalog) Init() {
 			return c.TerraformModuleRegistryService.GetModuleByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.TerraformModuleRegistryService.GetModuleByTRN(ctx, value)
+			return asModel(c.dbClient.TerraformModules.GetModuleByTRN(ctx, value))
 		},
 	)
 
@@ -414,7 +405,7 @@ func (c *Catalog) Init() {
 			return c.TerraformModuleRegistryService.GetModuleVersionByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.TerraformModuleRegistryService.GetModuleVersionByTRN(ctx, value)
+			return asModel(c.dbClient.TerraformModuleVersions.GetModuleVersionByTRN(ctx, value))
 		},
 	)
 
@@ -423,7 +414,7 @@ func (c *Catalog) Init() {
 			return c.TerraformModuleRegistryService.GetModuleAttestationByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.TerraformModuleRegistryService.GetModuleAttestationByTRN(ctx, value)
+			return asModel(c.dbClient.TerraformModuleAttestations.GetModuleAttestationByTRN(ctx, value))
 		},
 	)
 
@@ -433,7 +424,7 @@ func (c *Catalog) Init() {
 			return c.TerraformProviderMirrorService.GetProviderVersionMirrorByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.TerraformProviderMirrorService.GetProviderVersionMirrorByTRN(ctx, value)
+			return asModel(c.dbClient.TerraformProviderVersionMirrors.GetVersionMirrorByTRN(ctx, value))
 		},
 	)
 
@@ -442,7 +433,7 @@ func (c *Catalog) Init() {
 			return c.TerraformProviderMirrorService.GetProviderPlatformMirrorByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.TerraformProviderMirrorService.GetProviderPlatformMirrorByTRN(ctx, value)
+			return asModel(c.dbClient.TerraformProviderPlatformMirrors.GetPlatformMirrorByTRN(ctx, value))
 		},
 	)
 
@@ -452,7 +443,7 @@ func (c *Catalog) Init() {
 			return c.TerraformProviderRegistryService.GetProviderByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.TerraformProviderRegistryService.GetProviderByTRN(ctx, value)
+			return asModel(c.dbClient.TerraformProviders.GetProviderByTRN(ctx, value))
 		},
 	)
 
@@ -461,7 +452,7 @@ func (c *Catalog) Init() {
 			return c.TerraformProviderRegistryService.GetProviderVersionByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.TerraformProviderRegistryService.GetProviderVersionByTRN(ctx, value)
+			return asModel(c.dbClient.TerraformProviderVersions.GetProviderVersionByTRN(ctx, value))
 		},
 	)
 
@@ -470,7 +461,7 @@ func (c *Catalog) Init() {
 			return c.TerraformProviderRegistryService.GetProviderPlatformByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.TerraformProviderRegistryService.GetProviderPlatformByTRN(ctx, value)
+			return asModel(c.dbClient.TerraformProviderPlatforms.GetProviderPlatformByTRN(ctx, value))
 		},
 	)
 
@@ -480,7 +471,7 @@ func (c *Catalog) Init() {
 			return c.UserService.GetUserByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.UserService.GetUserByTRN(ctx, value)
+			return asModel(c.dbClient.Users.GetUserByTRN(ctx, value))
 		},
 	)
 
@@ -490,7 +481,7 @@ func (c *Catalog) Init() {
 			return c.UserService.GetUserSessionByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.UserService.GetUserSessionByTRN(ctx, value)
+			return asModel(c.dbClient.UserSessions.GetUserSessionByTRN(ctx, value))
 		},
 	)
 
@@ -500,7 +491,7 @@ func (c *Catalog) Init() {
 			return c.UserService.GetNamespaceFavoriteByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.UserService.GetNamespaceFavoriteByTRN(ctx, value)
+			return asModel(c.dbClient.NamespaceFavorites.GetNamespaceFavoriteByTRN(ctx, value))
 		},
 	)
 
@@ -510,7 +501,7 @@ func (c *Catalog) Init() {
 			return c.VariableService.GetVariableByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.VariableService.GetVariableByTRN(ctx, value)
+			return asModel(c.dbClient.Variables.GetVariableByTRN(ctx, value))
 		},
 	)
 
@@ -519,7 +510,7 @@ func (c *Catalog) Init() {
 			return c.VariableService.GetVariableVersionByID(ctx, value, false) // No sensitive vars
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.VariableService.GetVariableVersionByTRN(ctx, value, false)
+			return asModel(c.dbClient.VariableVersions.GetVariableVersionByTRN(ctx, value))
 		},
 	)
 
@@ -529,7 +520,7 @@ func (c *Catalog) Init() {
 			return c.VCSService.GetVCSProviderByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.VCSService.GetVCSProviderByTRN(ctx, value)
+			return asModel(c.dbClient.VCSProviders.GetProviderByTRN(ctx, value))
 		},
 	)
 
@@ -538,7 +529,7 @@ func (c *Catalog) Init() {
 			return c.VCSService.GetWorkspaceVCSProviderLinkByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.VCSService.GetWorkspaceVCSProviderLinkByTRN(ctx, value)
+			return asModel(c.dbClient.WorkspaceVCSProviderLinks.GetLinkByTRN(ctx, value))
 		},
 	)
 
@@ -547,7 +538,7 @@ func (c *Catalog) Init() {
 			return c.VCSService.GetVCSEventByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.VCSService.GetVCSEventByTRN(ctx, value)
+			return asModel(c.dbClient.VCSEvents.GetEventByTRN(ctx, value))
 		},
 	)
 
@@ -557,7 +548,7 @@ func (c *Catalog) Init() {
 			return c.WorkspaceService.GetConfigurationVersionByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.WorkspaceService.GetConfigurationVersionByTRN(ctx, value)
+			return asModel(c.dbClient.ConfigurationVersions.GetConfigurationVersionByTRN(ctx, value))
 		},
 	)
 
@@ -566,7 +557,7 @@ func (c *Catalog) Init() {
 			return c.WorkspaceService.GetStateVersionByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.WorkspaceService.GetStateVersionByTRN(ctx, value)
+			return asModel(c.dbClient.StateVersions.GetStateVersionByTRN(ctx, value))
 		},
 	)
 
@@ -575,7 +566,7 @@ func (c *Catalog) Init() {
 			return c.WorkspaceService.GetStateVersionOutputByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.WorkspaceService.GetStateVersionOutputByTRN(ctx, value)
+			return asModel(c.dbClient.StateVersionOutputs.GetStateVersionOutputByTRN(ctx, value))
 		},
 	)
 
@@ -584,7 +575,7 @@ func (c *Catalog) Init() {
 			return c.WorkspaceService.GetWorkspaceByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.WorkspaceService.GetWorkspaceByTRN(ctx, value)
+			return asModel(c.dbClient.Workspaces.GetWorkspaceByTRN(ctx, value))
 		},
 	)
 
@@ -593,7 +584,7 @@ func (c *Catalog) Init() {
 			return c.WorkspaceService.GetWorkspaceRoleBindingByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.WorkspaceService.GetWorkspaceRoleBindingByTRN(ctx, value)
+			return asModel(c.dbClient.WorkspaceRoleBindings.GetWorkspaceRoleBindingByTRN(ctx, value))
 		},
 	)
 
@@ -602,7 +593,7 @@ func (c *Catalog) Init() {
 			return c.WorkspaceService.GetWorkspaceAssessmentByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.WorkspaceService.GetWorkspaceAssessmentByTRN(ctx, value)
+			return asModel(c.dbClient.WorkspaceAssessments.GetWorkspaceAssessmentByTRN(ctx, value))
 		},
 	)
 
@@ -612,7 +603,7 @@ func (c *Catalog) Init() {
 			return c.AgentService.GetAgentSessionByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.AgentService.GetAgentSessionByTRN(ctx, value)
+			return asModel(c.dbClient.AgentSessions.GetAgentSessionByTRN(ctx, value))
 		},
 	)
 
@@ -622,13 +613,43 @@ func (c *Catalog) Init() {
 			return c.AgentService.GetAgentSessionRunByID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return c.AgentService.GetAgentSessionRunByTRN(ctx, value)
+			return asModel(c.dbClient.AgentSessionRuns.GetAgentSessionRunByTRN(ctx, value))
 		},
 	)
 }
 
+// lookupModelByTRN looks up the TRN in the DB without a permission check.
+func (c *Catalog) lookupModelByTRN(ctx context.Context, value string) (models.Model, error) {
+	// Don't let an anonymous caller probe for resources
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	parsed, err := trn.ParseAny(value)
+	if err != nil {
+		return nil, errors.Wrap(err, "invalid TRN format", errors.WithErrorCode(errors.EInvalid))
+	}
+
+	lookup, ok := c.getModelFetcherByTRNType(parsed.Type())
+	if !ok {
+		return nil, errors.New("unsupported resource type: TRN with model type '%s' cannot be resolved", parsed.Type(), errors.WithErrorCode(errors.EInvalid))
+	}
+
+	model, err := lookup(ctx, value)
+	if err != nil {
+		return nil, err
+	}
+
+	if model == nil {
+		return nil, caller.UnauthorizedError(ctx, false)
+	}
+
+	return model, nil
+}
+
 // addModelFetchers registers a pair of fetcher functions for a specific model type
-// Maps the GID fetcher to the model's GID code and TRN fetcher to the model's name
+// Maps the GID fetcher to the model's GID code and the TRN lookup (a DB query) to the model's TRN type
 func (c *Catalog) addModelFetchers(modelType types.ModelType, fetchByGID, fetchByTRN modelFetcherFunc) {
 	if c.gidFetchers == nil {
 		c.gidFetchers = make(map[string]modelFetcherFunc)
@@ -654,4 +675,15 @@ func (c *Catalog) getModelFetcherByTRNType(trnType trn.Type) (modelFetcherFunc, 
 func (c *Catalog) getModelFetcherByGIDCode(gidCode string) (modelFetcherFunc, bool) {
 	fetcher, ok := c.gidFetchers[gidCode]
 	return fetcher, ok
+}
+
+// asModel converts a DB result to a models.Model. A typed nil pointer (no row) becomes a nil
+// interface so callers can check it with == nil.
+func asModel[T models.Model](model T, err error) (models.Model, error) {
+	var zero T
+	if any(model) == any(zero) {
+		return nil, err
+	}
+
+	return model, err
 }

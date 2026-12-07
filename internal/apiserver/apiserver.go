@@ -248,7 +248,7 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 
 	inheritedSettingsResolver := namespace.NewInheritedSettingResolver(dbClient)
 
-	authenticator := auth.NewAuthenticator(userAuth, federatedRegistryAuth, jwtKeyManager, dbClient, maintenanceMonitor, inheritedSettingsResolver, cfg.JWTIssuerURL)
+	authenticator := auth.NewAuthenticator(userAuth, federatedRegistryAuth, jwtKeyManager, dbClient, maintenanceMonitor, cfg.JWTIssuerURL)
 	userSessionManager, err := auth.NewUserSessionManager(
 		dbClient,
 		jwtKeyManager,
@@ -496,7 +496,7 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 	}, taskManager, limits, cfg.AIEnabled)
 
 	serviceCatalog.AgentService = agentService
-	serviceCatalog.Init()
+	serviceCatalog.Init(dbClient)
 
 	// Create the admin user if an email is provided.
 	if cfg.AdminUserEmail != "" {

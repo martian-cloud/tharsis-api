@@ -27,6 +27,7 @@ import (
 	db "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
@@ -4359,4 +4360,638 @@ func TestGetWorkspaceRoleBindingsByWorkspaceIDs(t *testing.T) {
 // mockCallerActor returns a valid user actor for mock caller GetActor stubs.
 func mockCallerActor() models.Actor {
 	return models.NewUserActor("9c8b7a6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d")
+}
+
+func TestGetCurrentWorkspaceOutputs(t *testing.T) {
+	tests := []struct {
+		name            string
+		currentSVID     string
+		authError       error
+		expectErrorCode errors.CodeType
+	}{
+		{
+			name:        "returns the outputs of the current state version when output visibility allows",
+			currentSVID: "sv-1",
+		},
+		{
+			name: "no outputs when the workspace has no state version",
+		},
+		{
+			name:            "denied when output visibility does not allow",
+			currentSVID:     "sv-1",
+			authError:       errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:            "denied before revealing the workspace has no state version",
+			authError:       errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			mockCaller := auth.NewMockCaller(t)
+			mockWorkspaces := db.NewMockWorkspaces(t)
+			mockOutputs := db.NewMockStateVersionOutputs(t)
+			mockResolver := namespace.NewMockInheritedSettingResolver(t)
+
+			workspace := &models.Workspace{
+				Metadata:              models.ResourceMetadata{ID: "ws-1"},
+				FullPath:              "root/ws",
+				CurrentStateVersionID: test.currentSVID,
+			}
+
+			mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "ws-1").Return(workspace, nil)
+			mockResolver.On("GetOutputVisibility", mock.Anything, workspace).Return(&namespace.OutputVisibilitySetting{Value: models.OutputVisibilityRootGroup}, nil)
+			mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.StateVersionOutputModelType, mock.Anything).Return(test.authError)
+
+			if test.currentSVID != "" && test.authError == nil {
+				mockOutputs.On("GetStateVersionOutputs", mock.Anything, test.currentSVID).Return([]models.StateVersionOutput{{Name: "out"}}, nil)
+			}
+
+			svc := &service{
+				dbClient:                  &db.Client{Workspaces: mockWorkspaces, StateVersionOutputs: mockOutputs},
+				inheritedSettingsResolver: mockResolver,
+			}
+
+			result, err := svc.GetCurrentWorkspaceOutputs(auth.WithCaller(t.Context(), mockCaller), "ws-1")
+
+			if test.expectErrorCode != "" {
+				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, "ws-1", result.WorkspaceID)
+			assert.Equal(t, "root/ws", result.WorkspacePath)
+			assert.Equal(t, test.currentSVID, result.StateVersionID)
+
+			if test.currentSVID == "" {
+				assert.Empty(t, result.Outputs)
+				return
+			}
+
+			require.Len(t, result.Outputs, 1)
+		})
+	}
+}
+
+func TestGetStateVersionOutputs(t *testing.T) {
+	tests := []struct {
+		name                string
+		visibility          models.NamespaceOutputVisibilityLevel
+		visibilityCall      string
+		visibilityErr       error
+		sensitive           bool
+		sensitiveErr        error
+		workspaceMissing    bool
+		stateVersionMissing bool
+
+		expectRedacted  bool
+		expectErrorCode errors.CodeType
+	}{
+		{
+			name:           "non sensitive output under root group visibility",
+			visibility:     models.OutputVisibilityRootGroup,
+			visibilityCall: "inheritable",
+		},
+		{
+			name:           "sensitive output with sensitive permission keeps its value",
+			visibility:     models.OutputVisibilityRootGroup,
+			visibilityCall: "inheritable",
+			sensitive:      true,
+		},
+		{
+			name:           "sensitive output without sensitive permission is redacted",
+			visibility:     models.OutputVisibilityRootGroup,
+			visibilityCall: "inheritable",
+			sensitive:      true,
+			sensitiveErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectRedacted: true,
+		},
+		{
+			name:            "internal error from the sensitive permission check is returned",
+			visibility:      models.OutputVisibilityRootGroup,
+			visibilityCall:  "inheritable",
+			sensitive:       true,
+			sensitiveErr:    errors.New("boom", errors.WithErrorCode(errors.EInternal)),
+			expectErrorCode: errors.EInternal,
+		},
+		{
+			name:       "global visibility needs no caller check",
+			visibility: models.OutputVisibilityGlobal,
+			sensitive:  true,
+			// The caller has no sensitive permission, so the value is redacted.
+			sensitiveErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectRedacted: true,
+		},
+		{
+			name:            "root group visibility denies caller without access",
+			visibility:      models.OutputVisibilityRootGroup,
+			visibilityCall:  "inheritable",
+			visibilityErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:           "direct group and subgroups visibility allows caller with access",
+			visibility:     models.OutputVisibilityDirectGroupAndSubgroups,
+			visibilityCall: "inheritable",
+		},
+		{
+			name:            "direct group and subgroups visibility denies caller without access",
+			visibility:      models.OutputVisibilityDirectGroupAndSubgroups,
+			visibilityCall:  "inheritable",
+			visibilityErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:           "direct group only visibility allows caller with permission on the workspace",
+			visibility:     models.OutputVisibilityDirectGroupOnly,
+			visibilityCall: "permission",
+		},
+		{
+			name:            "direct group only visibility denies caller without permission on the workspace",
+			visibility:      models.OutputVisibilityDirectGroupOnly,
+			visibilityCall:  "permission",
+			visibilityErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:            "unsupported visibility value is rejected",
+			visibility:      models.NamespaceOutputVisibilityLevel("block_access"),
+			expectErrorCode: errors.EInternal,
+		},
+		{
+			name:                "state version not found",
+			stateVersionMissing: true,
+			expectErrorCode:     errors.ENotFound,
+		},
+		{
+			name:             "workspace not found",
+			workspaceMissing: true,
+			expectErrorCode:  errors.ENotFound,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			mockCaller := auth.NewMockCaller(t)
+			mockWorkspaces := db.NewMockWorkspaces(t)
+			mockStateVersions := db.NewMockStateVersions(t)
+			mockOutputs := db.NewMockStateVersionOutputs(t)
+			mockResolver := namespace.NewMockInheritedSettingResolver(t)
+
+			output := &models.StateVersionOutput{
+				Metadata:       models.ResourceMetadata{ID: "out-1"},
+				Name:           "out",
+				StateVersionID: "sv-1",
+				Value:          []byte(`"value"`),
+				Sensitive:      test.sensitive,
+			}
+
+			mockOutputs.On("GetStateVersionOutputs", mock.Anything, "sv-1").Return([]models.StateVersionOutput{*output}, nil).Maybe()
+
+			var stateVersion *models.StateVersion
+			if !test.stateVersionMissing {
+				stateVersion = &models.StateVersion{Metadata: models.ResourceMetadata{ID: "sv-1"}, WorkspaceID: "ws-1"}
+			}
+
+			mockStateVersions.On("GetStateVersionByID", mock.Anything, "sv-1").Return(stateVersion, nil)
+
+			if stateVersion != nil {
+				var workspace *models.Workspace
+				if !test.workspaceMissing {
+					workspace = &models.Workspace{Metadata: models.ResourceMetadata{ID: "ws-1"}, FullPath: "root/ws"}
+				}
+
+				mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "ws-1").Return(workspace, nil)
+
+				if workspace != nil {
+					mockResolver.On("GetOutputVisibility", mock.Anything, workspace).Return(&namespace.OutputVisibilitySetting{Value: test.visibility}, nil)
+
+					switch test.visibilityCall {
+					case "inheritable":
+						mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.StateVersionOutputModelType, mock.Anything).Return(test.visibilityErr)
+					case "permission":
+						mockCaller.On("RequirePermission", mock.Anything, models.ViewStateVersionOutputPermission, mock.Anything).Return(test.visibilityErr)
+					}
+
+					if test.visibilityErr == nil && test.visibility != models.NamespaceOutputVisibilityLevel("block_access") && test.sensitive {
+						mockCaller.On("RequirePermission", mock.Anything, models.ViewSensitiveOutputValuePermission, mock.Anything).Return(test.sensitiveErr)
+					}
+				}
+			}
+
+			svc := &service{
+				dbClient: &db.Client{
+					Workspaces:          mockWorkspaces,
+					StateVersions:       mockStateVersions,
+					StateVersionOutputs: mockOutputs,
+				},
+				inheritedSettingsResolver: mockResolver,
+			}
+
+			outputs, err := svc.GetStateVersionOutputs(auth.WithCaller(t.Context(), mockCaller), "sv-1")
+
+			if test.expectErrorCode != "" {
+				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				return
+			}
+
+			require.NoError(t, err)
+
+			require.Len(t, outputs, 1)
+
+			if test.expectRedacted {
+				assert.Nil(t, outputs[0].Value)
+			} else {
+				assert.NotNil(t, outputs[0].Value)
+			}
+		})
+	}
+}
+
+func TestGetStateVersionOutputByID(t *testing.T) {
+	tests := []struct {
+		name                string
+		visibility          models.NamespaceOutputVisibilityLevel
+		visibilityCall      string
+		visibilityErr       error
+		sensitive           bool
+		sensitiveErr        error
+		workspaceMissing    bool
+		stateVersionMissing bool
+		outputMissing       bool
+		dbErr               error
+		expectRedacted      bool
+		expectErrorCode     errors.CodeType
+	}{
+		{
+			name:           "non sensitive output under root group visibility",
+			visibility:     models.OutputVisibilityRootGroup,
+			visibilityCall: "inheritable",
+		},
+		{
+			name:           "sensitive output with sensitive permission keeps its value",
+			visibility:     models.OutputVisibilityRootGroup,
+			visibilityCall: "inheritable",
+			sensitive:      true,
+		},
+		{
+			name:           "sensitive output without sensitive permission is redacted",
+			visibility:     models.OutputVisibilityRootGroup,
+			visibilityCall: "inheritable",
+			sensitive:      true,
+			sensitiveErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectRedacted: true,
+		},
+		{
+			name:            "internal error from the sensitive permission check is returned",
+			visibility:      models.OutputVisibilityRootGroup,
+			visibilityCall:  "inheritable",
+			sensitive:       true,
+			sensitiveErr:    errors.New("boom", errors.WithErrorCode(errors.EInternal)),
+			expectErrorCode: errors.EInternal,
+		},
+		{
+			name:       "global visibility needs no caller check",
+			visibility: models.OutputVisibilityGlobal,
+			sensitive:  true,
+			// The caller has no sensitive permission, so the value is redacted.
+			sensitiveErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectRedacted: true,
+		},
+		{
+			name:            "root group visibility denies caller without access",
+			visibility:      models.OutputVisibilityRootGroup,
+			visibilityCall:  "inheritable",
+			visibilityErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:           "direct group and subgroups visibility allows caller with access",
+			visibility:     models.OutputVisibilityDirectGroupAndSubgroups,
+			visibilityCall: "inheritable",
+		},
+		{
+			name:            "direct group and subgroups visibility denies caller without access",
+			visibility:      models.OutputVisibilityDirectGroupAndSubgroups,
+			visibilityCall:  "inheritable",
+			visibilityErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:           "direct group only visibility allows caller with permission on the workspace",
+			visibility:     models.OutputVisibilityDirectGroupOnly,
+			visibilityCall: "permission",
+		},
+		{
+			name:            "direct group only visibility denies caller without permission on the workspace",
+			visibility:      models.OutputVisibilityDirectGroupOnly,
+			visibilityCall:  "permission",
+			visibilityErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:            "unsupported visibility value is rejected",
+			visibility:      models.NamespaceOutputVisibilityLevel("block_access"),
+			expectErrorCode: errors.EInternal,
+		},
+		{
+			name:                "state version not found",
+			stateVersionMissing: true,
+			expectErrorCode:     errors.ENotFound,
+		},
+		{
+			name:             "workspace not found",
+			workspaceMissing: true,
+			expectErrorCode:  errors.ENotFound,
+		},
+		{
+			name:            "output not found",
+			outputMissing:   true,
+			expectErrorCode: errors.ENotFound,
+		},
+		{
+			name:            "database error",
+			dbErr:           errors.New("boom", errors.WithErrorCode(errors.EInternal)),
+			expectErrorCode: errors.EInternal,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			mockCaller := auth.NewMockCaller(t)
+			mockWorkspaces := db.NewMockWorkspaces(t)
+			mockStateVersions := db.NewMockStateVersions(t)
+			mockOutputs := db.NewMockStateVersionOutputs(t)
+			mockResolver := namespace.NewMockInheritedSettingResolver(t)
+
+			output := &models.StateVersionOutput{
+				Metadata:       models.ResourceMetadata{ID: "out-1"},
+				Name:           "out",
+				StateVersionID: "sv-1",
+				Value:          []byte(`"value"`),
+				Sensitive:      test.sensitive,
+			}
+
+			var found *models.StateVersionOutput
+			if !test.outputMissing {
+				found = output
+			}
+
+			mockOutputs.On("GetStateVersionOutputByID", mock.Anything, mock.Anything).Return(found, test.dbErr)
+
+			if found != nil && test.dbErr == nil {
+				var stateVersion *models.StateVersion
+				if !test.stateVersionMissing {
+					stateVersion = &models.StateVersion{Metadata: models.ResourceMetadata{ID: "sv-1"}, WorkspaceID: "ws-1"}
+				}
+
+				mockStateVersions.On("GetStateVersionByID", mock.Anything, "sv-1").Return(stateVersion, nil)
+
+				if stateVersion != nil {
+					var workspace *models.Workspace
+					if !test.workspaceMissing {
+						workspace = &models.Workspace{Metadata: models.ResourceMetadata{ID: "ws-1"}, FullPath: "root/ws"}
+					}
+
+					mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "ws-1").Return(workspace, nil)
+
+					if workspace != nil {
+						mockResolver.On("GetOutputVisibility", mock.Anything, workspace).Return(&namespace.OutputVisibilitySetting{Value: test.visibility}, nil)
+
+						switch test.visibilityCall {
+						case "inheritable":
+							mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.StateVersionOutputModelType, mock.Anything).Return(test.visibilityErr)
+						case "permission":
+							mockCaller.On("RequirePermission", mock.Anything, models.ViewStateVersionOutputPermission, mock.Anything).Return(test.visibilityErr)
+						}
+
+						if test.visibilityErr == nil && test.visibility != models.NamespaceOutputVisibilityLevel("block_access") && test.sensitive {
+							mockCaller.On("RequirePermission", mock.Anything, models.ViewSensitiveOutputValuePermission, mock.Anything).Return(test.sensitiveErr)
+						}
+					}
+				}
+
+			}
+
+			svc := &service{
+				dbClient: &db.Client{
+					Workspaces:          mockWorkspaces,
+					StateVersions:       mockStateVersions,
+					StateVersionOutputs: mockOutputs,
+				},
+				inheritedSettingsResolver: mockResolver,
+			}
+
+			result, err := svc.GetStateVersionOutputByID(auth.WithCaller(t.Context(), mockCaller), "out-1")
+
+			if test.expectErrorCode != "" {
+				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				return
+			}
+
+			require.NoError(t, err)
+
+			if test.expectRedacted {
+				assert.Nil(t, result.Value)
+			} else {
+				assert.NotNil(t, result.Value)
+			}
+		})
+	}
+}
+
+func TestGetStateVersionOutputByTRN(t *testing.T) {
+	tests := []struct {
+		name                string
+		visibility          models.NamespaceOutputVisibilityLevel
+		visibilityCall      string
+		visibilityErr       error
+		sensitive           bool
+		sensitiveErr        error
+		workspaceMissing    bool
+		stateVersionMissing bool
+		outputMissing       bool
+		dbErr               error
+		expectRedacted      bool
+		expectErrorCode     errors.CodeType
+	}{
+		{
+			name:           "non sensitive output under root group visibility",
+			visibility:     models.OutputVisibilityRootGroup,
+			visibilityCall: "inheritable",
+		},
+		{
+			name:           "sensitive output with sensitive permission keeps its value",
+			visibility:     models.OutputVisibilityRootGroup,
+			visibilityCall: "inheritable",
+			sensitive:      true,
+		},
+		{
+			name:           "sensitive output without sensitive permission is redacted",
+			visibility:     models.OutputVisibilityRootGroup,
+			visibilityCall: "inheritable",
+			sensitive:      true,
+			sensitiveErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectRedacted: true,
+		},
+		{
+			name:            "internal error from the sensitive permission check is returned",
+			visibility:      models.OutputVisibilityRootGroup,
+			visibilityCall:  "inheritable",
+			sensitive:       true,
+			sensitiveErr:    errors.New("boom", errors.WithErrorCode(errors.EInternal)),
+			expectErrorCode: errors.EInternal,
+		},
+		{
+			name:       "global visibility needs no caller check",
+			visibility: models.OutputVisibilityGlobal,
+			sensitive:  true,
+			// The caller has no sensitive permission, so the value is redacted.
+			sensitiveErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectRedacted: true,
+		},
+		{
+			name:            "root group visibility denies caller without access",
+			visibility:      models.OutputVisibilityRootGroup,
+			visibilityCall:  "inheritable",
+			visibilityErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:           "direct group and subgroups visibility allows caller with access",
+			visibility:     models.OutputVisibilityDirectGroupAndSubgroups,
+			visibilityCall: "inheritable",
+		},
+		{
+			name:            "direct group and subgroups visibility denies caller without access",
+			visibility:      models.OutputVisibilityDirectGroupAndSubgroups,
+			visibilityCall:  "inheritable",
+			visibilityErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:           "direct group only visibility allows caller with permission on the workspace",
+			visibility:     models.OutputVisibilityDirectGroupOnly,
+			visibilityCall: "permission",
+		},
+		{
+			name:            "direct group only visibility denies caller without permission on the workspace",
+			visibility:      models.OutputVisibilityDirectGroupOnly,
+			visibilityCall:  "permission",
+			visibilityErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:            "unsupported visibility value is rejected",
+			visibility:      models.NamespaceOutputVisibilityLevel("block_access"),
+			expectErrorCode: errors.EInternal,
+		},
+		{
+			name:                "state version not found",
+			stateVersionMissing: true,
+			expectErrorCode:     errors.ENotFound,
+		},
+		{
+			name:             "workspace not found",
+			workspaceMissing: true,
+			expectErrorCode:  errors.ENotFound,
+		},
+		{
+			name:            "output not found",
+			outputMissing:   true,
+			expectErrorCode: errors.ENotFound,
+		},
+		{
+			name:            "database error",
+			dbErr:           errors.New("boom", errors.WithErrorCode(errors.EInternal)),
+			expectErrorCode: errors.EInternal,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			mockCaller := auth.NewMockCaller(t)
+			mockWorkspaces := db.NewMockWorkspaces(t)
+			mockStateVersions := db.NewMockStateVersions(t)
+			mockOutputs := db.NewMockStateVersionOutputs(t)
+			mockResolver := namespace.NewMockInheritedSettingResolver(t)
+
+			output := &models.StateVersionOutput{
+				Metadata:       models.ResourceMetadata{ID: "out-1"},
+				Name:           "out",
+				StateVersionID: "sv-1",
+				Value:          []byte(`"value"`),
+				Sensitive:      test.sensitive,
+			}
+
+			var found *models.StateVersionOutput
+			if !test.outputMissing {
+				found = output
+			}
+
+			mockOutputs.On("GetStateVersionOutputByTRN", mock.Anything, mock.Anything).Return(found, test.dbErr)
+
+			if found != nil && test.dbErr == nil {
+				var stateVersion *models.StateVersion
+				if !test.stateVersionMissing {
+					stateVersion = &models.StateVersion{Metadata: models.ResourceMetadata{ID: "sv-1"}, WorkspaceID: "ws-1"}
+				}
+
+				mockStateVersions.On("GetStateVersionByID", mock.Anything, "sv-1").Return(stateVersion, nil)
+
+				if stateVersion != nil {
+					var workspace *models.Workspace
+					if !test.workspaceMissing {
+						workspace = &models.Workspace{Metadata: models.ResourceMetadata{ID: "ws-1"}, FullPath: "root/ws"}
+					}
+
+					mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "ws-1").Return(workspace, nil)
+
+					if workspace != nil {
+						mockResolver.On("GetOutputVisibility", mock.Anything, workspace).Return(&namespace.OutputVisibilitySetting{Value: test.visibility}, nil)
+
+						switch test.visibilityCall {
+						case "inheritable":
+							mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.StateVersionOutputModelType, mock.Anything).Return(test.visibilityErr)
+						case "permission":
+							mockCaller.On("RequirePermission", mock.Anything, models.ViewStateVersionOutputPermission, mock.Anything).Return(test.visibilityErr)
+						}
+
+						if test.visibilityErr == nil && test.visibility != models.NamespaceOutputVisibilityLevel("block_access") && test.sensitive {
+							mockCaller.On("RequirePermission", mock.Anything, models.ViewSensitiveOutputValuePermission, mock.Anything).Return(test.sensitiveErr)
+						}
+					}
+				}
+
+			}
+
+			svc := &service{
+				dbClient: &db.Client{
+					Workspaces:          mockWorkspaces,
+					StateVersions:       mockStateVersions,
+					StateVersionOutputs: mockOutputs,
+				},
+				inheritedSettingsResolver: mockResolver,
+			}
+
+			result, err := svc.GetStateVersionOutputByTRN(auth.WithCaller(t.Context(), mockCaller), "trn:state_version_output:root/ws/sv-gid/out")
+
+			if test.expectErrorCode != "" {
+				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				return
+			}
+
+			require.NoError(t, err)
+
+			if test.expectRedacted {
+				assert.Nil(t, result.Value)
+			} else {
+				assert.NotNil(t, result.Value)
+			}
+		})
+	}
 }

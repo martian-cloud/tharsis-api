@@ -182,7 +182,7 @@ func (f *FederatedRegistryCaller) RequireAccessToInheritableResource(ctx context
 	modelType types.ModelType, checks ...func(*constraints),
 ) error {
 	if !modelType.Equals(types.TerraformModuleModelType) && !modelType.Equals(types.TerraformProviderModelType) {
-		return errors.New("unsupported resource type %s for federated registry caller", modelType.Name())
+		return f.UnauthorizedError(ctx, false)
 	}
 
 	requestedNamespacePaths, err := f.getRequestedNamespacePaths(ctx, getConstraints(checks...))

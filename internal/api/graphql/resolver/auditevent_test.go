@@ -13,7 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
@@ -243,28 +245,29 @@ func TestAuditEventConnectionArgsToInput(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// The catalog resolves a TRN to an ID in the DB, then fetches the model through the service's GetXByID.
 type fakeTRNWorkspaceService struct {
 	workspace.Service
-	workspaces map[string]*models.Workspace
 }
 
-func (f *fakeTRNWorkspaceService) GetWorkspaceByTRN(_ context.Context, value string) (*models.Workspace, error) {
-	if ws, ok := f.workspaces[value]; ok {
-		return ws, nil
-	}
-	return nil, errors.New("workspace not found", errors.WithErrorCode(errors.ENotFound))
+func (f *fakeTRNWorkspaceService) GetWorkspaceByID(_ context.Context, id string) (*models.Workspace, error) {
+	return &models.Workspace{Metadata: models.ResourceMetadata{ID: id}}, nil
 }
 
 type fakeTRNUserService struct {
 	user.Service
-	users map[string]*models.User
 }
 
-func (f *fakeTRNUserService) GetUserByTRN(_ context.Context, value string) (*models.User, error) {
-	if u, ok := f.users[value]; ok {
-		return u, nil
-	}
-	return nil, errors.New("user not found", errors.WithErrorCode(errors.ENotFound))
+func (f *fakeTRNUserService) GetUserByID(_ context.Context, id string) (*models.User, error) {
+	return &models.User{Metadata: models.ResourceMetadata{ID: id}}, nil
+}
+
+type fakeTRNAuditEventService struct {
+	auditevent.Service
+}
+
+func (f *fakeTRNAuditEventService) GetAuditEventByID(_ context.Context, id string) (*models.AuditEvent, error) {
+	return &models.AuditEvent{Metadata: models.ResourceMetadata{ID: id}}, nil
 }
 
 func TestAuditEventConnectionArgsToInputTRNs(t *testing.T) {
@@ -276,17 +279,26 @@ func TestAuditEventConnectionArgsToInputTRNs(t *testing.T) {
 	userTRN := trn.TypeUser.Build("jdoe")
 	auditEventTRN := trn.TypeAuditEvent.Build(gid.ToGlobalID(types.AuditEventModelType, workspaceID))
 
+	workspaces := db.NewMockWorkspaces(t)
+	workspaces.On("GetWorkspaceByTRN", mock.Anything, workspaceTRN).
+		Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: workspaceID}}, nil).Maybe()
+	workspaces.On("GetWorkspaceByTRN", mock.Anything, mock.Anything).Return((*models.Workspace)(nil), nil).Maybe()
+	users := db.NewMockUsers(t)
+	users.On("GetUserByTRN", mock.Anything, userTRN).
+		Return(&models.User{Metadata: models.ResourceMetadata{ID: userID}}, nil).Maybe()
+	auditEvents := db.NewMockAuditEvents(t)
+	auditEvents.On("GetAuditEventByTRN", mock.Anything, mock.Anything).
+		Return(&models.AuditEvent{Metadata: models.ResourceMetadata{ID: "8d9e0f1a-2b3c-4d5e-8f60-718293a4b5c6"}}, nil).Maybe()
+
 	catalog := &services.Catalog{
-		WorkspaceService: &fakeTRNWorkspaceService{workspaces: map[string]*models.Workspace{
-			workspaceTRN: {Metadata: models.ResourceMetadata{ID: workspaceID}},
-		}},
-		UserService: &fakeTRNUserService{users: map[string]*models.User{
-			userTRN: {Metadata: models.ResourceMetadata{ID: userID}},
-		}},
+		WorkspaceService:  &fakeTRNWorkspaceService{},
+		UserService:       &fakeTRNUserService{},
 		AuditEventService: &fakeTRNAuditEventService{},
 	}
-	catalog.Init()
-	ctx := (&State{ServiceCatalog: catalog}).Attach(t.Context())
+	catalog.Init(&db.Client{Workspaces: workspaces, Users: users, AuditEvents: auditEvents})
+	caller := auth.NewMockCaller(t)
+	caller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
+	ctx := (&State{ServiceCatalog: catalog}).Attach(auth.WithCaller(t.Context(), caller))
 
 	t.Run("target and actor TRNs become record IDs", func(t *testing.T) {
 		targetID := graphql.ID(workspaceTRN)
@@ -339,14 +351,6 @@ func TestAuditEventConnectionArgsToInputTRNs(t *testing.T) {
 		_, err = (&AuditEventConnectionQueryArgs{ActorID: &workspaceTRN}).toInput(ctx, nil)
 		assert.Equal(t, errors.EInvalid, errors.ErrorCode(err))
 	})
-}
-
-type fakeTRNAuditEventService struct {
-	auditevent.Service
-}
-
-func (f *fakeTRNAuditEventService) GetAuditEventByTRN(_ context.Context, _ string) (*models.AuditEvent, error) {
-	return &models.AuditEvent{Metadata: models.ResourceMetadata{ID: "8d9e0f1a-2b3c-4d5e-8f60-718293a4b5c6"}}, nil
 }
 
 const verifyTestEventID = "0193a1b2-0000-7000-8000-000000000400"

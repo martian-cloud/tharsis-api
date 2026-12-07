@@ -763,6 +763,42 @@ func TestCreate_WorkspaceNotFound(t *testing.T) {
 	assert.Nil(t, run)
 }
 
+func TestCreate_ConfigurationVersionNotInWorkspace(t *testing.T) {
+	tests := []struct {
+		name          string
+		configVersion *models.ConfigurationVersion
+	}{
+		{
+			name: "configuration version doesn't exist",
+		},
+		{
+			name:          "configuration version belongs to another workspace",
+			configVersion: &models.ConfigurationVersion{WorkspaceID: "ws-2"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := callerCtx()
+			env := newCreateTestEnv(t)
+
+			env.workspaces.On("GetWorkspaceByID", ctx, "ws-1").
+				Return(&models.Workspace{FullPath: "group/ws", TerraformVersion: "1.5.0"}, nil)
+			env.stubNoManagedIdentities(ctx)
+			env.configVers.On("GetConfigurationVersionByID", ctx, "cv-1").Return(test.configVersion, nil)
+
+			run, err := env.create(ctx, &CreateRunInput{
+				CreatedBy:              models.Actor{Subject: "u"},
+				WorkspaceID:            "ws-1",
+				ConfigurationVersionID: ptr.String("cv-1"),
+			})
+			require.Error(t, err)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(err))
+			assert.Nil(t, run)
+		})
+	}
+}
+
 func TestCreate_ManagedIdentityRuleDenied(t *testing.T) {
 	ctx := callerCtx()
 	env := newCreateTestEnv(t)

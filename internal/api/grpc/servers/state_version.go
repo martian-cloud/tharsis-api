@@ -73,6 +73,32 @@ func (s *StateVersionServer) GetRunStateVersion(ctx context.Context, req *pb.Get
 	return toPBStateVersion(&stateVersions[0]), nil
 }
 
+// GetCurrentWorkspaceOutputs returns the outputs of a workspace's current StateVersion.
+func (s *StateVersionServer) GetCurrentWorkspaceOutputs(ctx context.Context, req *pb.GetCurrentWorkspaceOutputsRequest) (*pb.GetCurrentWorkspaceOutputsResponse, error) {
+	workspaceID, err := s.serviceCatalog.FetchModelID(ctx, req.WorkspaceId)
+	if err != nil {
+		return nil, err
+	}
+
+	result, err := s.serviceCatalog.WorkspaceService.GetCurrentWorkspaceOutputs(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+
+	response := &pb.GetCurrentWorkspaceOutputsResponse{
+		WorkspaceId:         gid.ToGlobalID(types.WorkspaceModelType, result.WorkspaceID),
+		WorkspacePath:       result.WorkspacePath,
+		StateVersionOutputs: toPBStateVersionOutputs(result.Outputs),
+	}
+
+	if result.StateVersionID != "" {
+		stateVersionID := gid.ToGlobalID(types.StateVersionModelType, result.StateVersionID)
+		response.StateVersionId = &stateVersionID
+	}
+
+	return response, nil
+}
+
 // GetStateVersions returns a paginated list of StateVersions.
 func (s *StateVersionServer) GetStateVersions(ctx context.Context, req *pb.GetStateVersionsRequest) (*pb.GetStateVersionsResponse, error) {
 	sort := db.StateVersionSortableField(req.GetSort().String())
@@ -191,14 +217,18 @@ func (s *StateVersionServer) GetStateVersionOutputs(ctx context.Context, req *pb
 		return nil, err
 	}
 
+	return &pb.GetStateVersionOutputsResponse{
+		StateVersionOutputs: toPBStateVersionOutputs(outputs),
+	}, nil
+}
+
+func toPBStateVersionOutputs(outputs []models.StateVersionOutput) []*pb.StateVersionOutput {
 	pbOutputs := make([]*pb.StateVersionOutput, len(outputs))
 	for ix := range outputs {
 		pbOutputs[ix] = toPBStateVersionOutput(&outputs[ix])
 	}
 
-	return &pb.GetStateVersionOutputsResponse{
-		StateVersionOutputs: pbOutputs,
-	}, nil
+	return pbOutputs
 }
 
 // toPBStateVersion converts from StateVersion model to ProtoBuf model.

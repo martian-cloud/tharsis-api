@@ -158,6 +158,122 @@ func (x *GetRunStateVersionRequest) GetRunId() string {
 	return ""
 }
 
+// GetCurrentWorkspaceOutputsRequest is the input for retrieving the outputs of a workspace's current StateVersion.
+type GetCurrentWorkspaceOutputsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// workspace_id is the workspace's ID or TRN.
+	WorkspaceId   string `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetCurrentWorkspaceOutputsRequest) Reset() {
+	*x = GetCurrentWorkspaceOutputsRequest{}
+	mi := &file_state_version_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetCurrentWorkspaceOutputsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetCurrentWorkspaceOutputsRequest) ProtoMessage() {}
+
+func (x *GetCurrentWorkspaceOutputsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_state_version_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetCurrentWorkspaceOutputsRequest.ProtoReflect.Descriptor instead.
+func (*GetCurrentWorkspaceOutputsRequest) Descriptor() ([]byte, []int) {
+	return file_state_version_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *GetCurrentWorkspaceOutputsRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+// GetCurrentWorkspaceOutputsResponse is the outputs of a workspace's current StateVersion.
+type GetCurrentWorkspaceOutputsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	WorkspacePath string                 `protobuf:"bytes,2,opt,name=workspace_path,json=workspacePath,proto3" json:"workspace_path,omitempty"`
+	// state_version_id is absent when the workspace has no state.
+	StateVersionId      *string               `protobuf:"bytes,3,opt,name=state_version_id,json=stateVersionId,proto3,oneof" json:"state_version_id,omitempty"`
+	StateVersionOutputs []*StateVersionOutput `protobuf:"bytes,4,rep,name=state_version_outputs,json=stateVersionOutputs,proto3" json:"state_version_outputs,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *GetCurrentWorkspaceOutputsResponse) Reset() {
+	*x = GetCurrentWorkspaceOutputsResponse{}
+	mi := &file_state_version_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetCurrentWorkspaceOutputsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetCurrentWorkspaceOutputsResponse) ProtoMessage() {}
+
+func (x *GetCurrentWorkspaceOutputsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_state_version_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetCurrentWorkspaceOutputsResponse.ProtoReflect.Descriptor instead.
+func (*GetCurrentWorkspaceOutputsResponse) Descriptor() ([]byte, []int) {
+	return file_state_version_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *GetCurrentWorkspaceOutputsResponse) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *GetCurrentWorkspaceOutputsResponse) GetWorkspacePath() string {
+	if x != nil {
+		return x.WorkspacePath
+	}
+	return ""
+}
+
+func (x *GetCurrentWorkspaceOutputsResponse) GetStateVersionId() string {
+	if x != nil && x.StateVersionId != nil {
+		return *x.StateVersionId
+	}
+	return ""
+}
+
+func (x *GetCurrentWorkspaceOutputsResponse) GetStateVersionOutputs() []*StateVersionOutput {
+	if x != nil {
+		return x.StateVersionOutputs
+	}
+	return nil
+}
+
 // GetStateVersionsRequest is the input for retrieving a paginated list of StateVersions.
 type GetStateVersionsRequest struct {
 	state             protoimpl.MessageState     `protogen:"open.v1"`
@@ -170,7 +286,7 @@ type GetStateVersionsRequest struct {
 
 func (x *GetStateVersionsRequest) Reset() {
 	*x = GetStateVersionsRequest{}
-	mi := &file_state_version_proto_msgTypes[2]
+	mi := &file_state_version_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -182,7 +298,7 @@ func (x *GetStateVersionsRequest) String() string {
 func (*GetStateVersionsRequest) ProtoMessage() {}
 
 func (x *GetStateVersionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_state_version_proto_msgTypes[2]
+	mi := &file_state_version_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -195,7 +311,7 @@ func (x *GetStateVersionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStateVersionsRequest.ProtoReflect.Descriptor instead.
 func (*GetStateVersionsRequest) Descriptor() ([]byte, []int) {
-	return file_state_version_proto_rawDescGZIP(), []int{2}
+	return file_state_version_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *GetStateVersionsRequest) GetWorkspaceId() string {
@@ -230,7 +346,7 @@ type CreateStateVersionRequest struct {
 
 func (x *CreateStateVersionRequest) Reset() {
 	*x = CreateStateVersionRequest{}
-	mi := &file_state_version_proto_msgTypes[3]
+	mi := &file_state_version_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -242,7 +358,7 @@ func (x *CreateStateVersionRequest) String() string {
 func (*CreateStateVersionRequest) ProtoMessage() {}
 
 func (x *CreateStateVersionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_state_version_proto_msgTypes[3]
+	mi := &file_state_version_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -255,7 +371,7 @@ func (x *CreateStateVersionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateStateVersionRequest.ProtoReflect.Descriptor instead.
 func (*CreateStateVersionRequest) Descriptor() ([]byte, []int) {
-	return file_state_version_proto_rawDescGZIP(), []int{3}
+	return file_state_version_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CreateStateVersionRequest) GetRunId() string {
@@ -292,7 +408,7 @@ type StateVersion struct {
 
 func (x *StateVersion) Reset() {
 	*x = StateVersion{}
-	mi := &file_state_version_proto_msgTypes[4]
+	mi := &file_state_version_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -304,7 +420,7 @@ func (x *StateVersion) String() string {
 func (*StateVersion) ProtoMessage() {}
 
 func (x *StateVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_state_version_proto_msgTypes[4]
+	mi := &file_state_version_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -317,7 +433,7 @@ func (x *StateVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateVersion.ProtoReflect.Descriptor instead.
 func (*StateVersion) Descriptor() ([]byte, []int) {
-	return file_state_version_proto_rawDescGZIP(), []int{4}
+	return file_state_version_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *StateVersion) GetMetadata() *ResourceMetadata {
@@ -367,7 +483,7 @@ type GetStateVersionsResponse struct {
 
 func (x *GetStateVersionsResponse) Reset() {
 	*x = GetStateVersionsResponse{}
-	mi := &file_state_version_proto_msgTypes[5]
+	mi := &file_state_version_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -379,7 +495,7 @@ func (x *GetStateVersionsResponse) String() string {
 func (*GetStateVersionsResponse) ProtoMessage() {}
 
 func (x *GetStateVersionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_state_version_proto_msgTypes[5]
+	mi := &file_state_version_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -392,7 +508,7 @@ func (x *GetStateVersionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStateVersionsResponse.ProtoReflect.Descriptor instead.
 func (*GetStateVersionsResponse) Descriptor() ([]byte, []int) {
-	return file_state_version_proto_rawDescGZIP(), []int{5}
+	return file_state_version_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *GetStateVersionsResponse) GetStateVersions() []*StateVersion {
@@ -417,7 +533,15 @@ const file_state_version_proto_rawDesc = "" +
 	"\x1aGetStateVersionByIDRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"2\n" +
 	"\x19GetRunStateVersionRequest\x12\x15\n" +
-	"\x06run_id\x18\x01 \x01(\tR\x05runId\"\xa4\x02\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\"F\n" +
+	"!GetCurrentWorkspaceOutputsRequest\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\"\xa9\x02\n" +
+	"\"GetCurrentWorkspaceOutputsResponse\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12%\n" +
+	"\x0eworkspace_path\x18\x02 \x01(\tR\rworkspacePath\x12-\n" +
+	"\x10state_version_id\x18\x03 \x01(\tH\x00R\x0estateVersionId\x88\x01\x01\x12u\n" +
+	"\x15state_version_outputs\x18\x04 \x03(\v2A.martiancloud.tharsis.api.state_version_output.StateVersionOutputR\x13stateVersionOutputsB\x13\n" +
+	"\x11_state_version_id\"\xa4\x02\n" +
 	"\x17GetStateVersionsRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12j\n" +
 	"\x12pagination_options\x18\x02 \x01(\v26.martiancloud.tharsis.api.pagination.PaginationOptionsH\x00R\x11paginationOptions\x88\x01\x01\x12Z\n" +
@@ -441,10 +565,11 @@ const file_state_version_proto_rawDesc = "" +
 	"\tpage_info\x18\x02 \x01(\v2-.martiancloud.tharsis.api.pagination.PageInfoR\bpageInfo*D\n" +
 	"\x19StateVersionSortableField\x12\x12\n" +
 	"\x0eUPDATED_AT_ASC\x10\x00\x12\x13\n" +
-	"\x0fUPDATED_AT_DESC\x10\x012\xc3\a\n" +
+	"\x0fUPDATED_AT_DESC\x10\x012\xf9\b\n" +
 	"\rStateVersions\x12\x8f\x01\n" +
 	"\x13GetStateVersionByID\x12B.martiancloud.tharsis.api.state_version.GetStateVersionByIDRequest\x1a4.martiancloud.tharsis.api.state_version.StateVersion\x12\x8d\x01\n" +
-	"\x12GetRunStateVersion\x12A.martiancloud.tharsis.api.state_version.GetRunStateVersionRequest\x1a4.martiancloud.tharsis.api.state_version.StateVersion\x12\x95\x01\n" +
+	"\x12GetRunStateVersion\x12A.martiancloud.tharsis.api.state_version.GetRunStateVersionRequest\x1a4.martiancloud.tharsis.api.state_version.StateVersion\x12\xb3\x01\n" +
+	"\x1aGetCurrentWorkspaceOutputs\x12I.martiancloud.tharsis.api.state_version.GetCurrentWorkspaceOutputsRequest\x1aJ.martiancloud.tharsis.api.state_version.GetCurrentWorkspaceOutputsResponse\x12\x95\x01\n" +
 	"\x10GetStateVersions\x12?.martiancloud.tharsis.api.state_version.GetStateVersionsRequest\x1a@.martiancloud.tharsis.api.state_version.GetStateVersionsResponse\x12\x8d\x01\n" +
 	"\x12CreateStateVersion\x12A.martiancloud.tharsis.api.state_version.CreateStateVersionRequest\x1a4.martiancloud.tharsis.api.state_version.StateVersion\x12\xaf\x01\n" +
 	"\x19GetStateVersionOutputByID\x12O.martiancloud.tharsis.api.state_version_output.GetStateVersionOutputByIDRequest\x1aA.martiancloud.tharsis.api.state_version_output.StateVersionOutput\x12\xb5\x01\n" +
@@ -463,48 +588,53 @@ func file_state_version_proto_rawDescGZIP() []byte {
 }
 
 var file_state_version_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_state_version_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_state_version_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_state_version_proto_goTypes = []any{
-	(StateVersionSortableField)(0),           // 0: martiancloud.tharsis.api.state_version.StateVersionSortableField
-	(*GetStateVersionByIDRequest)(nil),       // 1: martiancloud.tharsis.api.state_version.GetStateVersionByIDRequest
-	(*GetRunStateVersionRequest)(nil),        // 2: martiancloud.tharsis.api.state_version.GetRunStateVersionRequest
-	(*GetStateVersionsRequest)(nil),          // 3: martiancloud.tharsis.api.state_version.GetStateVersionsRequest
-	(*CreateStateVersionRequest)(nil),        // 4: martiancloud.tharsis.api.state_version.CreateStateVersionRequest
-	(*StateVersion)(nil),                     // 5: martiancloud.tharsis.api.state_version.StateVersion
-	(*GetStateVersionsResponse)(nil),         // 6: martiancloud.tharsis.api.state_version.GetStateVersionsResponse
-	(*PaginationOptions)(nil),                // 7: martiancloud.tharsis.api.pagination.PaginationOptions
-	(*ResourceMetadata)(nil),                 // 8: martiancloud.tharsis.api.metadata.ResourceMetadata
-	(*Actor)(nil),                            // 9: martiancloud.tharsis.api.actor.Actor
-	(*PageInfo)(nil),                         // 10: martiancloud.tharsis.api.pagination.PageInfo
-	(*GetStateVersionOutputByIDRequest)(nil), // 11: martiancloud.tharsis.api.state_version_output.GetStateVersionOutputByIDRequest
-	(*GetStateVersionOutputsRequest)(nil),    // 12: martiancloud.tharsis.api.state_version_output.GetStateVersionOutputsRequest
-	(*StateVersionOutput)(nil),               // 13: martiancloud.tharsis.api.state_version_output.StateVersionOutput
-	(*GetStateVersionOutputsResponse)(nil),   // 14: martiancloud.tharsis.api.state_version_output.GetStateVersionOutputsResponse
+	(StateVersionSortableField)(0),             // 0: martiancloud.tharsis.api.state_version.StateVersionSortableField
+	(*GetStateVersionByIDRequest)(nil),         // 1: martiancloud.tharsis.api.state_version.GetStateVersionByIDRequest
+	(*GetRunStateVersionRequest)(nil),          // 2: martiancloud.tharsis.api.state_version.GetRunStateVersionRequest
+	(*GetCurrentWorkspaceOutputsRequest)(nil),  // 3: martiancloud.tharsis.api.state_version.GetCurrentWorkspaceOutputsRequest
+	(*GetCurrentWorkspaceOutputsResponse)(nil), // 4: martiancloud.tharsis.api.state_version.GetCurrentWorkspaceOutputsResponse
+	(*GetStateVersionsRequest)(nil),            // 5: martiancloud.tharsis.api.state_version.GetStateVersionsRequest
+	(*CreateStateVersionRequest)(nil),          // 6: martiancloud.tharsis.api.state_version.CreateStateVersionRequest
+	(*StateVersion)(nil),                       // 7: martiancloud.tharsis.api.state_version.StateVersion
+	(*GetStateVersionsResponse)(nil),           // 8: martiancloud.tharsis.api.state_version.GetStateVersionsResponse
+	(*StateVersionOutput)(nil),                 // 9: martiancloud.tharsis.api.state_version_output.StateVersionOutput
+	(*PaginationOptions)(nil),                  // 10: martiancloud.tharsis.api.pagination.PaginationOptions
+	(*ResourceMetadata)(nil),                   // 11: martiancloud.tharsis.api.metadata.ResourceMetadata
+	(*Actor)(nil),                              // 12: martiancloud.tharsis.api.actor.Actor
+	(*PageInfo)(nil),                           // 13: martiancloud.tharsis.api.pagination.PageInfo
+	(*GetStateVersionOutputByIDRequest)(nil),   // 14: martiancloud.tharsis.api.state_version_output.GetStateVersionOutputByIDRequest
+	(*GetStateVersionOutputsRequest)(nil),      // 15: martiancloud.tharsis.api.state_version_output.GetStateVersionOutputsRequest
+	(*GetStateVersionOutputsResponse)(nil),     // 16: martiancloud.tharsis.api.state_version_output.GetStateVersionOutputsResponse
 }
 var file_state_version_proto_depIdxs = []int32{
-	7,  // 0: martiancloud.tharsis.api.state_version.GetStateVersionsRequest.pagination_options:type_name -> martiancloud.tharsis.api.pagination.PaginationOptions
-	0,  // 1: martiancloud.tharsis.api.state_version.GetStateVersionsRequest.sort:type_name -> martiancloud.tharsis.api.state_version.StateVersionSortableField
-	8,  // 2: martiancloud.tharsis.api.state_version.StateVersion.metadata:type_name -> martiancloud.tharsis.api.metadata.ResourceMetadata
-	9,  // 3: martiancloud.tharsis.api.state_version.StateVersion.created_by_actor:type_name -> martiancloud.tharsis.api.actor.Actor
-	5,  // 4: martiancloud.tharsis.api.state_version.GetStateVersionsResponse.state_versions:type_name -> martiancloud.tharsis.api.state_version.StateVersion
-	10, // 5: martiancloud.tharsis.api.state_version.GetStateVersionsResponse.page_info:type_name -> martiancloud.tharsis.api.pagination.PageInfo
-	1,  // 6: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersionByID:input_type -> martiancloud.tharsis.api.state_version.GetStateVersionByIDRequest
-	2,  // 7: martiancloud.tharsis.api.state_version.StateVersions.GetRunStateVersion:input_type -> martiancloud.tharsis.api.state_version.GetRunStateVersionRequest
-	3,  // 8: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersions:input_type -> martiancloud.tharsis.api.state_version.GetStateVersionsRequest
-	4,  // 9: martiancloud.tharsis.api.state_version.StateVersions.CreateStateVersion:input_type -> martiancloud.tharsis.api.state_version.CreateStateVersionRequest
-	11, // 10: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersionOutputByID:input_type -> martiancloud.tharsis.api.state_version_output.GetStateVersionOutputByIDRequest
-	12, // 11: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersionOutputs:input_type -> martiancloud.tharsis.api.state_version_output.GetStateVersionOutputsRequest
-	5,  // 12: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersionByID:output_type -> martiancloud.tharsis.api.state_version.StateVersion
-	5,  // 13: martiancloud.tharsis.api.state_version.StateVersions.GetRunStateVersion:output_type -> martiancloud.tharsis.api.state_version.StateVersion
-	6,  // 14: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersions:output_type -> martiancloud.tharsis.api.state_version.GetStateVersionsResponse
-	5,  // 15: martiancloud.tharsis.api.state_version.StateVersions.CreateStateVersion:output_type -> martiancloud.tharsis.api.state_version.StateVersion
-	13, // 16: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersionOutputByID:output_type -> martiancloud.tharsis.api.state_version_output.StateVersionOutput
-	14, // 17: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersionOutputs:output_type -> martiancloud.tharsis.api.state_version_output.GetStateVersionOutputsResponse
-	12, // [12:18] is the sub-list for method output_type
-	6,  // [6:12] is the sub-list for method input_type
-	6,  // [6:6] is the sub-list for extension type_name
-	6,  // [6:6] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	9,  // 0: martiancloud.tharsis.api.state_version.GetCurrentWorkspaceOutputsResponse.state_version_outputs:type_name -> martiancloud.tharsis.api.state_version_output.StateVersionOutput
+	10, // 1: martiancloud.tharsis.api.state_version.GetStateVersionsRequest.pagination_options:type_name -> martiancloud.tharsis.api.pagination.PaginationOptions
+	0,  // 2: martiancloud.tharsis.api.state_version.GetStateVersionsRequest.sort:type_name -> martiancloud.tharsis.api.state_version.StateVersionSortableField
+	11, // 3: martiancloud.tharsis.api.state_version.StateVersion.metadata:type_name -> martiancloud.tharsis.api.metadata.ResourceMetadata
+	12, // 4: martiancloud.tharsis.api.state_version.StateVersion.created_by_actor:type_name -> martiancloud.tharsis.api.actor.Actor
+	7,  // 5: martiancloud.tharsis.api.state_version.GetStateVersionsResponse.state_versions:type_name -> martiancloud.tharsis.api.state_version.StateVersion
+	13, // 6: martiancloud.tharsis.api.state_version.GetStateVersionsResponse.page_info:type_name -> martiancloud.tharsis.api.pagination.PageInfo
+	1,  // 7: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersionByID:input_type -> martiancloud.tharsis.api.state_version.GetStateVersionByIDRequest
+	2,  // 8: martiancloud.tharsis.api.state_version.StateVersions.GetRunStateVersion:input_type -> martiancloud.tharsis.api.state_version.GetRunStateVersionRequest
+	3,  // 9: martiancloud.tharsis.api.state_version.StateVersions.GetCurrentWorkspaceOutputs:input_type -> martiancloud.tharsis.api.state_version.GetCurrentWorkspaceOutputsRequest
+	5,  // 10: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersions:input_type -> martiancloud.tharsis.api.state_version.GetStateVersionsRequest
+	6,  // 11: martiancloud.tharsis.api.state_version.StateVersions.CreateStateVersion:input_type -> martiancloud.tharsis.api.state_version.CreateStateVersionRequest
+	14, // 12: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersionOutputByID:input_type -> martiancloud.tharsis.api.state_version_output.GetStateVersionOutputByIDRequest
+	15, // 13: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersionOutputs:input_type -> martiancloud.tharsis.api.state_version_output.GetStateVersionOutputsRequest
+	7,  // 14: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersionByID:output_type -> martiancloud.tharsis.api.state_version.StateVersion
+	7,  // 15: martiancloud.tharsis.api.state_version.StateVersions.GetRunStateVersion:output_type -> martiancloud.tharsis.api.state_version.StateVersion
+	4,  // 16: martiancloud.tharsis.api.state_version.StateVersions.GetCurrentWorkspaceOutputs:output_type -> martiancloud.tharsis.api.state_version.GetCurrentWorkspaceOutputsResponse
+	8,  // 17: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersions:output_type -> martiancloud.tharsis.api.state_version.GetStateVersionsResponse
+	7,  // 18: martiancloud.tharsis.api.state_version.StateVersions.CreateStateVersion:output_type -> martiancloud.tharsis.api.state_version.StateVersion
+	9,  // 19: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersionOutputByID:output_type -> martiancloud.tharsis.api.state_version_output.StateVersionOutput
+	16, // 20: martiancloud.tharsis.api.state_version.StateVersions.GetStateVersionOutputs:output_type -> martiancloud.tharsis.api.state_version_output.GetStateVersionOutputsResponse
+	14, // [14:21] is the sub-list for method output_type
+	7,  // [7:14] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_state_version_proto_init() }
@@ -516,16 +646,17 @@ func file_state_version_proto_init() {
 	file_metadata_proto_init()
 	file_pagination_proto_init()
 	file_state_version_output_proto_init()
-	file_state_version_proto_msgTypes[2].OneofWrappers = []any{}
 	file_state_version_proto_msgTypes[3].OneofWrappers = []any{}
 	file_state_version_proto_msgTypes[4].OneofWrappers = []any{}
+	file_state_version_proto_msgTypes[5].OneofWrappers = []any{}
+	file_state_version_proto_msgTypes[6].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_state_version_proto_rawDesc), len(file_state_version_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   6,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
