@@ -14,7 +14,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/middleware"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/run"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
@@ -28,7 +28,7 @@ type runController struct {
 	respWriter        response.Writer
 	jwtAuthMiddleware middleware.Handler
 	logger            logger.Logger
-	runService        run.Service
+	serviceCatalog    *services.Catalog
 	maxUploadSize     int
 }
 
@@ -37,14 +37,14 @@ func NewRunController(
 	logger logger.Logger,
 	respWriter response.Writer,
 	jwtAuthMiddleware middleware.Handler,
-	runService run.Service,
+	serviceCatalog *services.Catalog,
 	maxUploadSize int,
 ) Controller {
 	return &runController{
 		respWriter,
 		jwtAuthMiddleware,
 		logger,
-		runService,
+		serviceCatalog,
 		maxUploadSize,
 	}
 }
@@ -65,7 +65,7 @@ func (c *runController) UploadPlanBinary(w http.ResponseWriter, r *http.Request)
 	body := http.MaxBytesReader(w, r.Body, int64(c.maxUploadSize))
 	defer body.Close()
 
-	err := c.runService.UploadPlanBinary(r.Context(), planID, body)
+	err := c.serviceCatalog.RunService.UploadPlanBinary(r.Context(), planID, body)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, c.checkUploadSize(err))
 		return
@@ -105,7 +105,7 @@ func (c *runController) UploadPlanData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = c.runService.ProcessPlanData(r.Context(), planID, planData.Plan, planData.ProviderSchemas)
+	err = c.serviceCatalog.RunService.ProcessPlanData(r.Context(), planID, planData.Plan, planData.ProviderSchemas)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, fmt.Errorf("failed to process plan data: %w", err))
 		return

@@ -17,6 +17,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -489,10 +490,10 @@ func TestPolicy_ServiceAccountAccessForGroup_MultipleApprovers(t *testing.T) {
 		{
 			// Rows come back reversed relative to the request, so pairing a requested ID with a row
 			// by position rather than by ID would blame the wrong service account here.
-			name:              "out of scope approver is reported by its own path",
+			name:              "out of scope approver is reported by its own ID",
 			requestedIDs:      []string{inGroup.Metadata.ID, outside.Metadata.ID},
-			expectErrCode:     errors.EInvalid,
-			expectErrContains: "service account root/other/deployer is outside the scope of group " + groupPath,
+			expectErrCode:     errors.ENotFound,
+			expectErrContains: "service account with ID sa-outside not found in group " + groupPath,
 		},
 		{
 			// Two bad IDs at once: the earlier one in the caller's list wins, so neither failure mode
@@ -500,7 +501,7 @@ func TestPolicy_ServiceAccountAccessForGroup_MultipleApprovers(t *testing.T) {
 			name:              "earliest problem in the request wins",
 			requestedIDs:      []string{"sa-missing", outside.Metadata.ID},
 			expectErrCode:     errors.ENotFound,
-			expectErrContains: "service account with ID sa-missing not found",
+			expectErrContains: "not found",
 		},
 		{
 			name:         "every approver in scope",
@@ -515,6 +516,8 @@ func TestPolicy_ServiceAccountAccessForGroup_MultipleApprovers(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
+			mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.ServiceAccountModelType, mock.Anything).Return(nil).Maybe()
 			mockCaller.On("RequirePermission", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 			mockCaller.On("GetActor").Return(mockCallerActor().WithSubject("mockSubject")).Maybe()
 
@@ -630,28 +633,28 @@ func TestPolicy_ServiceAccountAccessForGroup(t *testing.T) {
 			// A sibling subtree: visible to neither the owning group nor its members.
 			name:              "service account in a sibling subtree",
 			saTRNPath:         "root/other/deployer",
-			expectErrCode:     errors.EInvalid,
-			expectErrContains: "service account root/other/deployer is outside the scope of group " + groupPath,
+			expectErrCode:     errors.ENotFound,
+			expectErrContains: "service account with ID " + saID + " not found in group " + groupPath,
 		},
 		{
 			// A descendant of the owning group. Private visibility runs downwards, so the owning group
 			// cannot reach into its own child.
 			name:              "service account in a descendant",
 			saTRNPath:         groupPath + "/sub/deployer",
-			expectErrCode:     errors.EInvalid,
-			expectErrContains: "is outside the scope of group " + groupPath,
+			expectErrCode:     errors.ENotFound,
+			expectErrContains: "service account with ID " + saID + " not found in group " + groupPath,
 		},
 		{
 			name:              "service account in an unrelated root group",
 			saTRNPath:         "elsewhere/deployer",
-			expectErrCode:     errors.EInvalid,
-			expectErrContains: "is outside the scope of group " + groupPath,
+			expectErrCode:     errors.ENotFound,
+			expectErrContains: "service account with ID " + saID + " not found in group " + groupPath,
 		},
 		{
 			name:              "service account not found",
 			saTRNPath:         "",
 			expectErrCode:     errors.ENotFound,
-			expectErrContains: "service account with ID " + saID + " not found",
+			expectErrContains: "not found",
 		},
 	}
 
@@ -691,6 +694,8 @@ func TestPolicy_ServiceAccountAccessForGroup(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
+			mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.ServiceAccountModelType, mock.Anything).Return(nil).Maybe()
 			mockCaller.On("RequirePermission", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 			mockCaller.On("GetActor").Return(mockCallerActor().WithSubject("mockSubject")).Maybe()
 
@@ -753,6 +758,8 @@ func TestPolicy_ServiceAccountAccessForGroup(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
+			mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.ServiceAccountModelType, mock.Anything).Return(nil).Maybe()
 			mockCaller.On("RequirePermission", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 			mockCaller.On("GetActor").Return(mockCallerActor().WithSubject("mockSubject")).Maybe()
 
@@ -992,62 +999,12 @@ func TestGetPolicyByID(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockPolicies := db.NewMockPolicies(t)
 			tt.setupMocks(mockCaller, mockPolicies)
 
 			dbClient := &db.Client{Policies: mockPolicies}
 			got, err := newTestPolicyService(dbClient).GetPolicyByID(auth.WithCaller(ctx, mockCaller), "policy-1")
-
-			if tt.expectErrorCode != "" {
-				require.Error(t, err)
-				assert.Equal(t, tt.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-			require.NoError(t, err)
-			require.NotNil(t, got)
-			assert.Equal(t, tt.wantID, got.Metadata.ID)
-		})
-	}
-}
-
-func TestGetPolicyByTRN(t *testing.T) {
-	const policyTRN = "trn:policy:root/team/my-policy"
-
-	tests := []struct {
-		name            string
-		setupMocks      func(*auth.MockCaller, *db.MockPolicies)
-		wantID          string
-		expectErrorCode errors.CodeType
-	}{
-		{
-			name: "returns the policy when found",
-			setupMocks: func(mockCaller *auth.MockCaller, mockPolicies *db.MockPolicies) {
-				mockPolicies.On("GetPolicyByTRN", mock.Anything, policyTRN).Return(&models.Policy{
-					GroupID:  "group-1",
-					Metadata: models.ResourceMetadata{ID: "policy-1", TRN: policyTRN},
-				}, nil)
-				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.PolicyModelType, mock.Anything).Return(nil)
-			},
-			wantID: "policy-1",
-		},
-		{
-			name: "returns not found when the policy does not exist",
-			setupMocks: func(_ *auth.MockCaller, mockPolicies *db.MockPolicies) {
-				mockPolicies.On("GetPolicyByTRN", mock.Anything, policyTRN).Return(nil, nil)
-			},
-			expectErrorCode: errors.ENotFound,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
-			mockCaller := auth.NewMockCaller(t)
-			mockPolicies := db.NewMockPolicies(t)
-			tt.setupMocks(mockCaller, mockPolicies)
-
-			dbClient := &db.Client{Policies: mockPolicies}
-			got, err := newTestPolicyService(dbClient).GetPolicyByTRN(auth.WithCaller(ctx, mockCaller), policyTRN)
 
 			if tt.expectErrorCode != "" {
 				require.Error(t, err)
@@ -1321,6 +1278,7 @@ func TestGetPoliciesReferencingManagedIdentity(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockManagedIdentities := db.NewMockManagedIdentities(t)
 			mockPolicies := db.NewMockPolicies(t)
 			tt.setupMocks(mockCaller, mockManagedIdentities, mockPolicies)
@@ -1660,6 +1618,7 @@ func TestUpdatePolicy(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockCaller.On("GetSubject").Return("mockSubject").Maybe()
 			mockPolicies := db.NewMockPolicies(t)
 			mockGroups := db.NewMockGroups(t)
@@ -2049,4 +2008,104 @@ func FuzzValidateScopeRules(f *testing.F) {
 			assert.Contains(t, err.Error(), fmt.Sprintf("scope rule %d ", firstInvalid))
 		}
 	})
+}
+
+// A caller with no access to a policy or managed identity gets the caller's
+// denial for a missing ID and for an existing one, so the response does not say which IDs exist.
+func TestPolicyIDMethodsMissingMatchesDenied(t *testing.T) {
+	const (
+		policyID         = "policy-1"
+		identityID       = "identity-1"
+		serviceAccountID = "sa-1"
+		groupID          = "group-1"
+	)
+
+	existingPolicy := &models.Policy{Metadata: models.ResourceMetadata{ID: policyID}, GroupID: groupID}
+	existingIdentity := &models.ManagedIdentity{Metadata: models.ResourceMetadata{ID: identityID}, GroupID: groupID}
+	existingServiceAccount := models.ServiceAccount{
+		Metadata: models.ResourceMetadata{ID: serviceAccountID, TRN: trn.TypeServiceAccount.Build("root/other/sa-1")},
+		GroupID:  "group-9",
+	}
+	ownerGroup := &models.Group{Metadata: models.ResourceMetadata{ID: groupID}, FullPath: "root/team"}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc Service) error
+	}{
+		{
+			name: "UpdatePolicy",
+			call: func(ctx context.Context, svc Service) error {
+				_, err := svc.UpdatePolicy(ctx, &UpdatePolicyInput{ID: policyID})
+
+				return err
+			},
+		},
+		{
+			name: "GetPoliciesReferencingManagedIdentity",
+			call: func(ctx context.Context, svc Service) error {
+				_, err := svc.GetPoliciesReferencingManagedIdentity(ctx, identityID)
+
+				return err
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(exists bool) error {
+				mockPolicies := db.NewMockPolicies(t)
+				mockIdentities := db.NewMockManagedIdentities(t)
+				mockServiceAccounts := db.NewMockServiceAccounts(t)
+				mockGroups := db.NewMockGroups(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				var foundPolicy *models.Policy
+				var foundIdentity *models.ManagedIdentity
+				var foundServiceAccounts []models.ServiceAccount
+				if exists {
+					foundPolicy = existingPolicy
+					foundIdentity = existingIdentity
+					foundServiceAccounts = []models.ServiceAccount{existingServiceAccount}
+				}
+
+				mockPolicies.On("GetPolicyByID", mock.Anything, policyID).Return(foundPolicy, nil).Maybe()
+				mockIdentities.On("GetManagedIdentityByID", mock.Anything, identityID).Return(foundIdentity, nil).Maybe()
+				mockServiceAccounts.On("GetServiceAccounts", mock.Anything, mock.Anything).
+					Return(&db.ServiceAccountsResult{ServiceAccounts: foundServiceAccounts}, nil).Maybe()
+				mockGroups.On("GetGroupByID", mock.Anything, groupID).Return(ownerGroup, nil).Maybe()
+
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+
+				if test.name == "CreatePolicy with an approver service account" {
+					// The caller can create policies in the group but cannot see the service account.
+					mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+					mockAuthorizer.On("RequireAccessToInheritableResource", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				} else {
+					mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				}
+
+				svc := newTestPolicyService(&db.Client{
+					Policies:          mockPolicies,
+					ManagedIdentities: mockIdentities,
+					ServiceAccounts:   mockServiceAccounts,
+					Groups:            mockGroups,
+				})
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
+		})
+	}
 }

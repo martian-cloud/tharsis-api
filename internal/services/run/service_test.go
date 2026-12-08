@@ -33,7 +33,6 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 type mockDBClient struct {
@@ -138,74 +137,6 @@ func buildDBClientWithMocks(t *testing.T) *mockDBClient {
 	}
 }
 
-func TestRunByTRN(t *testing.T) {
-	sampleRun := &models.Run{
-		Metadata: models.ResourceMetadata{
-			ID:  "run-id-1",
-			TRN: trn.TypeRun.Build("run-gid-1"),
-		},
-		WorkspaceID: "workspace-1",
-		Status:      models.RunPlanned,
-	}
-
-	type testCase struct {
-		name            string
-		authError       error
-		run             *models.Run
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name: "successfully get run by trn",
-			run:  sampleRun,
-		},
-		{
-			name:            "run not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "subject is not authorized to view run",
-			run:             sampleRun,
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockRuns := db.NewMockRuns(t)
-
-			mockRuns.On("GetRunByTRN", mock.Anything, sampleRun.Metadata.TRN).Return(test.run, nil)
-
-			if test.run != nil {
-				mockCaller.On("RequirePermission", mock.Anything, models.ViewRunPermission, mock.Anything, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				Runs: mockRuns,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualRun, err := service.GetRunByTRN(auth.WithCaller(ctx, mockCaller), sampleRun.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.run, actualRun)
-		})
-	}
-}
-
 func TestGetRunByID(t *testing.T) {
 	sampleRun := &models.Run{
 		Metadata: models.ResourceMetadata{
@@ -244,6 +175,7 @@ func TestGetRunByID(t *testing.T) {
 			ctx := context.Background()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockRuns := db.NewMockRuns(t)
 
 			mockRuns.On("GetRunByID", mock.Anything, sampleRun.Metadata.ID).Return(test.run, nil)
@@ -1157,6 +1089,7 @@ func TestGetPlanCheckResults(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockRuns := db.NewMockRuns(t)
 			mockArtifactStore := workspace.NewMockArtifactStore(t)
 
@@ -1312,6 +1245,7 @@ func TestGetPolicyCheckPolicyMessages(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockRuns := db.NewMockRuns(t)
 			mockArtifactStore := workspace.NewMockArtifactStore(t)
 
@@ -1408,6 +1342,7 @@ func TestUploadPlanBinary(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			// Authorization happens before the command runs, so a missing plan never reaches the permission check.
 			if !test.missingRun {
 				mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunPermission, mock.Anything, mock.Anything).Return(test.authError)
@@ -2056,6 +1991,7 @@ func TestSetVariablesIncludedInTFConfig(t *testing.T) {
 
 			mockRuns := db.NewMockRuns(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockArtifactStore := workspace.NewMockArtifactStore(t)
 
 			sampleVariables := []runvariables.Variable{
@@ -2823,6 +2759,7 @@ func TestApproveRunGateAuthorization(t *testing.T) {
 			mockRuns := db.NewMockRuns(t)
 			mockWorkspaces := db.NewMockWorkspaces(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			if test.expectErrorCode != errors.EInvalid {
 				mockRunGates.On("GetRunGateByID", mock.Anything, "gate-1").Return(test.gate, nil)
@@ -2936,12 +2873,20 @@ func TestOverrideRunGateAuthorization(t *testing.T) {
 		name            string
 		expectErrorCode errors.CodeType
 		isAdmin         bool
+		runDeleted      bool
 	}
 
 	testCases := []testCase{
 		{
 			name: "subject holds both rights",
 			gate: gateWithRules,
+		},
+		{
+			// The run is deleted between the view check and the run lookup.
+			name:            "run no longer exists",
+			gate:            gateWithRules,
+			runDeleted:      true,
+			expectErrorCode: errors.ENotFound,
 		},
 		{
 			// Admin mode skips the override permission, but the view check still runs — it is
@@ -2990,7 +2935,9 @@ func TestOverrideRunGateAuthorization(t *testing.T) {
 			mockCaller.On("RequirePermission", mock.Anything, models.ViewRunPermission, mock.Anything, mock.Anything).
 				Return(test.viewError)
 
-			if test.viewError == nil {
+			if test.runDeleted {
+				mockRuns.On("GetRunByID", mock.Anything, "run-1").Return(nil, nil)
+			} else if test.viewError == nil {
 				mockRuns.On("GetRunByID", mock.Anything, "run-1").Return(sampleRun, nil)
 				mockCaller.On("IsAdminModeActivated", mock.Anything).Return(test.isAdmin)
 				if !test.isAdmin {
@@ -3308,6 +3255,7 @@ func TestService_ReportRunPolicyOutcomes(t *testing.T) {
 	for _, test := range testCases {
 		t.Run(test.name, func(t *testing.T) {
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockRuns := db.NewMockRuns(t)
 
 			mockRuns.On("GetRunByNodeID", mock.Anything, "check-1").Return(test.run, nil)
@@ -3345,7 +3293,7 @@ func TestService_ReportRunPolicyOutcomes(t *testing.T) {
 	}
 }
 
-func TestService_GetRunGateByTRN(t *testing.T) {
+func TestService_GetRunGateByID(t *testing.T) {
 	sampleGate := &models.RunGate{
 		Metadata: models.ResourceMetadata{ID: "gate-1", TRN: "trn:run_gate:acme/ws/gate-1"},
 		RunID:    "run-1",
@@ -3379,10 +3327,11 @@ func TestService_GetRunGateByTRN(t *testing.T) {
 	for _, test := range testCases {
 		t.Run(test.name, func(t *testing.T) {
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockRunGates := db.NewMockRunGates(t)
 			mockRuns := db.NewMockRuns(t)
 
-			mockRunGates.On("GetRunGateByTRN", mock.Anything, "trn:run_gate:acme/ws/gate-1").Return(test.gate, nil)
+			mockRunGates.On("GetRunGateByID", mock.Anything, "gate-1").Return(test.gate, nil)
 			if test.gate != nil {
 				// requireRunViewAccess resolves the run's workspace before checking the permission.
 				mockRuns.On("GetWorkspaceIDForRun", mock.Anything, "run-1").Return("workspace-1", nil)
@@ -3397,7 +3346,7 @@ func TestService_GetRunGateByTRN(t *testing.T) {
 				},
 			}
 
-			result, err := service.GetRunGateByTRN(auth.WithCaller(context.Background(), mockCaller), "trn:run_gate:acme/ws/gate-1")
+			result, err := service.GetRunGateByID(auth.WithCaller(context.Background(), mockCaller), "gate-1")
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
@@ -3457,6 +3406,7 @@ func TestService_GetRunGateApprovalByID(t *testing.T) {
 	for _, test := range testCases {
 		t.Run(test.name, func(t *testing.T) {
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockRunGates := db.NewMockRunGates(t)
 			mockRunGateApprovals := db.NewMockRunGateApprovals(t)
 			mockRuns := db.NewMockRuns(t)
@@ -3480,88 +3430,6 @@ func TestService_GetRunGateApprovalByID(t *testing.T) {
 			}
 
 			result, err := service.GetRunGateApprovalByID(auth.WithCaller(context.Background(), mockCaller), "approval-1")
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, "approval-1", result.Metadata.ID)
-		})
-	}
-}
-
-func TestService_GetRunGateApprovalByTRN(t *testing.T) {
-	sampleApproval := &models.RunGateApproval{
-		Metadata:  models.ResourceMetadata{ID: "approval-1", TRN: "trn:run_gate_approval:acme/ws/gate-1/approval-1"},
-		RunGateID: "gate-1",
-	}
-	sampleGate := &models.RunGate{
-		Metadata: models.ResourceMetadata{ID: "gate-1"},
-		RunID:    "run-1",
-	}
-
-	type testCase struct {
-		approval        *models.RunGateApproval
-		gate            *models.RunGate
-		authError       error
-		name            string
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:     "subject is authorized",
-			approval: sampleApproval,
-			gate:     sampleGate,
-		},
-		{
-			name:            "approval does not exist",
-			approval:        nil,
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "the approval's gate does not exist",
-			approval:        sampleApproval,
-			gate:            nil,
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "subject cannot view the run",
-			approval:        sampleApproval,
-			gate:            sampleGate,
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			mockCaller := auth.NewMockCaller(t)
-			mockRunGates := db.NewMockRunGates(t)
-			mockRunGateApprovals := db.NewMockRunGateApprovals(t)
-			mockRuns := db.NewMockRuns(t)
-
-			mockRunGateApprovals.On("GetRunGateApprovalByTRN", mock.Anything, "trn:run_gate_approval:acme/ws/gate-1/approval-1").Return(test.approval, nil)
-			if test.approval != nil {
-				mockRunGates.On("GetRunGateByID", mock.Anything, "gate-1").Return(test.gate, nil)
-			}
-			if test.gate != nil {
-				mockRuns.On("GetWorkspaceIDForRun", mock.Anything, "run-1").Return("workspace-1", nil)
-				mockCaller.On("RequirePermission", mock.Anything, models.ViewRunPermission, mock.Anything, mock.Anything).
-					Return(test.authError)
-			}
-
-			service := &service{
-				dbClient: &db.Client{
-					RunGates:         mockRunGates,
-					RunGateApprovals: mockRunGateApprovals,
-					Runs:             mockRuns,
-				},
-			}
-
-			result, err := service.GetRunGateApprovalByTRN(auth.WithCaller(context.Background(), mockCaller), "trn:run_gate_approval:acme/ws/gate-1/approval-1")
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
@@ -3612,6 +3480,7 @@ func TestService_GetRunGateApprovalsByGateID(t *testing.T) {
 	for _, test := range testCases {
 		t.Run(test.name, func(t *testing.T) {
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockRunGates := db.NewMockRunGates(t)
 			mockRunGateApprovals := db.NewMockRunGateApprovals(t)
 			mockRuns := db.NewMockRuns(t)
@@ -3775,4 +3644,119 @@ func FuzzCallerHasRootNamespaceAccess(f *testing.F) {
 		// No memberships never grants access.
 		assert.False(t, callerHasRootNamespaceAccess(workspacePath, nil))
 	})
+}
+
+// A caller with no memberships gets the caller's denial for a missing ID and for an existing one it
+// cannot access, so the response does not say which IDs exist.
+func TestRunIDMethodsMissingMatchesDenied(t *testing.T) {
+	const (
+		runID       = "run-1"
+		workspaceID = "workspace-1"
+		gateID      = "gate-1"
+	)
+
+	existingRun := &models.Run{Metadata: models.ResourceMetadata{ID: runID}, WorkspaceID: workspaceID}
+	existingGate := &models.RunGate{Metadata: models.ResourceMetadata{ID: gateID}, RunID: runID}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc *service) error
+	}{
+		{
+			name: "ApplyRun",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.ApplyRun(ctx, runID, nil)
+
+				return err
+			},
+		},
+		{
+			name: "DiscardRun",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.DiscardRun(ctx, &DiscardRunInput{RunID: runID})
+
+				return err
+			},
+		},
+		{
+			name: "UndiscardRun",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.UndiscardRun(ctx, &UndiscardRunInput{RunID: runID})
+
+				return err
+			},
+		},
+		{
+			name: "GetRunByID",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetRunByID(ctx, runID)
+
+				return err
+			},
+		},
+		{
+			name: "GetRunVariables",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetRunVariables(ctx, runID, false)
+
+				return err
+			},
+		},
+		{
+			name: "SetVariablesIncludedInTFConfig",
+			call: func(ctx context.Context, svc *service) error {
+				return svc.SetVariablesIncludedInTFConfig(ctx, &SetVariablesIncludedInTFConfigInput{RunID: runID})
+			},
+		},
+		{
+			name: "OverrideRunGate",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.OverrideRunGate(ctx, gateID, nil)
+
+				return err
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(runExists bool) error {
+				mockRuns := db.NewMockRuns(t)
+				mockRunGates := db.NewMockRunGates(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				var foundRun *models.Run
+				var foundGate *models.RunGate
+				if runExists {
+					foundRun = existingRun
+					foundGate = existingGate
+				}
+
+				mockRuns.On("GetRunByID", mock.Anything, runID).Return(foundRun, nil).Maybe()
+				mockRunGates.On("GetRunGateByID", mock.Anything, gateID).Return(foundGate, nil).Maybe()
+				mockRuns.On("GetWorkspaceIDForRun", mock.Anything, runID).Return(workspaceID, nil).Maybe()
+
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+
+				svc := &service{dbClient: &db.Client{Runs: mockRuns, RunGates: mockRunGates}}
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
+		})
+	}
 }

@@ -131,13 +131,11 @@ type InstallationPackage struct {
 // Service implements all the Terraform provider mirror functionality.
 type Service interface {
 	GetProviderVersionMirrorByID(ctx context.Context, id string) (*models.TerraformProviderVersionMirror, error)
-	GetProviderVersionMirrorByTRN(ctx context.Context, trn string) (*models.TerraformProviderVersionMirror, error)
 	GetProviderVersionMirrorsByIDs(ctx context.Context, idList []string) ([]models.TerraformProviderVersionMirror, error)
 	GetProviderVersionMirrors(ctx context.Context, input *GetProviderVersionMirrorsInput) (*db.ProviderVersionMirrorsResult, error)
 	CreateProviderVersionMirror(ctx context.Context, input *CreateProviderVersionMirrorInput) (*models.TerraformProviderVersionMirror, error)
 	DeleteProviderVersionMirror(ctx context.Context, input *DeleteProviderVersionMirrorInput) error
 	GetProviderPlatformMirrorByID(ctx context.Context, id string) (*models.TerraformProviderPlatformMirror, error)
-	GetProviderPlatformMirrorByTRN(ctx context.Context, trn string) (*models.TerraformProviderPlatformMirror, error)
 	GetProviderPlatformMirrors(ctx context.Context, input *GetProviderPlatformMirrorsInput) (*db.ProviderPlatformMirrorsResult, error)
 	DeleteProviderPlatformMirror(ctx context.Context, input *DeleteProviderPlatformMirrorInput) error
 	UploadInstallationPackage(ctx context.Context, input *UploadInstallationPackageInput) error
@@ -182,36 +180,13 @@ func (s *service) GetProviderVersionMirrorByID(ctx context.Context, id string) (
 
 	versionMirror, err := s.getVersionMirrorByID(ctx, id)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider version mirror", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	// Provider mirror is available to anyone within a group hierarchy.
-	err = caller.RequireAccessToInheritableResource(ctx, types.TerraformProviderMirrorModelType, auth.WithGroupID(versionMirror.GroupID))
-	if err != nil {
-		return nil, err
-	}
-
-	return versionMirror, nil
-}
-
-func (s *service) GetProviderVersionMirrorByTRN(ctx context.Context, trn string) (*models.TerraformProviderVersionMirror, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetProviderVersionMirrorByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	versionMirror, err := s.dbClient.TerraformProviderVersionMirrors.GetVersionMirrorByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider version mirror", errors.WithSpan(span))
-	}
-
-	if versionMirror == nil {
-		return nil, errors.New("provider version mirror not found", errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
 	err = caller.RequireAccessToInheritableResource(ctx, types.TerraformProviderMirrorModelType, auth.WithGroupID(versionMirror.GroupID))
 	if err != nil {
 		return nil, err
@@ -500,43 +475,18 @@ func (s *service) GetProviderPlatformMirrorByID(ctx context.Context, id string) 
 
 	platformMirror, err := s.getPlatformMirrorByID(ctx, id)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider platform mirror", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	versionMirror, err := s.getVersionMirrorByID(ctx, platformMirror.VersionMirrorID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider version mirror", errors.WithSpan(span))
-	}
-
-	err = caller.RequireAccessToInheritableResource(ctx, types.TerraformProviderMirrorModelType, auth.WithGroupID(versionMirror.GroupID))
-	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
-	}
-
-	return platformMirror, nil
-}
-
-func (s *service) GetProviderPlatformMirrorByTRN(ctx context.Context, trn string) (*models.TerraformProviderPlatformMirror, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetProviderPlatformMirrorByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	platformMirror, err := s.dbClient.TerraformProviderPlatformMirrors.GetPlatformMirrorByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider platform mirror", errors.WithSpan(span))
-	}
-
-	if platformMirror == nil {
-		return nil, errors.New("provider platform mirror not found", errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	versionMirror, err := s.getVersionMirrorByID(ctx, platformMirror.VersionMirrorID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider version mirror", errors.WithSpan(span))
 	}
 
 	err = caller.RequireAccessToInheritableResource(ctx, types.TerraformProviderMirrorModelType, auth.WithGroupID(versionMirror.GroupID))
@@ -558,7 +508,10 @@ func (s *service) GetProviderPlatformMirrors(ctx context.Context, input *GetProv
 
 	versionMirror, err := s.getVersionMirrorByID(ctx, input.VersionMirrorID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider version mirror", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	err = caller.RequireAccessToInheritableResource(ctx, types.TerraformProviderMirrorModelType, auth.WithGroupID(versionMirror.GroupID))
@@ -595,7 +548,10 @@ func (s *service) DeleteProviderPlatformMirror(ctx context.Context, input *Delet
 
 	versionMirror, err := s.getVersionMirrorByID(ctx, input.PlatformMirror.VersionMirrorID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider version mirror", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	err = caller.RequirePermission(ctx, models.DeleteTerraformProviderMirrorPermission, auth.WithGroupID(versionMirror.GroupID))
@@ -641,7 +597,10 @@ func (s *service) UploadInstallationPackage(ctx context.Context, input *UploadIn
 
 	versionMirror, err := s.getVersionMirrorByID(ctx, input.VersionMirrorID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider version mirror", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	err = caller.RequirePermission(ctx, models.CreateTerraformProviderMirrorPermission, auth.WithGroupID(versionMirror.GroupID))
@@ -761,6 +720,9 @@ func (s *service) GetAvailableProviderVersions(ctx context.Context, input *GetAv
 
 	group, err := s.getGroupByFullPath(ctx, input.GroupPath)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
@@ -816,6 +778,9 @@ func (s *service) GetAvailableInstallationPackages(ctx context.Context, input *G
 
 	group, err := s.getGroupByFullPath(ctx, input.GroupPath)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
@@ -886,6 +851,9 @@ func (s *service) GetInstallationPackage(ctx context.Context, input *GetInstalla
 
 	group, err := s.getGroupByFullPath(ctx, input.GroupPath)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 

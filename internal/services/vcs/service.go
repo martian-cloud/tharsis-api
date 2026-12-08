@@ -264,21 +264,18 @@ type createUploadConfigurationVersionInput struct {
 // Service implements all the functionality related to version control providers.
 type Service interface {
 	GetVCSProviderByID(ctx context.Context, id string) (*models.VCSProvider, error)
-	GetVCSProviderByTRN(ctx context.Context, trn string) (*models.VCSProvider, error)
 	GetVCSProviders(ctx context.Context, input *GetVCSProvidersInput) (*db.VCSProvidersResult, error)
 	GetVCSProvidersByIDs(ctx context.Context, idList []string) ([]models.VCSProvider, error)
 	CreateVCSProvider(ctx context.Context, input *CreateVCSProviderInput) (*CreateVCSProviderResponse, error)
 	UpdateVCSProvider(ctx context.Context, input *UpdateVCSProviderInput) (*models.VCSProvider, error)
 	DeleteVCSProvider(ctx context.Context, input *DeleteVCSProviderInput) error
 	GetWorkspaceVCSProviderLinkByID(ctx context.Context, id string) (*models.WorkspaceVCSProviderLink, error)
-	GetWorkspaceVCSProviderLinkByTRN(ctx context.Context, trn string) (*models.WorkspaceVCSProviderLink, error)
 	GetWorkspaceVCSProviderLinkByWorkspaceID(ctx context.Context, workspaceID string) (*models.WorkspaceVCSProviderLink, error)
 	CreateWorkspaceVCSProviderLink(ctx context.Context, input *CreateWorkspaceVCSProviderLinkInput) (*CreateWorkspaceVCSProviderLinkResponse, error)
 	UpdateWorkspaceVCSProviderLink(ctx context.Context, input *UpdateWorkspaceVCSProviderLinkInput) (*models.WorkspaceVCSProviderLink, error)
 	DeleteWorkspaceVCSProviderLink(ctx context.Context, input *DeleteWorkspaceVCSProviderLinkInput) error
 	ResetWorkspaceVCSProviderLinkWebhookToken(ctx context.Context, input *ResetWorkspaceVCSProviderLinkWebhookTokenInput) (*ResetWorkspaceVCSProviderLinkWebhookTokenResponse, error)
 	GetVCSEventByID(ctx context.Context, id string) (*models.VCSEvent, error)
-	GetVCSEventByTRN(ctx context.Context, trn string) (*models.VCSEvent, error)
 	GetVCSEvents(ctx context.Context, input *GetVCSEventsInput) (*db.VCSEventsResult, error)
 	GetVCSEventsByIDs(ctx context.Context, idList []string) ([]models.VCSEvent, error)
 	CreateVCSRun(ctx context.Context, input *CreateVCSRunInput) error
@@ -374,33 +371,7 @@ func (s *service) GetVCSProviderByID(ctx context.Context, id string) (*models.VC
 	}
 
 	if provider == nil {
-		return nil, errors.New("VCS provider with ID %s not found", id, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	err = caller.RequirePermission(ctx, models.ViewVCSProviderPermission, auth.WithGroupID(provider.GroupID))
-	if err != nil {
-		return nil, err
-	}
-
-	return provider, nil
-}
-
-func (s *service) GetVCSProviderByTRN(ctx context.Context, trn string) (*models.VCSProvider, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetVCSProviderByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	provider, err := s.dbClient.VCSProviders.GetProviderByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider by TRN", errors.WithSpan(span))
-	}
-
-	if provider == nil {
-		return nil, errors.New("VCS provider with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewVCSProviderPermission, auth.WithGroupID(provider.GroupID))
@@ -814,33 +785,7 @@ func (s *service) GetWorkspaceVCSProviderLinkByID(ctx context.Context, id string
 	}
 
 	if link == nil {
-		return nil, errors.New("workspace vcs provider link with ID %s not found", id, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	err = caller.RequirePermission(ctx, models.ViewWorkspacePermission, auth.WithWorkspaceID(link.WorkspaceID))
-	if err != nil {
-		return nil, err
-	}
-
-	return link, nil
-}
-
-func (s *service) GetWorkspaceVCSProviderLinkByTRN(ctx context.Context, trn string) (*models.WorkspaceVCSProviderLink, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetWorkspaceVCSProviderLinkByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	link, err := s.dbClient.WorkspaceVCSProviderLinks.GetLinkByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get link by TRN", errors.WithSpan(span))
-	}
-
-	if link == nil {
-		return nil, errors.New("workspace vcs provider link with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewWorkspacePermission, auth.WithWorkspaceID(link.WorkspaceID))
@@ -873,7 +818,7 @@ func (s *service) CreateWorkspaceVCSProviderLink(ctx context.Context, input *Cre
 	}
 
 	if vp == nil {
-		return nil, errors.New("vcs provider with id %s not found", input.ProviderID, errors.WithErrorCode(errors.EInvalid), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	// Get the group path.
@@ -1208,7 +1153,7 @@ func (s *service) ResetWorkspaceVCSProviderLinkWebhookToken(ctx context.Context,
 	}
 
 	if link == nil {
-		return nil, errors.New("workspace vcs provider link with ID %s not found", input.LinkID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateWorkspacePermission, auth.WithWorkspaceID(link.WorkspaceID))
@@ -1322,34 +1267,7 @@ func (s *service) GetVCSEventByID(ctx context.Context, id string) (*models.VCSEv
 	}
 
 	if event == nil {
-		return nil, errors.New("vcs event with id %s not found", id, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	err = caller.RequirePermission(ctx, models.ViewVCSProviderPermission, auth.WithWorkspaceID(event.WorkspaceID))
-	if err != nil {
-		return nil, err
-	}
-
-	return event, nil
-}
-
-func (s *service) GetVCSEventByTRN(ctx context.Context, trn string) (*models.VCSEvent, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetVCSEventByTRN")
-	// TODO: Consider setting trace/span attributes for the input.
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	event, err := s.dbClient.VCSEvents.GetEventByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get event by TRN", errors.WithSpan(span))
-	}
-
-	if event == nil {
-		return nil, errors.New("vcs event with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewVCSProviderPermission, auth.WithWorkspaceID(event.WorkspaceID))
@@ -1851,7 +1769,7 @@ func (s *service) ProcessOAuth(ctx context.Context, input *ProcessOAuthInput) er
 	}
 
 	if vp == nil {
-		return errors.New("VCS provider not found", errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return caller.UnauthorizedError(ctx, false)
 	}
 
 	// Require UpdateVCSProviderPermission since we're updating the provider's values.

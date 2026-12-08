@@ -613,12 +613,17 @@ func (r *WorkspaceResolver) EffectiveCleanupPolicies(ctx context.Context) ([]*Cl
 
 // DEPRECATED: use node query instead
 func workspaceQuery(ctx context.Context, args *WorkspaceQueryArgs) (*WorkspaceResolver, error) {
-	ws, err := getServiceCatalog(ctx).WorkspaceService.GetWorkspaceByTRN(ctx, trn.TypeWorkspace.Build(args.FullPath))
+	model, err := getServiceCatalog(ctx).FetchModel(ctx, trn.TypeWorkspace.Build(args.FullPath))
 	if err != nil {
 		if errors.ErrorCode(err) == errors.ENotFound {
 			return nil, nil
 		}
 		return nil, err
+	}
+
+	ws, ok := model.(*models.Workspace)
+	if !ok {
+		return nil, errors.New("expected workspace model type, got %T", model)
 	}
 
 	return &WorkspaceResolver{workspace: ws}, nil

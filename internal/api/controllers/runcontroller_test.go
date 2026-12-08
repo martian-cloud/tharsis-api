@@ -17,6 +17,7 @@ import (
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	runservice "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/run"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
@@ -26,7 +27,7 @@ const testPlanMaxUploadSize = 200
 func newRunControllerRouter(svc runservice.Service) chi.Router {
 	testLogger, _ := logger.NewForTest()
 	router := chi.NewRouter()
-	NewRunController(testLogger, response.NewWriter(testLogger), passthroughMiddleware, svc, testPlanMaxUploadSize).RegisterRoutes(router)
+	NewRunController(testLogger, response.NewWriter(testLogger), passthroughMiddleware, &services.Catalog{RunService: svc}, testPlanMaxUploadSize).RegisterRoutes(router)
 	return router
 }
 

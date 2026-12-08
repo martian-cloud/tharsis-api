@@ -641,7 +641,7 @@ func TestMarkRecipientClicked(t *testing.T) {
 			name:            "caller is not the recipient",
 			caller:          auth.NewUserCaller(&models.User{Email: "someone-else@example.com"}, nil, nil, nil, nil),
 			result:          recipient,
-			expectErrorCode: errors.EForbidden,
+			expectErrorCode: errors.ENotFound,
 		},
 		{
 			name:   "already clicked is a no-op",
@@ -682,4 +682,39 @@ func TestMarkRecipientClicked(t *testing.T) {
 			require.NotNil(t, got)
 		})
 	}
+}
+
+// A caller who is not the recipient gets the same error as for a recipient ID that does not exist.
+func TestMarkRecipientClickedMissingMatchesNotRecipient(t *testing.T) {
+	existingRecipient := &models.EmailRecipient{
+		Metadata: models.ResourceMetadata{ID: "recipient-1"},
+		Address:  "recipient@example.com",
+	}
+
+	run := func(exists bool) error {
+		mockRecipients := db.NewMockEmailRecipients(t)
+
+		var found *models.EmailRecipient
+		if exists {
+			found = existingRecipient
+		}
+
+		mockRecipients.On("GetRecipientByID", mock.Anything, "recipient-1").Return(found, nil)
+
+		caller := auth.NewUserCaller(&models.User{Email: "someone-else@example.com"}, nil, nil, nil, nil)
+		svc := &service{dbClient: &db.Client{EmailRecipients: mockRecipients}}
+
+		_, err := svc.MarkRecipientClicked(auth.WithCaller(t.Context(), caller), "recipient-1")
+
+		return err
+	}
+
+	missingErr := run(false)
+	deniedErr := run(true)
+
+	require.Error(t, missingErr)
+	require.Error(t, deniedErr)
+	assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+	assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+	assert.Equal(t, deniedErr.Error(), missingErr.Error())
 }

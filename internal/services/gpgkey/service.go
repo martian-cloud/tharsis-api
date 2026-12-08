@@ -42,7 +42,6 @@ type GetGPGKeysInput struct {
 // Service implements all gpg key related functionality
 type Service interface {
 	GetGPGKeyByID(ctx context.Context, id string) (*models.GPGKey, error)
-	GetGPGKeyByTRN(ctx context.Context, trn string) (*models.GPGKey, error)
 	GetGPGKeys(ctx context.Context, input *GetGPGKeysInput) (*db.GPGKeysResult, error)
 	GetGPGKeysByIDs(ctx context.Context, idList []string) ([]models.GPGKey, error)
 	CreateGPGKey(ctx context.Context, input *CreateGPGKeyInput) (*models.GPGKey, error)
@@ -222,34 +221,7 @@ func (s *service) GetGPGKeyByID(ctx context.Context, id string) (*models.GPGKey,
 	}
 
 	if gpgKey == nil {
-		return nil, errors.New("gpg key with ID %s not found", id, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	err = caller.RequireAccessToInheritableResource(ctx, types.GPGKeyModelType, auth.WithGroupID(gpgKey.GroupID))
-	if err != nil {
-		return nil, err
-	}
-
-	return gpgKey, nil
-}
-
-func (s *service) GetGPGKeyByTRN(ctx context.Context, trn string) (*models.GPGKey, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetGPGKeyByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	// Get gpgKey from DB
-	gpgKey, err := s.dbClient.GPGKeys.GetGPGKeyByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get GPG key by TRN", errors.WithSpan(span))
-	}
-
-	if gpgKey == nil {
-		return nil, errors.New("gpg key with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequireAccessToInheritableResource(ctx, types.GPGKeyModelType, auth.WithGroupID(gpgKey.GroupID))

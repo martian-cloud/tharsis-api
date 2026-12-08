@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/serviceaccount"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
@@ -24,7 +25,7 @@ type noServiceAccountService struct {
 func newServiceAccountControllerRouter() chi.Router {
 	testLogger, _ := logger.NewForTest()
 	router := chi.NewRouter()
-	NewServiceAccountController(testLogger, response.NewWriter(testLogger), noServiceAccountService{}).RegisterRoutes(router)
+	NewServiceAccountController(testLogger, response.NewWriter(testLogger), &services.Catalog{ServiceAccountService: noServiceAccountService{}}).RegisterRoutes(router)
 	return router
 }
 

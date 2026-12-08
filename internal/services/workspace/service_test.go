@@ -531,6 +531,7 @@ func TestGetWorkspaceByID(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockWorkspaces := db.NewMockWorkspaces(t)
 
 			mockWorkspaces.On("GetWorkspaceByID", mock.Anything, test.workspaceID).Return(test.workspace, nil)
@@ -556,80 +557,6 @@ func TestGetWorkspaceByID(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, test.workspace, workspace)
-		})
-	}
-}
-
-func TestGetWorkspaceByTRN(t *testing.T) {
-	sampleWorkspace := &models.Workspace{
-		Metadata: models.ResourceMetadata{
-			ID:  "workspace-1",
-			TRN: trn.TypeWorkspace.Build("group/workspace-name"),
-		},
-		Name:     "workspace-name",
-		FullPath: "group/workspace-name",
-		GroupID:  "group-1",
-	}
-
-	type testCase struct {
-		name            string
-		authError       error
-		workspace       *models.Workspace
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:      "successfully get workspace by trn",
-			workspace: sampleWorkspace,
-		},
-		{
-			name:            "workspace not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name: "subject is not authorized to view workspace",
-			workspace: &models.Workspace{
-				Metadata: sampleWorkspace.Metadata,
-				Name:     sampleWorkspace.Name,
-				FullPath: sampleWorkspace.FullPath,
-				GroupID:  sampleWorkspace.GroupID,
-			},
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockWorkspaces := db.NewMockWorkspaces(t)
-
-			mockWorkspaces.On("GetWorkspaceByTRN", mock.Anything, sampleWorkspace.Metadata.TRN).Return(test.workspace, nil)
-
-			if test.workspace != nil {
-				mockCaller.On("RequirePermission", mock.Anything, models.ViewWorkspacePermission, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				Workspaces: mockWorkspaces,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualWorkspace, err := service.GetWorkspaceByTRN(auth.WithCaller(ctx, mockCaller), sampleWorkspace.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.workspace, actualWorkspace)
 		})
 	}
 }
@@ -673,6 +600,7 @@ func TestGetWorkspaceRoleBindingByID(t *testing.T) {
 			ctx := t.Context()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockBindings := db.NewMockWorkspaceRoleBindings(t)
 
 			mockBindings.On("GetWorkspaceRoleBindingByID", mock.Anything, bindingID).Return(test.binding, nil)
@@ -690,74 +618,6 @@ func TestGetWorkspaceRoleBindingByID(t *testing.T) {
 			}
 
 			actualBinding, err := service.GetWorkspaceRoleBindingByID(auth.WithCaller(ctx, mockCaller), bindingID)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.binding, actualBinding)
-		})
-	}
-}
-
-func TestGetWorkspaceRoleBindingByTRN(t *testing.T) {
-	workspaceID := "workspace-1"
-	bindingTRN := trn.TypeWorkspaceRoleBinding.Build("group/workspace-name")
-
-	sampleBinding := &models.WorkspaceRoleBinding{
-		Metadata:    models.ResourceMetadata{ID: "binding-1", TRN: bindingTRN},
-		WorkspaceID: workspaceID,
-		RoleID:      "role-1",
-	}
-
-	type testCase struct {
-		name            string
-		binding         *models.WorkspaceRoleBinding
-		authError       error
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:    "successfully get workspace role binding by TRN",
-			binding: sampleBinding,
-		},
-		{
-			name:            "workspace role binding not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "subject is not authorized to view workspace role binding",
-			binding:         sampleBinding,
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockBindings := db.NewMockWorkspaceRoleBindings(t)
-
-			mockBindings.On("GetWorkspaceRoleBindingByTRN", mock.Anything, bindingTRN).Return(test.binding, nil)
-
-			if test.binding != nil {
-				mockCaller.On("RequirePermission", mock.Anything, models.ViewWorkspaceRoleBindingPermission, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				WorkspaceRoleBindings: mockBindings,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualBinding, err := service.GetWorkspaceRoleBindingByTRN(auth.WithCaller(ctx, mockCaller), bindingTRN)
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
@@ -882,6 +742,7 @@ func TestGetStateVersionByID(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockStateVersions := db.NewMockStateVersions(t)
 
 			mockStateVersions.On("GetStateVersionByID", mock.Anything, test.stateVersionID).Return(test.stateVersion, nil)
@@ -907,146 +768,6 @@ func TestGetStateVersionByID(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, test.stateVersion, stateVersion)
-		})
-	}
-}
-
-func TestGetStateVersionByTRN(t *testing.T) {
-	sampleStateVersion := &models.StateVersion{
-		Metadata: models.ResourceMetadata{
-			ID:  "state-version-1",
-			TRN: trn.TypeStateVersion.Build("state-version-gid-1"),
-		},
-		WorkspaceID: "workspace-1",
-	}
-
-	type testCase struct {
-		name            string
-		authError       error
-		stateVersion    *models.StateVersion
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:         "successfully get state version by trn",
-			stateVersion: sampleStateVersion,
-		},
-		{
-			name:            "state version not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name: "subject is not authorized to view state version",
-			stateVersion: &models.StateVersion{
-				Metadata:    sampleStateVersion.Metadata,
-				WorkspaceID: sampleStateVersion.WorkspaceID,
-			},
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockStateVersions := db.NewMockStateVersions(t)
-
-			mockStateVersions.On("GetStateVersionByTRN", mock.Anything, sampleStateVersion.Metadata.TRN).Return(test.stateVersion, nil)
-
-			if test.stateVersion != nil {
-				mockCaller.On("RequirePermission", mock.Anything, models.ViewStateVersionPermission, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				StateVersions: mockStateVersions,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualStateVersion, err := service.GetStateVersionByTRN(auth.WithCaller(ctx, mockCaller), sampleStateVersion.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.stateVersion, actualStateVersion)
-		})
-	}
-}
-
-func TestGetWorkspaceAssessmentByTRN(t *testing.T) {
-	sampleAssessment := &models.WorkspaceAssessment{
-		Metadata: models.ResourceMetadata{
-			ID:  "assessment-1",
-			TRN: trn.TypeWorkspaceAssessment.Build("group/workspace-name/assessment-1"),
-		},
-		WorkspaceID: "workspace-1",
-	}
-
-	type testCase struct {
-		name            string
-		authError       error
-		assessment      *models.WorkspaceAssessment
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:       "successfully get assessment by trn",
-			assessment: sampleAssessment,
-		},
-		{
-			name:            "assessment not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name: "subject is not authorized to view assessment",
-			assessment: &models.WorkspaceAssessment{
-				Metadata:    sampleAssessment.Metadata,
-				WorkspaceID: sampleAssessment.WorkspaceID,
-			},
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockAssessments := db.NewMockWorkspaceAssessments(t)
-
-			mockAssessments.On("GetWorkspaceAssessmentByTRN", mock.Anything, sampleAssessment.Metadata.TRN).Return(test.assessment, nil)
-
-			if test.assessment != nil {
-				mockCaller.On("RequirePermission", mock.Anything, models.ViewWorkspacePermission, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				WorkspaceAssessments: mockAssessments,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualAssessment, err := service.GetWorkspaceAssessmentByTRN(auth.WithCaller(ctx, mockCaller), sampleAssessment.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.assessment, actualAssessment)
 		})
 	}
 }
@@ -1098,6 +819,7 @@ func TestGetConfigurationVersionByID(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockConfigVersions := db.NewMockConfigurationVersions(t)
 
 			mockConfigVersions.On("GetConfigurationVersionByID", mock.Anything, test.configVersionID).Return(test.configVersion, nil)
@@ -1239,76 +961,6 @@ func TestCV_UploadConfigurationVersion(t *testing.T) {
 			assert.Equal(t, "group/ws", event.NamespacePathSnapshot)
 			assert.Equal(t, []audit.Target{{Type: trn.TypeConfigurationVersion, ID: configVersionID}}, event.Targets)
 			assert.JSONEq(t, fmt.Sprintf(`{"sha256":"%x","size_bytes":%d}`, sha256.Sum256(body), len(body)), string(event.Details))
-		})
-	}
-}
-
-func TestGetConfigurationVersionByTRN(t *testing.T) {
-	sampleConfigVersion := &models.ConfigurationVersion{
-		Metadata: models.ResourceMetadata{
-			ID:  "config-version-1",
-			TRN: trn.TypeConfigurationVersion.Build("config-version-gid-1"),
-		},
-		WorkspaceID: "workspace-1",
-	}
-
-	type testCase struct {
-		name            string
-		authError       error
-		configVersion   *models.ConfigurationVersion
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:          "successfully get configuration version by trn",
-			configVersion: sampleConfigVersion,
-		},
-		{
-			name:            "configuration version not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name: "subject is not authorized to view configuration version",
-			configVersion: &models.ConfigurationVersion{
-				Metadata:    sampleConfigVersion.Metadata,
-				WorkspaceID: sampleConfigVersion.WorkspaceID,
-			},
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockConfigVersions := db.NewMockConfigurationVersions(t)
-
-			mockConfigVersions.On("GetConfigurationVersionByTRN", mock.Anything, sampleConfigVersion.Metadata.TRN).Return(test.configVersion, nil)
-
-			if test.configVersion != nil {
-				mockCaller.On("RequirePermission", mock.Anything, models.ViewConfigurationVersionPermission, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				ConfigurationVersions: mockConfigVersions,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualConfigVersion, err := service.GetConfigurationVersionByTRN(auth.WithCaller(ctx, mockCaller), sampleConfigVersion.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.configVersion, actualConfigVersion)
 		})
 	}
 }
@@ -2119,6 +1771,7 @@ func TestUploadStateVersionJSON(t *testing.T) {
 		// against is not known until the state version is loaded.
 		mockCaller := auth.MockCaller{}
 		mockCaller.Test(t)
+		mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound)))
 		ctx := auth.WithCaller(t.Context(), &mockCaller)
 
 		svc := &service{dbClient: &db.Client{StateVersions: mockStateVersions}}
@@ -4254,6 +3907,7 @@ func TestSetWorkspaceRoleBinding_Remove(t *testing.T) {
 		{name: "caller with permission removes an existing binding", hasPermission: true, hasExisting: true},
 		{name: "caller without permission is denied", hasPermission: false, hasExisting: true, expectErrorCode: errors.EForbidden},
 		{name: "removing when no binding exists is a not-found", hasPermission: true, hasExisting: false, expectErrorCode: errors.ENotFound},
+		{name: "caller without permission is denied before the missing binding is reported", hasPermission: false, hasExisting: false, expectErrorCode: errors.EForbidden},
 	}
 
 	for _, test := range tests {
@@ -4276,15 +3930,13 @@ func TestSetWorkspaceRoleBinding_Remove(t *testing.T) {
 			}
 			mockBindings.On("GetWorkspaceRoleBindingByWorkspaceID", mock.Anything, workspaceID).Return(existing, nil)
 
-			if test.hasExisting {
-				if test.hasPermission {
-					mockAuthorizer.On("RequireAccess", mock.Anything,
-						[]models.Permission{models.DeleteWorkspaceRoleBindingPermission}, mock.Anything).Return(nil)
-				} else {
-					mockAuthorizer.On("RequireAccess", mock.Anything,
-						[]models.Permission{models.DeleteWorkspaceRoleBindingPermission}, mock.Anything).
-						Return(errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)))
-				}
+			if test.hasPermission {
+				mockAuthorizer.On("RequireAccess", mock.Anything,
+					[]models.Permission{models.DeleteWorkspaceRoleBindingPermission}, mock.Anything).Return(nil)
+			} else {
+				mockAuthorizer.On("RequireAccess", mock.Anything,
+					[]models.Permission{models.DeleteWorkspaceRoleBindingPermission}, mock.Anything).
+					Return(errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)))
 			}
 
 			if test.expectErrorCode == "" {
@@ -4724,6 +4376,7 @@ func TestGetStateVersionOutputs(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockWorkspaces := db.NewMockWorkspaces(t)
 			mockStateVersions := db.NewMockStateVersions(t)
 			mockOutputs := db.NewMockStateVersionOutputs(t)
@@ -4910,6 +4563,7 @@ func TestGetStateVersionOutputByID(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockWorkspaces := db.NewMockWorkspaces(t)
 			mockStateVersions := db.NewMockStateVersions(t)
 			mockOutputs := db.NewMockStateVersionOutputs(t)
@@ -4991,194 +4645,109 @@ func TestGetStateVersionOutputByID(t *testing.T) {
 	}
 }
 
-func TestGetStateVersionOutputByTRN(t *testing.T) {
+// A caller with no memberships gets the caller's denial for a missing ID and for an existing one it
+// cannot access, so the response does not say which IDs exist.
+func TestWorkspaceIDMethodsMissingMatchesDenied(t *testing.T) {
+	const (
+		workspaceID    = "workspace-1"
+		stateVersionID = "state-version-1"
+	)
+
+	existingWorkspace := &models.Workspace{
+		Metadata: models.ResourceMetadata{ID: workspaceID},
+		GroupID:  "group-1",
+		FullPath: "group-1/workspace-1",
+	}
+
 	tests := []struct {
-		name                string
-		visibility          models.NamespaceOutputVisibilityLevel
-		visibilityCall      string
-		visibilityErr       error
-		sensitive           bool
-		sensitiveErr        error
-		workspaceMissing    bool
-		stateVersionMissing bool
-		outputMissing       bool
-		dbErr               error
-		expectRedacted      bool
-		expectErrorCode     errors.CodeType
+		name string
+		call func(ctx context.Context, svc *service) error
+		// missingOnly skips the existing-but-denied run for methods whose denial path needs more fixtures.
+		missingOnly bool
 	}{
 		{
-			name:           "non sensitive output under root group visibility",
-			visibility:     models.OutputVisibilityRootGroup,
-			visibilityCall: "inheritable",
+			name: "GetWorkspaceByID",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetWorkspaceByID(ctx, workspaceID)
+
+				return err
+			},
 		},
 		{
-			name:           "sensitive output with sensitive permission keeps its value",
-			visibility:     models.OutputVisibilityRootGroup,
-			visibilityCall: "inheritable",
-			sensitive:      true,
+			name: "SetWorkspaceRoleBinding when removing a binding",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.SetWorkspaceRoleBinding(ctx, &SetWorkspaceRoleBindingInput{WorkspaceID: workspaceID})
+
+				return err
+			},
 		},
 		{
-			name:           "sensitive output without sensitive permission is redacted",
-			visibility:     models.OutputVisibilityRootGroup,
-			visibilityCall: "inheritable",
-			sensitive:      true,
-			sensitiveErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectRedacted: true,
+			name:        "GetStateVersionOutputs",
+			missingOnly: true,
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetStateVersionOutputs(ctx, stateVersionID)
+
+				return err
+			},
 		},
 		{
-			name:            "internal error from the sensitive permission check is returned",
-			visibility:      models.OutputVisibilityRootGroup,
-			visibilityCall:  "inheritable",
-			sensitive:       true,
-			sensitiveErr:    errors.New("boom", errors.WithErrorCode(errors.EInternal)),
-			expectErrorCode: errors.EInternal,
-		},
-		{
-			name:       "global visibility needs no caller check",
-			visibility: models.OutputVisibilityGlobal,
-			sensitive:  true,
-			// The caller has no sensitive permission, so the value is redacted.
-			sensitiveErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectRedacted: true,
-		},
-		{
-			name:            "root group visibility denies caller without access",
-			visibility:      models.OutputVisibilityRootGroup,
-			visibilityCall:  "inheritable",
-			visibilityErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-		{
-			name:           "direct group and subgroups visibility allows caller with access",
-			visibility:     models.OutputVisibilityDirectGroupAndSubgroups,
-			visibilityCall: "inheritable",
-		},
-		{
-			name:            "direct group and subgroups visibility denies caller without access",
-			visibility:      models.OutputVisibilityDirectGroupAndSubgroups,
-			visibilityCall:  "inheritable",
-			visibilityErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-		{
-			name:           "direct group only visibility allows caller with permission on the workspace",
-			visibility:     models.OutputVisibilityDirectGroupOnly,
-			visibilityCall: "permission",
-		},
-		{
-			name:            "direct group only visibility denies caller without permission on the workspace",
-			visibility:      models.OutputVisibilityDirectGroupOnly,
-			visibilityCall:  "permission",
-			visibilityErr:   errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-		{
-			name:            "unsupported visibility value is rejected",
-			visibility:      models.NamespaceOutputVisibilityLevel("block_access"),
-			expectErrorCode: errors.EInternal,
-		},
-		{
-			name:                "state version not found",
-			stateVersionMissing: true,
-			expectErrorCode:     errors.ENotFound,
-		},
-		{
-			name:             "workspace not found",
-			workspaceMissing: true,
-			expectErrorCode:  errors.ENotFound,
-		},
-		{
-			name:            "output not found",
-			outputMissing:   true,
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "database error",
-			dbErr:           errors.New("boom", errors.WithErrorCode(errors.EInternal)),
-			expectErrorCode: errors.EInternal,
+			name:        "GetStateVersionByID",
+			missingOnly: true,
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetStateVersionByID(ctx, stateVersionID)
+
+				return err
+			},
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			mockCaller := auth.NewMockCaller(t)
-			mockWorkspaces := db.NewMockWorkspaces(t)
-			mockStateVersions := db.NewMockStateVersions(t)
-			mockOutputs := db.NewMockStateVersionOutputs(t)
-			mockResolver := namespace.NewMockInheritedSettingResolver(t)
+			run := func(exists bool) (error, error) {
+				mockWorkspaces := db.NewMockWorkspaces(t)
+				mockStateVersions := db.NewMockStateVersions(t)
+				mockBindings := db.NewMockWorkspaceRoleBindings(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
 
-			output := &models.StateVersionOutput{
-				Metadata:       models.ResourceMetadata{ID: "out-1"},
-				Name:           "out",
-				StateVersionID: "sv-1",
-				Value:          []byte(`"value"`),
-				Sensitive:      test.sensitive,
-			}
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
 
-			var found *models.StateVersionOutput
-			if !test.outputMissing {
-				found = output
-			}
-
-			mockOutputs.On("GetStateVersionOutputByTRN", mock.Anything, mock.Anything).Return(found, test.dbErr)
-
-			if found != nil && test.dbErr == nil {
-				var stateVersion *models.StateVersion
-				if !test.stateVersionMissing {
-					stateVersion = &models.StateVersion{Metadata: models.ResourceMetadata{ID: "sv-1"}, WorkspaceID: "ws-1"}
+				var foundWorkspace *models.Workspace
+				if exists {
+					foundWorkspace = existingWorkspace
 				}
 
-				mockStateVersions.On("GetStateVersionByID", mock.Anything, "sv-1").Return(stateVersion, nil)
+				mockWorkspaces.On("GetWorkspaceByID", mock.Anything, workspaceID).Return(foundWorkspace, nil).Maybe()
+				mockStateVersions.On("GetStateVersionByID", mock.Anything, stateVersionID).Return(nil, nil).Maybe()
+				mockBindings.On("GetWorkspaceRoleBindingByWorkspaceID", mock.Anything, workspaceID).Return(nil, nil).Maybe()
 
-				if stateVersion != nil {
-					var workspace *models.Workspace
-					if !test.workspaceMissing {
-						workspace = &models.Workspace{Metadata: models.ResourceMetadata{ID: "ws-1"}, FullPath: "root/ws"}
-					}
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
 
-					mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "ws-1").Return(workspace, nil)
+				svc := &service{dbClient: &db.Client{
+					Workspaces:            mockWorkspaces,
+					StateVersions:         mockStateVersions,
+					WorkspaceRoleBindings: mockBindings,
+				}}
 
-					if workspace != nil {
-						mockResolver.On("GetOutputVisibility", mock.Anything, workspace).Return(&namespace.OutputVisibilitySetting{Value: test.visibility}, nil)
-
-						switch test.visibilityCall {
-						case "inheritable":
-							mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.StateVersionOutputModelType, mock.Anything).Return(test.visibilityErr)
-						case "permission":
-							mockCaller.On("RequirePermission", mock.Anything, models.ViewStateVersionOutputPermission, mock.Anything).Return(test.visibilityErr)
-						}
-
-						if test.visibilityErr == nil && test.visibility != models.NamespaceOutputVisibilityLevel("block_access") && test.sensitive {
-							mockCaller.On("RequirePermission", mock.Anything, models.ViewSensitiveOutputValuePermission, mock.Anything).Return(test.sensitiveErr)
-						}
-					}
-				}
-
+				return test.call(auth.WithCaller(t.Context(), caller), svc), denied
 			}
 
-			svc := &service{
-				dbClient: &db.Client{
-					Workspaces:          mockWorkspaces,
-					StateVersions:       mockStateVersions,
-					StateVersionOutputs: mockOutputs,
-				},
-				inheritedSettingsResolver: mockResolver,
-			}
+			missingErr, denied := run(false)
+			require.Error(t, missingErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, denied.Error(), missingErr.Error())
 
-			result, err := svc.GetStateVersionOutputByTRN(auth.WithCaller(t.Context(), mockCaller), "trn:state_version_output:root/ws/sv-gid/out")
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+			if test.missingOnly {
 				return
 			}
 
-			require.NoError(t, err)
-
-			if test.expectRedacted {
-				assert.Nil(t, result.Value)
-			} else {
-				assert.NotNil(t, result.Value)
-			}
+			deniedErr, _ := run(true)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
 		})
 	}
 }

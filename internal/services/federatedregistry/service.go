@@ -41,7 +41,6 @@ type Token struct {
 type Service interface {
 	GetFederatedRegistriesByIDs(ctx context.Context, ids []string) ([]*models.FederatedRegistry, error)
 	GetFederatedRegistryByID(ctx context.Context, id string) (*models.FederatedRegistry, error)
-	GetFederatedRegistryByTRN(ctx context.Context, trn string) (*models.FederatedRegistry, error)
 	GetFederatedRegistries(ctx context.Context, input *GetFederatedRegistriesInput) (*db.FederatedRegistriesResult, error)
 	CreateFederatedRegistry(ctx context.Context, federatedRegistry *models.FederatedRegistry) (*models.FederatedRegistry, error)
 	UpdateFederatedRegistry(ctx context.Context, federatedRegistry *models.FederatedRegistry) (*models.FederatedRegistry, error)
@@ -223,36 +222,7 @@ func (s *service) GetFederatedRegistryByID(ctx context.Context, id string) (*mod
 	}
 
 	if federatedRegistry == nil {
-		return nil, errors.New("federated registry with ID %s not found",
-			id, errors.WithErrorCode(errors.ENotFound))
-	}
-
-	err = caller.RequireAccessToInheritableResource(ctx, types.FederatedRegistryModelType,
-		auth.WithGroupID(federatedRegistry.GroupID))
-	if err != nil {
-		return nil, err
-	}
-
-	return federatedRegistry, nil
-}
-
-func (s *service) GetFederatedRegistryByTRN(ctx context.Context, trn string) (*models.FederatedRegistry, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetFederatedRegistryByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	federatedRegistry, err := s.dbClient.FederatedRegistries.GetFederatedRegistryByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get federated registry", errors.WithSpan(span))
-	}
-
-	if federatedRegistry == nil {
-		return nil, errors.New("federated registry with TRN %s not found",
-			trn, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequireAccessToInheritableResource(ctx, types.FederatedRegistryModelType,

@@ -23,6 +23,7 @@ import (
 	coreprovider "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/providerregistry"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -85,6 +86,7 @@ func TestGetProviderByID(t *testing.T) {
 			ctx := t.Context()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockProviders := db.NewMockTerraformProviders(t)
 
 			mockProviders.On("GetProviderByID", mock.Anything, providerID).Return(test.provider, nil)
@@ -102,93 +104,6 @@ func TestGetProviderByID(t *testing.T) {
 			}
 
 			provider, err := service.GetProviderByID(auth.WithCaller(ctx, mockCaller), providerID)
-
-			if test.expectErrCode != "" {
-				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.provider, provider)
-		})
-	}
-}
-
-func TestGetProviderByTRN(t *testing.T) {
-	providerTRN := trn.TypeTerraformProvider.Build("group/provider")
-	providerID := "provider-1"
-	groupID := "group-1"
-
-	type testCase struct {
-		name          string
-		provider      *models.TerraformProvider
-		authError     error
-		expectErrCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name: "get private provider by TRN",
-			provider: &models.TerraformProvider{
-				Metadata: models.ResourceMetadata{
-					ID:  providerID,
-					TRN: providerTRN,
-				},
-				GroupID: groupID,
-				Private: true,
-			},
-		},
-		{
-			name: "get public provider by TRN",
-			provider: &models.TerraformProvider{
-				Metadata: models.ResourceMetadata{
-					ID:  providerID,
-					TRN: providerTRN,
-				},
-				GroupID: groupID,
-			},
-		},
-		{
-			name: "subject does not have access to private provider",
-			provider: &models.TerraformProvider{
-				Metadata: models.ResourceMetadata{
-					ID:  providerID,
-					TRN: providerTRN,
-				},
-				GroupID: groupID,
-				Private: true,
-			},
-			authError:     errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrCode: errors.EForbidden,
-		},
-		{
-			name:          "provider not found",
-			expectErrCode: errors.ENotFound,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockProviders := db.NewMockTerraformProviders(t)
-
-			mockProviders.On("GetProviderByTRN", mock.Anything, providerTRN).Return(test.provider, nil)
-
-			if test.provider != nil && test.provider.Private {
-				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformProviderModelType, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				TerraformProviders: mockProviders,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			provider, err := service.GetProviderByTRN(auth.WithCaller(ctx, mockCaller), providerTRN)
 
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
@@ -257,6 +172,7 @@ func TestGetProviderVersionByID(t *testing.T) {
 			ctx := t.Context()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockProviders := db.NewMockTerraformProviders(t)
 			mockProviderVersions := db.NewMockTerraformProviderVersions(t)
 
@@ -292,92 +208,6 @@ func TestGetProviderVersionByID(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, test.version, version)
-		})
-	}
-}
-
-func TestGetProviderVersionByTRN(t *testing.T) {
-	sampleVersion := &models.TerraformProviderVersion{
-		Metadata: models.ResourceMetadata{
-			ID:  "version-1",
-			TRN: trn.TypeTerraformProviderVersion.Build("group/provider/0.1.0"),
-		},
-		ProviderID: "provider-1",
-	}
-
-	groupID := "group-1"
-
-	type testCase struct {
-		name          string
-		version       *models.TerraformProviderVersion
-		isPrivate     bool
-		authError     error
-		expectErrCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:      "get version for private provider by TRN",
-			isPrivate: true,
-			version:   sampleVersion,
-		},
-		{
-			name:    "get version for public provider by TRN",
-			version: sampleVersion,
-		},
-		{
-			name:          "subject does not have access to private provider version",
-			isPrivate:     true,
-			version:       sampleVersion,
-			authError:     errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrCode: errors.EForbidden,
-		},
-		{
-			name:          "provider version not found",
-			expectErrCode: errors.ENotFound,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockProviders := db.NewMockTerraformProviders(t)
-			mockProviderVersions := db.NewMockTerraformProviderVersions(t)
-
-			mockProviderVersions.On("GetProviderVersionByTRN", mock.Anything, sampleVersion.Metadata.TRN).Return(test.version, nil)
-
-			if test.version != nil {
-				mockProviders.On("GetProviderByID", mock.Anything, sampleVersion.ProviderID).Return(&models.TerraformProvider{
-					Metadata: models.ResourceMetadata{ID: sampleVersion.ProviderID},
-					GroupID:  groupID,
-					Private:  test.isPrivate,
-				}, nil)
-			}
-
-			if test.isPrivate {
-				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformProviderModelType, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				TerraformProviders:        mockProviders,
-				TerraformProviderVersions: mockProviderVersions,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			providerVersion, err := service.GetProviderVersionByTRN(auth.WithCaller(ctx, mockCaller), sampleVersion.Metadata.TRN)
-
-			if test.expectErrCode != "" {
-				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.version, providerVersion)
 		})
 	}
 }
@@ -439,6 +269,7 @@ func TestGetProviderPlatformByID(t *testing.T) {
 			ctx := t.Context()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockProviders := db.NewMockTerraformProviders(t)
 			mockProviderVersions := db.NewMockTerraformProviderVersions(t)
 			mockProviderPlatforms := db.NewMockTerraformProviderPlatforms(t)
@@ -481,99 +312,6 @@ func TestGetProviderPlatformByID(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, test.platform, platform)
-		})
-	}
-}
-
-func TestGetProviderPlatformByTRN(t *testing.T) {
-	samplePlatform := &models.TerraformProviderPlatform{
-		Metadata: models.ResourceMetadata{
-			ID:  "platform-1",
-			TRN: trn.TypeTerraformProviderPlatform.Build("group/provider/0.1.0/terraform/aws"),
-		},
-		ProviderVersionID: "version-1",
-	}
-
-	groupID := "group-1"
-
-	type testCase struct {
-		name          string
-		platform      *models.TerraformProviderPlatform
-		isPrivate     bool
-		authError     error
-		expectErrCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:      "get platform for private provider by TRN",
-			isPrivate: true,
-			platform:  samplePlatform,
-		},
-		{
-			name:     "get platform for public provider by TRN",
-			platform: samplePlatform,
-		},
-		{
-			name:          "subject does not have access to private provider platform",
-			isPrivate:     true,
-			platform:      samplePlatform,
-			authError:     errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrCode: errors.EForbidden,
-		},
-		{
-			name:          "provider platform not found",
-			expectErrCode: errors.ENotFound,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockProviders := db.NewMockTerraformProviders(t)
-			mockProviderVersions := db.NewMockTerraformProviderVersions(t)
-			mockProviderPlatforms := db.NewMockTerraformProviderPlatforms(t)
-
-			mockProviderPlatforms.On("GetProviderPlatformByTRN", mock.Anything, samplePlatform.Metadata.TRN).Return(test.platform, nil)
-
-			if test.platform != nil {
-				mockProviderVersions.On("GetProviderVersionByID", mock.Anything, samplePlatform.ProviderVersionID).Return(&models.TerraformProviderVersion{
-					Metadata:   models.ResourceMetadata{ID: samplePlatform.ProviderVersionID},
-					ProviderID: "provider-1",
-				}, nil)
-
-				mockProviders.On("GetProviderByID", mock.Anything, "provider-1").Return(&models.TerraformProvider{
-					Metadata: models.ResourceMetadata{ID: "provider-1"},
-					GroupID:  groupID,
-					Private:  test.isPrivate,
-				}, nil)
-			}
-
-			if test.isPrivate {
-				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformProviderModelType, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				TerraformProviders:         mockProviders,
-				TerraformProviderVersions:  mockProviderVersions,
-				TerraformProviderPlatforms: mockProviderPlatforms,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			providerPlatform, err := service.GetProviderPlatformByTRN(auth.WithCaller(ctx, mockCaller), samplePlatform.Metadata.TRN)
-
-			if test.expectErrCode != "" {
-				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.platform, providerPlatform)
 		})
 	}
 }
@@ -1762,6 +1500,7 @@ func TestGetProviderVersionDocItemData(t *testing.T) {
 			}
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockProviders := db.NewMockTerraformProviders(t)
 			mockDocItems := db.NewMockTerraformProviderDocItems(t)
 			mockRegistryStore := coreprovider.NewMockRegistryStore(t)
@@ -1905,6 +1644,7 @@ func TestGetProviderVersionDocItems(t *testing.T) {
 			}
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockProviders := db.NewMockTerraformProviders(t)
 			mockDocItems := db.NewMockTerraformProviderDocItems(t)
 
@@ -2056,6 +1796,7 @@ func TestUploadProviderVersionDocs(t *testing.T) {
 			}
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockProviders := db.NewMockTerraformProviders(t)
 			mockProviderVersions := db.NewMockTerraformProviderVersions(t)
 			mockRegistryStore := coreprovider.NewMockRegistryStore(t)
@@ -2534,4 +2275,67 @@ func TestGetProviderVersionsByIDs(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, versions, 1, "the hidden provider's version is left out")
 	assert.Equal(t, "version-1", versions[0].Metadata.ID)
+}
+
+// A caller with no access to a resource gets the caller's denial for a missing ID and for an existing
+// one, so the response does not say which IDs exist.
+func TestProviderIDMethodsMissingMatchesDenied(t *testing.T) {
+	const providerID = "provider-1"
+
+	existing := &models.TerraformProvider{
+		Metadata: models.ResourceMetadata{ID: providerID},
+		GroupID:  "group-1",
+		Private:  true,
+	}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc *service) error
+	}{
+		{
+			name: "GetProviderByID",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetProviderByID(ctx, providerID)
+
+				return err
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(exists bool) error {
+				mockProviders := db.NewMockTerraformProviders(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				var found *models.TerraformProvider
+				if exists {
+					found = existing
+				}
+
+				mockProviders.On("GetProviderByID", mock.Anything, providerID).Return(found, nil)
+
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				mockAuthorizer.On("RequireAccessToInheritableResource", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+
+				svc := &service{dbClient: &db.Client{TerraformProviders: mockProviders}}
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
+		})
+	}
 }

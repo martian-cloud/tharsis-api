@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 )
 
 func TestSystemCaller_GetSubject(t *testing.T) {
@@ -40,4 +41,10 @@ func TestSystemCaller_GetNamespacePermissions(t *testing.T) {
 	// The system caller is always authorized directly via RequirePermission, so it never needs to
 	// answer a subset-of-permissions question about itself.
 	assert.Empty(t, perms)
+}
+
+func TestSystemCaller_UnauthorizedError(t *testing.T) {
+	caller := SystemCaller{}
+	assert.Equal(t, errors.ENotFound, errors.ErrorCode(caller.UnauthorizedError(t.Context(), false)))
+	assert.Equal(t, errors.EForbidden, errors.ErrorCode(caller.UnauthorizedError(t.Context(), true)))
 }

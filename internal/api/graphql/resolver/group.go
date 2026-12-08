@@ -618,12 +618,17 @@ func (r GroupResolver) FederatedRegistries(ctx context.Context,
 
 // DEPRECATED: should use node query instead since it supports both TRN and GID
 func groupQuery(ctx context.Context, args *GroupQueryArgs) (*GroupResolver, error) {
-	group, err := getServiceCatalog(ctx).GroupService.GetGroupByTRN(ctx, trn.TypeGroup.Build(args.FullPath))
+	model, err := getServiceCatalog(ctx).FetchModel(ctx, trn.TypeGroup.Build(args.FullPath))
 	if err != nil {
 		if errors.ErrorCode(err) == errors.ENotFound {
 			return nil, nil
 		}
 		return nil, err
+	}
+
+	group, ok := model.(*models.Group)
+	if !ok {
+		return nil, errors.New("expected group model type, got %T", model)
 	}
 
 	return &GroupResolver{group: group}, nil
@@ -652,11 +657,11 @@ func groupsQuery(ctx context.Context, args *GroupConnectionQueryArgs) (*GroupCon
 		}
 		input.ParentGroupID = &parentID
 	} else if (args.ParentPath != nil) && (*args.ParentPath != "") {
-		parent, err := getServiceCatalog(ctx).GroupService.GetGroupByTRN(ctx, trn.TypeGroup.Build(*args.ParentPath))
+		parentID, err := getServiceCatalog(ctx).FetchModelID(ctx, trn.TypeGroup.Build(*args.ParentPath))
 		if err != nil {
 			return nil, err
 		}
-		input.ParentGroupID = &parent.Metadata.ID
+		input.ParentGroupID = &parentID
 	}
 
 	if args.Sort != nil {

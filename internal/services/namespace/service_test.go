@@ -99,6 +99,7 @@ func TestGetNamespace(t *testing.T) {
 
 			if !test.noCaller {
 				mockCaller := auth.NewMockCaller(t)
+				mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 				ctx = auth.WithCaller(ctx, mockCaller)
 
 				if test.expectDBLookupMade {

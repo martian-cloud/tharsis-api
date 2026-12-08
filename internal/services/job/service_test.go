@@ -19,6 +19,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/events"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -114,6 +115,7 @@ func TestClaimJob(t *testing.T) {
 			mockJobs := db.NewMockJobs(t)
 			mockRunners := db.NewMockRunners(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockWorkspaces := db.NewMockWorkspaces(t)
 			mockTransactions := db.NewMockTransactions(t)
 			mockJWTKeyManager := sign.NewMockJWTKeyManager(t)
@@ -1011,6 +1013,7 @@ func TestGetJobByID(t *testing.T) {
 			ctx := t.Context()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockJobs := db.NewMockJobs(t)
 
 			mockJobs.On("GetJobByID", mock.Anything, sampleJob.Metadata.ID).Return(test.job, nil)
@@ -1036,73 +1039,6 @@ func TestGetJobByID(t *testing.T) {
 
 			require.NoError(t, err)
 			require.NotNil(t, actualJob)
-			assert.Equal(t, test.job, actualJob)
-		})
-	}
-}
-
-func TestGetJobByTRN(t *testing.T) {
-	sampleJob := &models.Job{
-		Metadata: models.ResourceMetadata{
-			ID:  "job-id-1",
-			TRN: trn.TypeJob.Build("job-gid-1"),
-		},
-		WorkspaceID: "workspace-1",
-	}
-
-	type testCase struct {
-		name            string
-		authError       error
-		job             *models.Job
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name: "successfully get job by trn",
-			job:  sampleJob,
-		},
-		{
-			name:            "job not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "subject is not authorized to view job",
-			job:             sampleJob,
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockJobs := db.NewMockJobs(t)
-
-			mockJobs.On("GetJobByTRN", mock.Anything, sampleJob.Metadata.TRN).Return(test.job, nil)
-
-			if test.job != nil {
-				mockCaller.On("RequirePermission", mock.Anything, models.ViewJobPermission, mock.Anything, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				Jobs: mockJobs,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualJob, err := service.GetJobByTRN(auth.WithCaller(ctx, mockCaller), sampleJob.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
 			assert.Equal(t, test.job, actualJob)
 		})
 	}
@@ -1188,6 +1124,7 @@ func TestGetJobs(t *testing.T) {
 
 			mockJobs := db.NewMockJobs(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockRunners := db.NewMockRunners(t)
 
 			if test.workspaceID != nil {
@@ -1563,6 +1500,7 @@ func TestSetJobStatus(t *testing.T) {
 
 			mockJobs := db.NewMockJobs(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockTransactions := db.NewMockTransactions(t)
 			mockLogStreams := db.NewMockLogStreams(t)
 			mockWorkspaces := db.NewMockWorkspaces(t)
@@ -2065,7 +2003,7 @@ func TestJobDispatched(t *testing.T) {
 				Metadata:    models.ResourceMetadata{ID: jobID},
 				WorkspaceID: workspaceID,
 			},
-			expectErrorCode: errors.EInvalid,
+			expectErrorCode: errors.ENotFound,
 		},
 		{
 			name: "caller lacks permission",
@@ -2085,6 +2023,7 @@ func TestJobDispatched(t *testing.T) {
 
 			mockJobs := db.NewMockJobs(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			mockJobs.On("GetJobByID", mock.Anything, jobID).Return(test.existingJob, nil)
 
@@ -2115,6 +2054,7 @@ func TestJobDispatched(t *testing.T) {
 
 	t.Run("rejects dispatcher data over the size limit", func(t *testing.T) {
 		mockCaller := auth.NewMockCaller(t)
+		mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 		logger, _ := logger.NewForTest()
 		service := &service{logger: logger}
 
@@ -2166,6 +2106,7 @@ func TestClaimJobsForCleanup(t *testing.T) {
 			mockJobs := db.NewMockJobs(t)
 			mockRunners := db.NewMockRunners(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			mockRunners.On("GetRunnerByID", mock.Anything, runnerID).Return(test.existingRunner, nil)
 
@@ -2253,6 +2194,7 @@ func TestMarkJobsCleanedUp(t *testing.T) {
 			mockJobs := db.NewMockJobs(t)
 			mockRunners := db.NewMockRunners(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			// The empty-input case returns before any runner lookup.
 			if len(test.jobIDs) > 0 {
@@ -2343,6 +2285,114 @@ func TestGetJobsByIDs(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, test.expectResult, jobs)
+		})
+	}
+}
+
+// A caller with no memberships gets the caller's denial for a missing ID and for an existing one it
+// cannot access, so the response does not say which IDs exist.
+func TestJobIDMethodsMissingMatchesDenied(t *testing.T) {
+	const (
+		jobID       = "job-1"
+		runnerID    = "runner-1"
+		workspaceID = "workspace-1"
+	)
+
+	existingJob := &models.Job{Metadata: models.ResourceMetadata{ID: jobID}, WorkspaceID: workspaceID, RunnerID: ptr.String(runnerID)}
+	jobWithoutRunner := &models.Job{Metadata: models.ResourceMetadata{ID: jobID}, WorkspaceID: workspaceID}
+
+	tests := []struct {
+		name        string
+		existingJob *models.Job
+		call        func(ctx context.Context, svc *service) error
+	}{
+		{
+			name:        "GetJobByID",
+			existingJob: existingJob,
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetJobByID(ctx, jobID)
+
+				return err
+			},
+		},
+		{
+			name:        "SetJobStatus",
+			existingJob: existingJob,
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.SetJobStatus(ctx, jobID, models.JobRunning, "")
+
+				return err
+			},
+		},
+		{
+			name:        "WriteLogs",
+			existingJob: existingJob,
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.WriteLogs(ctx, jobID, 0, []byte("log"))
+
+				return err
+			},
+		},
+		{
+			name:        "ReadLogs",
+			existingJob: existingJob,
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.ReadLogs(ctx, jobID, 0, 10)
+
+				return err
+			},
+		},
+		{
+			name:        "JobDispatched for a job with a runner",
+			existingJob: existingJob,
+			call: func(ctx context.Context, svc *service) error {
+				return svc.JobDispatched(ctx, jobID, nil, nil)
+			},
+		},
+		{
+			name:        "JobDispatched for a job without a runner",
+			existingJob: jobWithoutRunner,
+			call: func(ctx context.Context, svc *service) error {
+				return svc.JobDispatched(ctx, jobID, nil, nil)
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(jobExists bool) error {
+				mockJobs := db.NewMockJobs(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				var found *models.Job
+				if jobExists {
+					found = test.existingJob
+				}
+
+				mockJobs.On("GetJobByID", mock.Anything, jobID).Return(found, nil)
+
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+
+				testLogger, _ := logger.NewForTest()
+				svc := &service{dbClient: &db.Client{Jobs: mockJobs}, logger: testLogger}
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
 		})
 	}
 }

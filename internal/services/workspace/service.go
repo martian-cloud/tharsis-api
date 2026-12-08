@@ -204,7 +204,6 @@ type SetWorkspaceRoleBindingInput struct {
 type Service interface {
 	SubscribeToWorkspaceEvents(ctx context.Context, options *EventSubscriptionOptions) (<-chan *Event, error)
 	GetWorkspaceByID(ctx context.Context, id string) (*models.Workspace, error)
-	GetWorkspaceByTRN(ctx context.Context, trn string) (*models.Workspace, error)
 	GetWorkspaces(ctx context.Context, input *GetWorkspacesInput) (*db.WorkspacesResult, error)
 	GetWorkspacesByIDs(ctx context.Context, idList []string) ([]models.Workspace, error)
 	CreateWorkspace(ctx context.Context, workspace *models.Workspace) (*models.Workspace, error)
@@ -216,28 +215,23 @@ type Service interface {
 	GetCurrentWorkspaceOutputs(ctx context.Context, workspaceID string) (*CurrentWorkspaceOutputs, error)
 	CreateStateVersion(ctx context.Context, stateVersion *models.StateVersion, data string, jsonData *string) (*models.StateVersion, error)
 	GetStateVersionByID(ctx context.Context, stateVersionID string) (*models.StateVersion, error)
-	GetStateVersionByTRN(ctx context.Context, trn string) (*models.StateVersion, error)
 	GetStateVersions(ctx context.Context, input *GetStateVersionsInput) (*db.StateVersionsResult, error)
 	GetStateVersionContent(ctx context.Context, stateVersionID string) (io.ReadCloser, error)
 	UploadStateVersionJSON(ctx context.Context, stateVersionID string, reader io.Reader) error
 	GetStateVersionJSONContent(ctx context.Context, stateVersionID string) (io.ReadCloser, error)
 	GetStateVersionsByIDs(ctx context.Context, idList []string) ([]models.StateVersion, error)
 	GetWorkspaceAssessmentByID(ctx context.Context, id string) (*models.WorkspaceAssessment, error)
-	GetWorkspaceAssessmentByTRN(ctx context.Context, trn string) (*models.WorkspaceAssessment, error)
 	GetWorkspaceAssessmentsByWorkspaceIDs(ctx context.Context, idList []string) ([]models.WorkspaceAssessment, error)
 	CreateConfigurationVersion(ctx context.Context, options *CreateConfigurationVersionInput) (*models.ConfigurationVersion, error)
 	GetConfigurationVersionByID(ctx context.Context, configurationVersionID string) (*models.ConfigurationVersion, error)
-	GetConfigurationVersionByTRN(ctx context.Context, configurationVersionID string) (*models.ConfigurationVersion, error)
 	UploadConfigurationVersion(ctx context.Context, configurationVersionID string, reader io.Reader) error
 	GetConfigurationVersionContent(ctx context.Context, configurationVersionID string) (*GetConfigurationVersionContentOutput, error)
 	GetConfigurationVersionsByIDs(ctx context.Context, idList []string) ([]models.ConfigurationVersion, error)
 	GetStateVersionOutputByID(ctx context.Context, id string) (*models.StateVersionOutput, error)
-	GetStateVersionOutputByTRN(ctx context.Context, trn string) (*models.StateVersionOutput, error)
 	GetStateVersionOutputs(ctx context.Context, stateVersionID string) ([]models.StateVersionOutput, error)
 	GetStateVersionInventory(ctx context.Context, stateVersion *models.StateVersion) (*StateVersionInventory, error)
 	MigrateWorkspace(ctx context.Context, workspaceID string, newGroupID string) (*models.Workspace, error)
 	GetWorkspaceRoleBindingByID(ctx context.Context, id string) (*models.WorkspaceRoleBinding, error)
-	GetWorkspaceRoleBindingByTRN(ctx context.Context, trn string) (*models.WorkspaceRoleBinding, error)
 	GetWorkspaceRoleBindingByWorkspaceID(ctx context.Context, workspaceID string) (*models.WorkspaceRoleBinding, error)
 	GetWorkspaceRoleBindingsByWorkspaceIDs(ctx context.Context, idList []string) ([]models.WorkspaceRoleBinding, error)
 	GetWorkspaceRoleBindingsByIDs(ctx context.Context, idList []string) ([]models.WorkspaceRoleBinding, error)
@@ -508,35 +502,6 @@ func (s *service) GetWorkspaces(ctx context.Context, input *GetWorkspacesInput) 
 	return workspacesResult, nil
 }
 
-func (s *service) GetWorkspaceByTRN(ctx context.Context, trn string) (*models.Workspace, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetWorkspaceByTRN")
-	// TODO: Consider setting trace/span attributes for the input.
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	workspace, err := s.dbClient.Workspaces.GetWorkspaceByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get workspace by full path", errors.WithSpan(span))
-	}
-
-	if workspace == nil {
-		return nil, errors.New(
-			"Workspace with TRN %s not found", trn,
-			errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	err = caller.RequirePermission(ctx, models.ViewWorkspacePermission, auth.WithNamespacePath(workspace.FullPath))
-	if err != nil {
-		return nil, err
-	}
-
-	return workspace, nil
-}
-
 func (s *service) GetWorkspaceByID(ctx context.Context, id string) (*models.Workspace, error) {
 	ctx, span := tracer.Start(ctx, "svc.GetWorkspaceByID")
 	// TODO: Consider setting trace/span attributes for the input.
@@ -549,7 +514,10 @@ func (s *service) GetWorkspaceByID(ctx context.Context, id string) (*models.Work
 
 	workspace, err := s.getWorkspaceByID(ctx, id)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get workspace by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewWorkspacePermission, auth.WithWorkspaceID(workspace.Metadata.ID))
@@ -950,7 +918,10 @@ func (s *service) GetCurrentWorkspaceOutputs(ctx context.Context, workspaceID st
 
 	workspace, err := s.getWorkspaceByID(ctx, workspaceID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get workspace by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	// Output visibility comes first so a denied caller can't tell whether the workspace has a state version.
@@ -1403,37 +1374,7 @@ func (s *service) GetStateVersionByID(ctx context.Context, stateVersionID string
 	}
 
 	if sv == nil {
-		return nil, errors.New("state version with ID %s not found", stateVersionID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	err = caller.RequirePermission(ctx, models.ViewStateVersionPermission, auth.WithWorkspaceID(sv.WorkspaceID))
-	if err != nil {
-		return nil, err
-	}
-
-	return sv, nil
-}
-
-func (s *service) GetStateVersionByTRN(ctx context.Context, trn string) (*models.StateVersion, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetStateVersionByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	sv, err := s.dbClient.StateVersions.GetStateVersionByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get state version")
-	}
-
-	if sv == nil {
-		return nil, errors.New(
-			"state version with TRN %s not found", trn,
-			errors.WithErrorCode(errors.ENotFound),
-			errors.WithSpan(span),
-		)
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewStateVersionPermission, auth.WithWorkspaceID(sv.WorkspaceID))
@@ -1487,7 +1428,7 @@ func (s *service) GetStateVersionContent(ctx context.Context, stateVersionID str
 	}
 
 	if sv == nil {
-		return nil, errors.New("state version with ID %s not found", stateVersionID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewStateVersionDataPermission, auth.WithWorkspaceID(sv.WorkspaceID))
@@ -1525,7 +1466,7 @@ func (s *service) UploadStateVersionJSON(ctx context.Context, stateVersionID str
 	}
 
 	if sv == nil {
-		return errors.New("state version with ID %s not found", stateVersionID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return caller.UnauthorizedError(ctx, false)
 	}
 
 	// Writing the rendering is part of recording state, so it takes the same permission as creating the
@@ -1587,7 +1528,7 @@ func (s *service) GetStateVersionJSONContent(ctx context.Context, stateVersionID
 	}
 
 	if sv == nil {
-		return nil, errors.New("state version with ID %s not found", stateVersionID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = caller.RequirePermission(ctx, models.ViewStateVersionDataPermission, auth.WithWorkspaceID(sv.WorkspaceID)); err != nil {
@@ -1626,36 +1567,7 @@ func (s *service) GetWorkspaceAssessmentByID(ctx context.Context, id string) (*m
 		return nil, err
 	}
 	if assessment == nil {
-		return nil, errors.New("workspace assessment with ID %s not found", id, errors.WithErrorCode(errors.ENotFound))
-	}
-
-	if err = caller.RequirePermission(ctx, models.ViewWorkspacePermission, auth.WithWorkspaceID(assessment.WorkspaceID)); err != nil {
-		return nil, err
-	}
-
-	return assessment, nil
-}
-
-func (s *service) GetWorkspaceAssessmentByTRN(ctx context.Context, trn string) (*models.WorkspaceAssessment, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetWorkspaceAssessmentByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	assessment, err := s.dbClient.WorkspaceAssessments.GetWorkspaceAssessmentByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get workspace assessment", errors.WithSpan(span))
-	}
-
-	if assessment == nil {
-		return nil, errors.New(
-			"workspace assessment with TRN %s not found", trn,
-			errors.WithErrorCode(errors.ENotFound),
-			errors.WithSpan(span),
-		)
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = caller.RequirePermission(ctx, models.ViewWorkspacePermission, auth.WithWorkspaceID(assessment.WorkspaceID)); err != nil {
@@ -1847,42 +1759,11 @@ func (s *service) GetConfigurationVersionByID(ctx context.Context, configuration
 	}
 
 	if cv == nil {
-		return nil, errors.New(
-			"Configuration version with ID %s not found", configurationVersionID,
-			errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewConfigurationVersionPermission, auth.WithWorkspaceID(cv.WorkspaceID))
 	if err != nil {
-		return nil, err
-	}
-
-	return cv, nil
-}
-
-func (s *service) GetConfigurationVersionByTRN(ctx context.Context, configurationVersionID string) (*models.ConfigurationVersion, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetConfigurationVersionByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	cv, err := s.dbClient.ConfigurationVersions.GetConfigurationVersionByTRN(ctx, configurationVersionID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get configuration version", errors.WithSpan(span))
-	}
-
-	if cv == nil {
-		return nil, errors.New("configuration version with TRN %s not found",
-			configurationVersionID,
-			errors.WithErrorCode(errors.ENotFound),
-			errors.WithSpan(span),
-		)
-	}
-
-	if err = caller.RequirePermission(ctx, models.ViewConfigurationVersionPermission, auth.WithWorkspaceID(cv.WorkspaceID)); err != nil {
 		return nil, err
 	}
 
@@ -1939,7 +1820,7 @@ func (s *service) UploadConfigurationVersion(ctx context.Context, configurationV
 
 	cv, err := s.GetConfigurationVersionByID(ctx, configurationVersionID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get configuration version", errors.WithSpan(span))
+		return err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateConfigurationVersionPermission, auth.WithWorkspaceID(cv.WorkspaceID))
@@ -2029,56 +1910,23 @@ func (s *service) GetStateVersionOutputByID(ctx context.Context, id string) (*mo
 	}
 
 	if output == nil {
-		return nil, errors.New("state version output with ID %s not found", id, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	stateVersion, err := s.getStateVersionByID(ctx, output.StateVersionID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get state version", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	workspace, err := s.getWorkspaceByID(ctx, stateVersion.WorkspaceID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get workspace by ID", errors.WithSpan(span))
-	}
-
-	if err = s.requireWorkspaceOutputVisibilityAccess(ctx, caller, workspace); err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
-	}
-
-	if err = s.redactSensitiveOutputsWithoutAccess(ctx, caller, stateVersion.WorkspaceID, []*models.StateVersionOutput{output}); err != nil {
-		return nil, err
-	}
-
-	return output, nil
-}
-
-func (s *service) GetStateVersionOutputByTRN(ctx context.Context, trn string) (*models.StateVersionOutput, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetStateVersionOutputByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	output, err := s.dbClient.StateVersionOutputs.GetStateVersionOutputByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get state version output", errors.WithSpan(span))
-	}
-
-	if output == nil {
-		return nil, errors.New("state version output with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	stateVersion, err := s.getStateVersionByID(ctx, output.StateVersionID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get state version", errors.WithSpan(span))
-	}
-
-	workspace, err := s.getWorkspaceByID(ctx, stateVersion.WorkspaceID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get workspace by ID", errors.WithSpan(span))
 	}
 
 	if err = s.requireWorkspaceOutputVisibilityAccess(ctx, caller, workspace); err != nil {
@@ -2104,12 +1952,18 @@ func (s *service) GetStateVersionOutputs(ctx context.Context, stateVersionID str
 
 	sv, err := s.getStateVersionByID(ctx, stateVersionID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
 	workspace, err := s.getWorkspaceByID(ctx, sv.WorkspaceID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get workspace by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	if err = s.requireWorkspaceOutputVisibilityAccess(ctx, caller, workspace); err != nil {
@@ -2347,43 +2201,18 @@ func (s *service) GetWorkspaceRoleBindingByID(ctx context.Context, id string) (*
 	ctx, span := tracer.Start(ctx, "svc.GetWorkspaceRoleBindingByID")
 	defer span.End()
 
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	binding, err := s.dbClient.WorkspaceRoleBindings.GetWorkspaceRoleBindingByID(ctx, id)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get workspace role binding by ID", errors.WithSpan(span))
 	}
 
 	if binding == nil {
-		return nil, errors.New("workspace role binding with id %s not found", id, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	if err = caller.RequirePermission(ctx, models.ViewWorkspaceRoleBindingPermission, auth.WithWorkspaceID(binding.WorkspaceID)); err != nil {
-		return nil, err
-	}
-
-	return binding, nil
-}
-
-func (s *service) GetWorkspaceRoleBindingByTRN(ctx context.Context, trn string) (*models.WorkspaceRoleBinding, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetWorkspaceRoleBindingByTRN")
-	defer span.End()
-
-	binding, err := s.dbClient.WorkspaceRoleBindings.GetWorkspaceRoleBindingByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get workspace role binding by TRN", errors.WithSpan(span))
-	}
-
-	if binding == nil {
-		return nil, errors.New("workspace role binding with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = caller.RequirePermission(ctx, models.ViewWorkspaceRoleBindingPermission, auth.WithWorkspaceID(binding.WorkspaceID)); err != nil {
@@ -2511,7 +2340,7 @@ func (s *service) SetWorkspaceRoleBinding(ctx context.Context, options *SetWorks
 	}
 
 	if workspace == nil {
-		return nil, errors.New("workspace with id %s not found", options.WorkspaceID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	existing, err := s.dbClient.WorkspaceRoleBindings.GetWorkspaceRoleBindingByWorkspaceID(ctx, options.WorkspaceID)
@@ -2618,12 +2447,12 @@ func (s *service) removeWorkspaceRoleBinding(
 	workspace *models.Workspace,
 	existing *models.WorkspaceRoleBinding,
 ) (*models.WorkspaceRoleBinding, error) {
-	if existing == nil {
-		return nil, errors.New("workspace with id %s has no role binding to remove", workspace.Metadata.ID, errors.WithErrorCode(errors.ENotFound))
-	}
-
 	if err := caller.RequirePermission(ctx, models.DeleteWorkspaceRoleBindingPermission, auth.WithGroupID(workspace.GroupID)); err != nil {
 		return nil, err
+	}
+
+	if existing == nil {
+		return nil, errors.New("workspace with id %s has no role binding to remove", workspace.Metadata.ID, errors.WithErrorCode(errors.ENotFound))
 	}
 
 	role, err := s.dbClient.Roles.GetRoleByID(ctx, existing.RoleID)

@@ -17,6 +17,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/vcs"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
@@ -86,7 +87,7 @@ func TestVCSController_WebhookBodySize(t *testing.T) {
 			rec := httptest.NewRecorder()
 			testLogger, _ := logger.NewForTest()
 			router := chi.NewRouter()
-			NewVCSController(testLogger, response.NewWriter(testLogger), authenticator, &vcsWebhookStub{}).RegisterRoutes(router)
+			NewVCSController(testLogger, response.NewWriter(testLogger), authenticator, &services.Catalog{VCSService: &vcsWebhookStub{}}).RegisterRoutes(router)
 			router.ServeHTTP(rec, req)
 
 			assert.Equal(t, test.expectStatus, rec.Code, rec.Body.String())

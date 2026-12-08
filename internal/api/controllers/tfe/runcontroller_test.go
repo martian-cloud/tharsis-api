@@ -21,6 +21,7 @@ import (
 	runvariables "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/variables"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	jobservice "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/job"
 	runservice "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/run"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -257,10 +258,9 @@ func TestGetPolicyCheckLogs(t *testing.T) {
 
 			testLogger, _ := logger.NewForTest()
 			c := &runController{
-				respWriter: response.NewWriter(testLogger),
-				logger:     testLogger,
-				runService: mockRunService,
-				jobService: mockJobService,
+				respWriter:     response.NewWriter(testLogger),
+				logger:         testLogger,
+				serviceCatalog: &services.Catalog{RunService: mockRunService, JobService: mockJobService},
 			}
 
 			rec := httptest.NewRecorder()
@@ -310,10 +310,9 @@ func TestGetPolicyCheckLogs_StreamsAllChunks(t *testing.T) {
 
 	testLogger, _ := logger.NewForTest()
 	c := &runController{
-		respWriter: response.NewWriter(testLogger),
-		logger:     testLogger,
-		runService: mockRunService,
-		jobService: mockJobService,
+		respWriter:     response.NewWriter(testLogger),
+		logger:         testLogger,
+		serviceCatalog: &services.Catalog{RunService: mockRunService, JobService: mockJobService},
 	}
 
 	rec := httptest.NewRecorder()
@@ -406,7 +405,7 @@ func TestRunController_RunActionComments(t *testing.T) {
 				respWriter:        response.NewWriter(testLogger),
 				jwtAuthMiddleware: func(next http.Handler) http.Handler { return next },
 				logger:            testLogger,
-				runService:        mockRunService,
+				serviceCatalog:    &services.Catalog{RunService: mockRunService},
 			})
 
 			runGID := result.GetGlobalID()
@@ -450,7 +449,7 @@ func TestRunController_RunActionBodies(t *testing.T) {
 				}
 
 				testLogger, _ := logger.NewForTest()
-				c := &runController{respWriter: response.NewWriter(testLogger), logger: testLogger, runService: mockRunService}
+				c := &runController{respWriter: response.NewWriter(testLogger), logger: testLogger, serviceCatalog: &services.Catalog{RunService: mockRunService}}
 				handler := c.ApplyRun
 				if action == "cancel" {
 					handler = c.CancelRun
@@ -512,7 +511,7 @@ func TestRunController_CreateRunPlanOnlyAndVersion(t *testing.T) {
 				respWriter:        response.NewWriter(testLogger),
 				jwtAuthMiddleware: func(next http.Handler) http.Handler { return next },
 				logger:            testLogger,
-				runService:        mockRunService,
+				serviceCatalog:    &services.Catalog{RunService: mockRunService},
 			})
 
 			_, err := client.Runs.Create(context.Background(), gotfe.RunCreateOptions{

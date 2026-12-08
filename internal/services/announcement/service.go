@@ -61,7 +61,6 @@ type DeleteAnnouncementInput struct {
 // Service is the interface for the announcement service
 type Service interface {
 	GetAnnouncementByID(ctx context.Context, id string) (*models.Announcement, error)
-	GetAnnouncementByTRN(ctx context.Context, trn string) (*models.Announcement, error)
 	GetAnnouncements(ctx context.Context, input *GetAnnouncementsInput) (*db.AnnouncementsResult, error)
 	CreateAnnouncement(ctx context.Context, input *CreateAnnouncementInput) (*models.Announcement, error)
 	UpdateAnnouncement(ctx context.Context, input *UpdateAnnouncementInput) (*models.Announcement, error)
@@ -93,27 +92,6 @@ func (s *service) GetAnnouncementByID(ctx context.Context, id string) (*models.A
 	}
 
 	announcement, err := s.dbClient.Announcements.GetAnnouncementByID(ctx, id)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get announcement", errors.WithSpan(span))
-	}
-
-	if announcement == nil {
-		return nil, errors.New("announcement not found", errors.WithErrorCode(errors.ENotFound))
-	}
-
-	return announcement, nil
-}
-
-func (s *service) GetAnnouncementByTRN(ctx context.Context, trn string) (*models.Announcement, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetAnnouncementByTRN")
-	span.SetAttributes(attribute.String("announcementTRN", trn))
-	defer span.End()
-
-	if _, err := auth.AuthorizeCaller(ctx); err != nil {
-		return nil, err
-	}
-
-	announcement, err := s.dbClient.Announcements.GetAnnouncementByTRN(ctx, trn)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get announcement", errors.WithSpan(span))
 	}

@@ -24,7 +24,6 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 // testGroupCreatorUserID is the ID of the user the mock caller reports as the
@@ -112,6 +111,7 @@ func TestGetGroupByID(t *testing.T) {
 			ctx := t.Context()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockGroups := db.NewMockGroups(t)
 
 			mockGroups.On("GetGroupByID", mock.Anything, sampleGroup.Metadata.ID).Return(test.group, nil)
@@ -206,74 +206,6 @@ func TestGetHasChildrenByGroupIDs(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, test.expectResult, result)
-		})
-	}
-}
-
-func TestGroupByTRN(t *testing.T) {
-	sampleGroup := &models.Group{
-		Metadata: models.ResourceMetadata{
-			ID:  "group-id-1",
-			TRN: trn.TypeGroup.Build("my-group/group-1"),
-		},
-		Name:     "group-1",
-		FullPath: "my-group/group-1",
-	}
-
-	type testCase struct {
-		name            string
-		authError       error
-		group           *models.Group
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:  "successfully get group by trn",
-			group: sampleGroup,
-		},
-		{
-			name:            "group not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "subject is not authorized to view group",
-			group:           sampleGroup,
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockGroups := db.NewMockGroups(t)
-
-			mockGroups.On("GetGroupByTRN", mock.Anything, sampleGroup.Metadata.TRN).Return(test.group, nil)
-
-			if test.group != nil {
-				mockCaller.On("RequirePermission", mock.Anything, models.ViewGroupPermission, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				Groups: mockGroups,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualGroup, err := service.GetGroupByTRN(auth.WithCaller(ctx, mockCaller), sampleGroup.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.group, actualGroup)
 		})
 	}
 }
@@ -1952,6 +1884,78 @@ func TestGetOutputVisibilitySetting(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.Equal(t, test.expectSetting, setting)
+		})
+	}
+}
+
+// A caller who owns the group being moved gets the caller's denial for a missing destination and for
+// an existing one it cannot create groups in, so the response says nothing about the destination.
+func TestMigrateGroupDestinationMissingMatchesDenied(t *testing.T) {
+	const (
+		groupID       = "group-1"
+		newParentID   = "group-2"
+		currentParent = "group-3"
+	)
+
+	source := &models.Group{Metadata: models.ResourceMetadata{ID: groupID}, ParentID: currentParent, FullPath: "root/source"}
+
+	tests := []struct {
+		name   string
+		parent *models.Group
+	}{
+		{
+			name:   "destination is an unrelated group",
+			parent: &models.Group{Metadata: models.ResourceMetadata{ID: newParentID}, FullPath: "other/destination"},
+		},
+		{
+			name:   "destination is the current parent",
+			parent: &models.Group{Metadata: models.ResourceMetadata{ID: currentParent}, FullPath: "root"},
+		},
+		{
+			name:   "destination is a descendant of the group",
+			parent: &models.Group{Metadata: models.ResourceMetadata{ID: newParentID}, FullPath: "root/source/child"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(destinationExists bool) error {
+				mockGroups := db.NewMockGroups(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				mockGroups.On("GetGroupByID", mock.Anything, groupID).Return(source, nil)
+
+				var destination *models.Group
+				if destinationExists {
+					destination = test.parent
+				}
+				mockGroups.On("GetGroupByID", mock.Anything, newParentID).Return(destination, nil)
+
+				caller := auth.NewUserCaller(&models.User{Username: "source-owner"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+
+				mockAuthorizer.On("RequireAccess", mock.Anything, []models.Permission{models.DeleteGroupPermission}, mock.Anything).Return(nil)
+				mockAuthorizer.On("RequireAccess", mock.Anything, []models.Permission{models.CreateGroupPermission}, mock.Anything).Return(denied).Maybe()
+
+				logger, _ := logger.NewForTest()
+				svc := &service{dbClient: &db.Client{Groups: mockGroups}, logger: logger}
+
+				_, err := svc.MigrateGroup(auth.WithCaller(t.Context(), caller), groupID, ptr.String(newParentID))
+
+				return err
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
 		})
 	}
 }

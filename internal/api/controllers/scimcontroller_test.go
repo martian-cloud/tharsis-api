@@ -18,6 +18,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/scim"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/team"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/user"
@@ -288,7 +289,7 @@ func TestSCIMController_ResourceIDIsUnescaped(t *testing.T) {
 				})
 			}
 			router := chi.NewRouter()
-			NewSCIMController(testLogger, response.NewWriter(testLogger), withCaller, svc, svc, svc).RegisterRoutes(router)
+			NewSCIMController(testLogger, response.NewWriter(testLogger), withCaller, &services.Catalog{UserService: svc, TeamService: svc, SCIMService: svc}).RegisterRoutes(router)
 
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, test.path, nil))

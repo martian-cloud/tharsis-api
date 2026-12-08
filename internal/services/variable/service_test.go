@@ -15,6 +15,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin/secret"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -88,6 +89,7 @@ func TestGetVariableByID(t *testing.T) {
 			ctx := t.Context()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockVariables := db.NewMockVariables(t)
 			mockSecretsManager := secret.NewMockManager(t)
 
@@ -107,83 +109,6 @@ func TestGetVariableByID(t *testing.T) {
 			}
 
 			actualVariable, err := service.GetVariableByID(auth.WithCaller(ctx, mockCaller), sampleVariable.Metadata.ID)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.variable, actualVariable)
-		})
-	}
-}
-
-func TestGetVariableByTRN(t *testing.T) {
-	variableID := "var-1"
-	variableTRN := trn.TypeVariable.Build("variable-gid-1")
-
-	sampleVariable := &models.Variable{
-		Metadata: models.ResourceMetadata{
-			ID:  variableID,
-			TRN: variableTRN,
-		},
-		Key:   "key1",
-		Value: ptr.String("test-value"),
-	}
-
-	type testCase struct {
-		name            string
-		authError       error
-		variable        *models.Variable
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:     "successfully get variable by trn",
-			variable: sampleVariable,
-		},
-		{
-			name:            "variable not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name: "subject is not authorized to view variable",
-			variable: &models.Variable{
-				Metadata:   sampleVariable.Metadata,
-				Key:        sampleVariable.Key,
-				SecretData: []byte("secret-data"),
-			},
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockVariables := db.NewMockVariables(t)
-			mockSecretsManager := secret.NewMockManager(t)
-
-			mockVariables.On("GetVariableByTRN", mock.Anything, variableTRN).Return(test.variable, nil)
-
-			if test.variable != nil {
-				mockCaller.On("RequirePermission", mock.Anything, models.ViewVariablePermission, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				Variables: mockVariables,
-			}
-
-			service := &service{
-				dbClient:      dbClient,
-				secretManager: mockSecretsManager,
-			}
-
-			actualVariable, err := service.GetVariableByTRN(auth.WithCaller(ctx, mockCaller), variableTRN)
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
@@ -327,156 +252,6 @@ func TestGetVariableVersionByID(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectVariableVersion, variableVersion)
-		})
-	}
-}
-
-func TestGetVariableVersionByTRN(t *testing.T) {
-	variableID := "var-1"
-	variableVersionID := "var-version-1"
-	variableVersionTRN := trn.TypeVariableVersion.Build("variable-version-gid-1")
-	secretValue := "test-secret-value"
-
-	type testCase struct {
-		name                  string
-		isSensitive           bool
-		includeSensitiveValue bool
-		authError             error
-		valueAuthError        error
-		variableVersion       *models.VariableVersion
-		expectErrorCode       errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name: "successfully get variable version by trn",
-			variableVersion: &models.VariableVersion{
-				Metadata: models.ResourceMetadata{
-					ID:  variableVersionID,
-					TRN: variableVersionTRN,
-				},
-				VariableID: variableID,
-				Key:        "key1",
-				Value:      ptr.String("test-value"),
-			},
-		},
-		{
-			name:            "variable version not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:                  "variable is sensitive",
-			isSensitive:           true,
-			includeSensitiveValue: true,
-			variableVersion: &models.VariableVersion{
-				Metadata: models.ResourceMetadata{
-					ID:  variableVersionID,
-					TRN: variableVersionTRN,
-				},
-				VariableID: variableID,
-				Key:        "key1",
-				SecretData: []byte("secret-data"),
-			},
-		},
-		{
-			name:        "variable is sensitive but don't include sensitive value",
-			isSensitive: true,
-			variableVersion: &models.VariableVersion{
-				Metadata: models.ResourceMetadata{
-					ID:  variableVersionID,
-					TRN: variableVersionTRN,
-				},
-				VariableID: variableID,
-				Key:        "key1",
-				SecretData: []byte("secret-data"),
-			},
-		},
-		{
-			name:                  "subject is not authorized to view sensitive variable value",
-			isSensitive:           true,
-			includeSensitiveValue: true,
-			variableVersion: &models.VariableVersion{
-				Metadata: models.ResourceMetadata{
-					ID:  variableVersionID,
-					TRN: variableVersionTRN,
-				},
-				VariableID: variableID,
-				Key:        "key1",
-				SecretData: []byte("secret-data"),
-			},
-			valueAuthError:  errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-		{
-			name: "subject is not authorized to view variable version",
-			variableVersion: &models.VariableVersion{
-				Metadata: models.ResourceMetadata{
-					ID:  variableVersionID,
-					TRN: variableVersionTRN,
-				},
-				VariableID: variableID,
-				Key:        "key1",
-				SecretData: []byte("secret-data"),
-			},
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockVariables := db.NewMockVariables(t)
-			mockSecretsManager := secret.NewMockManager(t)
-			mockVariableVersions := db.NewMockVariableVersions(t)
-
-			mockVariableVersions.On("GetVariableVersionByTRN", mock.Anything, variableVersionTRN).Return(test.variableVersion, nil)
-
-			if test.variableVersion != nil {
-				mockVariables.On("GetVariableByID", mock.Anything, variableID).Return(&models.Variable{
-					Metadata: models.ResourceMetadata{
-						ID: variableVersionID,
-					},
-					NamespacePath: "my-group",
-					Sensitive:     test.isSensitive,
-				}, nil)
-
-				mockCaller.On("RequirePermission", mock.Anything, models.ViewVariablePermission, mock.Anything).Return(test.authError)
-
-				if test.isSensitive && test.includeSensitiveValue {
-					mockCaller.On("RequirePermission", mock.Anything, models.ViewSensitiveVariableValuePermission, mock.Anything).Return(test.valueAuthError).Maybe()
-
-					if test.valueAuthError == nil {
-						mockSecretsManager.On("Get", mock.Anything, test.variableVersion.Key, test.variableVersion.SecretData).Return(secretValue, nil)
-					}
-				}
-			}
-
-			dbClient := &db.Client{
-				Variables:        mockVariables,
-				VariableVersions: mockVariableVersions,
-			}
-
-			service := &service{
-				dbClient:      dbClient,
-				secretManager: mockSecretsManager,
-			}
-
-			actualVariableVersion, err := service.GetVariableVersionByTRN(auth.WithCaller(ctx, mockCaller), variableVersionTRN, test.includeSensitiveValue)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.variableVersion, actualVariableVersion)
-
-			if test.isSensitive && test.includeSensitiveValue {
-				assert.Equal(t, secretValue, *actualVariableVersion.Value)
-			}
 		})
 	}
 }
@@ -1524,6 +1299,81 @@ func TestDeleteVariable(t *testing.T) {
 			assert.Equal(t, testGroupID, activityEvents[0].TargetID)
 			assert.Equal(t, namespacePath, *activityEvents[0].NamespacePath)
 			assert.JSONEq(t, `{"name":"key1","id":"`+variableID+`","type":"VARIABLE"}`, string(activityEvents[0].Payload))
+		})
+	}
+}
+
+// A caller with no memberships gets the caller's denial for a missing ID and for an existing one it
+// cannot access, so the response does not say which IDs exist.
+func TestVariableIDMethodsMissingMatchesDenied(t *testing.T) {
+	const variableID = "variable-1"
+
+	existingVariable := &models.Variable{
+		Metadata:      models.ResourceMetadata{ID: variableID},
+		NamespacePath: "group-1/workspace-1",
+	}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc *service) error
+	}{
+		{
+			name: "GetVariableByID",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetVariableByID(ctx, variableID)
+
+				return err
+			},
+		},
+		{
+			name: "UpdateVariable",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.UpdateVariable(ctx, &UpdateVariableInput{ID: variableID, Key: "key"})
+
+				return err
+			},
+		},
+		{
+			name: "DeleteVariable",
+			call: func(ctx context.Context, svc *service) error {
+				return svc.DeleteVariable(ctx, &DeleteVariableInput{ID: variableID})
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(exists bool) error {
+				mockVariables := db.NewMockVariables(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				var found *models.Variable
+				if exists {
+					found = existingVariable
+				}
+
+				mockVariables.On("GetVariableByID", mock.Anything, variableID).Return(found, nil)
+
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+
+				svc := &service{dbClient: &db.Client{Variables: mockVariables}}
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
 		})
 	}
 }

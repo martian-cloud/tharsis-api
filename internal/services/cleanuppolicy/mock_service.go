@@ -122,36 +122,6 @@ func (_m *MockService) GetCleanupPolicyByID(ctx context.Context, id string) (*mo
 	return r0, r1
 }
 
-// GetCleanupPolicyByTRN provides a mock function with given fields: ctx, trnValue
-func (_m *MockService) GetCleanupPolicyByTRN(ctx context.Context, trnValue string) (*models.CleanupPolicy, error) {
-	ret := _m.Called(ctx, trnValue)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetCleanupPolicyByTRN")
-	}
-
-	var r0 *models.CleanupPolicy
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.CleanupPolicy, error)); ok {
-		return rf(ctx, trnValue)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) *models.CleanupPolicy); ok {
-		r0 = rf(ctx, trnValue)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.CleanupPolicy)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, trnValue)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
 // GetEffectiveCleanupPolicies provides a mock function with given fields: ctx, namespacePath
 func (_m *MockService) GetEffectiveCleanupPolicies(ctx context.Context, namespacePath string) ([]*models.CleanupPolicy, error) {
 	ret := _m.Called(ctx, namespacePath)

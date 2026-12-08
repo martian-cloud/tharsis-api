@@ -19,6 +19,7 @@ import (
 	corepkg "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/packageregistry"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -488,58 +489,12 @@ func TestGetPackageByID(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockPackages := db.NewMockPackages(t)
 			tt.setupMocks(mockPackages)
 
 			dbClient := &db.Client{Packages: mockPackages}
 			got, err := newTestPackageService(dbClient, nil).GetPackageByID(auth.WithCaller(ctx, mockCaller), "pkg-1")
-
-			if tt.expectErrorCode != "" {
-				require.Error(t, err)
-				assert.Equal(t, tt.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-			require.NoError(t, err)
-			require.NotNil(t, got)
-			assert.Equal(t, tt.wantID, got.Metadata.ID)
-		})
-	}
-}
-
-func TestGetPackageByTRN(t *testing.T) {
-	const packageTRN = "trn:package:root/team/my-package"
-
-	tests := []struct {
-		name            string
-		setupMocks      func(*db.MockPackages)
-		wantID          string
-		expectErrorCode errors.CodeType
-	}{
-		{
-			name: "returns the package when found",
-			setupMocks: func(mockPackages *db.MockPackages) {
-				mockPackages.On("GetPackageByTRN", mock.Anything, packageTRN).Return(globalPackage(), nil)
-			},
-			wantID: "pkg-1",
-		},
-		{
-			name: "returns not found when the package does not exist",
-			setupMocks: func(mockPackages *db.MockPackages) {
-				mockPackages.On("GetPackageByTRN", mock.Anything, packageTRN).Return(nil, nil)
-			},
-			expectErrorCode: errors.ENotFound,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
-			mockCaller := auth.NewMockCaller(t)
-			mockPackages := db.NewMockPackages(t)
-			tt.setupMocks(mockPackages)
-
-			dbClient := &db.Client{Packages: mockPackages}
-			got, err := newTestPackageService(dbClient, nil).GetPackageByTRN(auth.WithCaller(ctx, mockCaller), packageTRN)
 
 			if tt.expectErrorCode != "" {
 				require.Error(t, err)
@@ -783,6 +738,7 @@ func TestUpdatePackage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockCaller.On("GetSubject").Return("mockSubject").Maybe()
 			mockPackages := db.NewMockPackages(t)
 			mockTransactions := db.NewMockTransactions(t)
@@ -985,64 +941,13 @@ func TestGetPackageVersionByID(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockVersions := db.NewMockPackageVersions(t)
 			mockPackages := db.NewMockPackages(t)
 			tt.setupMocks(mockVersions, mockPackages)
 
 			dbClient := &db.Client{PackageVersions: mockVersions, Packages: mockPackages}
 			got, err := newTestPackageService(dbClient, nil).GetPackageVersionByID(auth.WithCaller(ctx, mockCaller), "version-1")
-
-			if tt.expectErrorCode != "" {
-				require.Error(t, err)
-				assert.Equal(t, tt.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-			require.NoError(t, err)
-			require.NotNil(t, got)
-			assert.Equal(t, tt.wantID, got.Metadata.ID)
-		})
-	}
-}
-
-func TestGetPackageVersionByTRN(t *testing.T) {
-	const versionTRN = "trn:package_version:root/team/my-package/1.0.0"
-
-	tests := []struct {
-		name            string
-		setupMocks      func(*db.MockPackageVersions, *db.MockPackages)
-		wantID          string
-		expectErrorCode errors.CodeType
-	}{
-		{
-			name: "returns the version when found",
-			setupMocks: func(mockVersions *db.MockPackageVersions, mockPackages *db.MockPackages) {
-				mockVersions.On("GetPackageVersionByTRN", mock.Anything, versionTRN).Return(&models.PackageVersion{
-					PackageID: "pkg-1",
-					Metadata:  models.ResourceMetadata{ID: "version-1", TRN: versionTRN},
-				}, nil)
-				mockPackages.On("GetPackageByID", mock.Anything, "pkg-1").Return(globalPackage(), nil)
-			},
-			wantID: "version-1",
-		},
-		{
-			name: "returns not found when the version does not exist",
-			setupMocks: func(mockVersions *db.MockPackageVersions, _ *db.MockPackages) {
-				mockVersions.On("GetPackageVersionByTRN", mock.Anything, versionTRN).Return(nil, nil)
-			},
-			expectErrorCode: errors.ENotFound,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
-			mockCaller := auth.NewMockCaller(t)
-			mockVersions := db.NewMockPackageVersions(t)
-			mockPackages := db.NewMockPackages(t)
-			tt.setupMocks(mockVersions, mockPackages)
-
-			dbClient := &db.Client{PackageVersions: mockVersions, Packages: mockPackages}
-			got, err := newTestPackageService(dbClient, nil).GetPackageVersionByTRN(auth.WithCaller(ctx, mockCaller), versionTRN)
 
 			if tt.expectErrorCode != "" {
 				require.Error(t, err)
@@ -1180,4 +1085,66 @@ func TestDownloadPackageVersion(t *testing.T) {
 // mockCallerActor returns a valid user actor for mock caller GetActor stubs.
 func mockCallerActor() models.Actor {
 	return models.NewUserActor("9c8b7a6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d")
+}
+
+// A caller with no access to a resource gets the caller's denial for a missing ID and for an existing
+// one, so the response does not say which IDs exist.
+func TestPackageIDMethodsMissingMatchesDenied(t *testing.T) {
+	const packageID = "package-1"
+
+	existing := &models.Package{
+		Metadata: models.ResourceMetadata{ID: packageID},
+		GroupID:  "group-1",
+	}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc *service) error
+	}{
+		{
+			name: "UpdatePackage",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.UpdatePackage(ctx, &UpdatePackageInput{ID: packageID})
+
+				return err
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(exists bool) error {
+				mockPackages := db.NewMockPackages(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				var found *models.Package
+				if exists {
+					found = existing
+				}
+
+				mockPackages.On("GetPackageByID", mock.Anything, packageID).Return(found, nil)
+
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				mockAuthorizer.On("RequireAccessToInheritableResource", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+
+				svc := &service{dbClient: &db.Client{Packages: mockPackages}}
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
+		})
+	}
 }

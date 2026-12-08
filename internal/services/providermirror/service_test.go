@@ -19,6 +19,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -278,6 +279,7 @@ func TestGetProviderVersionMirrorByID(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockVersionMirrors := db.NewMockTerraformProviderVersionMirrors(t)
 
 			if test.expectMirror != nil {
@@ -304,77 +306,6 @@ func TestGetProviderVersionMirrorByID(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectMirror, actualMirror)
-		})
-	}
-}
-
-func TestGetProviderVersionMirrorByTRN(t *testing.T) {
-	sampleMirror := &models.TerraformProviderVersionMirror{
-		Metadata: models.ResourceMetadata{
-			ID:  "mirror-1",
-			TRN: trn.TypeTerraformProviderVersionMirror.Build("group-1/mirror-1"),
-		},
-		GroupID:           "group-1",
-		RegistryHostname:  "registry.terraform.io",
-		RegistryNamespace: "hashicorp",
-		Type:              "aws",
-		SemanticVersion:   "1.0.0",
-	}
-
-	type testCase struct {
-		name          string
-		mirror        *models.TerraformProviderVersionMirror
-		authError     error
-		expectErrCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:   "get provider version mirror by TRN",
-			mirror: sampleMirror,
-		},
-		{
-			name:          "subject does not have access to provider version mirror",
-			mirror:        sampleMirror,
-			authError:     errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrCode: errors.EForbidden,
-		},
-		{
-			name:          "provider version mirror not found",
-			expectErrCode: errors.ENotFound,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockVersionMirrors := db.NewMockTerraformProviderVersionMirrors(t)
-
-			mockVersionMirrors.On("GetVersionMirrorByTRN", mock.Anything, sampleMirror.Metadata.TRN).Return(test.mirror, nil)
-
-			if test.mirror != nil {
-				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformProviderMirrorModelType, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				TerraformProviderVersionMirrors: mockVersionMirrors,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			mirror, err := service.GetProviderVersionMirrorByTRN(auth.WithCaller(ctx, mockCaller), sampleMirror.Metadata.TRN)
-
-			if test.expectErrCode != "" {
-				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.mirror, mirror)
 		})
 	}
 }
@@ -1036,6 +967,7 @@ func TestGetProviderPlatformMirrorByID(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockVersionMirrors := db.NewMockTerraformProviderVersionMirrors(t)
 			mockPlatformMirrors := db.NewMockTerraformProviderPlatformMirrors(t)
 
@@ -1069,81 +1001,6 @@ func TestGetProviderPlatformMirrorByID(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectMirror, actualMirror)
-		})
-	}
-}
-
-func TestGetProviderPlatformMirrorByTRN(t *testing.T) {
-	sampleMirror := &models.TerraformProviderPlatformMirror{
-		Metadata: models.ResourceMetadata{
-			ID:  "mirror-1",
-			TRN: trn.TypeTerraformProviderPlatformMirror.Build("group-1/mirror-1"),
-		},
-		VersionMirrorID: "version-1",
-		OS:              "linux",
-		Architecture:    "amd64",
-	}
-
-	type testCase struct {
-		name          string
-		mirror        *models.TerraformProviderPlatformMirror
-		authError     error
-		expectErrCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:   "get provider platform mirror by TRN",
-			mirror: sampleMirror,
-		},
-		{
-			name:          "subject does not have access to provider platform mirror",
-			mirror:        sampleMirror,
-			authError:     errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrCode: errors.EForbidden,
-		},
-		{
-			name:          "provider platform mirror not found",
-			expectErrCode: errors.ENotFound,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockVersionMirror := db.NewMockTerraformProviderVersionMirrors(t)
-			mockPlatformMirrors := db.NewMockTerraformProviderPlatformMirrors(t)
-
-			mockPlatformMirrors.On("GetPlatformMirrorByTRN", mock.Anything, sampleMirror.Metadata.TRN).Return(test.mirror, nil)
-
-			if test.mirror != nil {
-				mockVersionMirror.On("GetVersionMirrorByID", mock.Anything, sampleMirror.VersionMirrorID).Return(&models.TerraformProviderVersionMirror{
-					GroupID: "group-1",
-				}, nil)
-
-				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformProviderMirrorModelType, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				TerraformProviderVersionMirrors:  mockVersionMirror,
-				TerraformProviderPlatformMirrors: mockPlatformMirrors,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			mirror, err := service.GetProviderPlatformMirrorByTRN(auth.WithCaller(ctx, mockCaller), sampleMirror.Metadata.TRN)
-
-			if test.expectErrCode != "" {
-				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.mirror, mirror)
 		})
 	}
 }
@@ -1209,6 +1066,7 @@ func TestGetProviderPlatformMirrors(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockPlatformMirrors := db.NewMockTerraformProviderPlatformMirrors(t)
 			mockVersionMirrors := db.NewMockTerraformProviderVersionMirrors(t)
 
@@ -1485,6 +1343,7 @@ func TestUploadInstallationPackage(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockTransactions := db.NewMockTransactions(t)
 			mockStore := NewMockTerraformProviderMirrorStore(t)
 			mockPlatformMirrors := db.NewMockTerraformProviderPlatformMirrors(t)
@@ -1662,6 +1521,7 @@ func TestGetAvailableProviderVersions(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockGroups := db.NewMockGroups(t)
 			mockVersionMirrors := db.NewMockTerraformProviderVersionMirrors(t)
 
@@ -1832,6 +1692,7 @@ func TestGetAvailableInstallationPackages(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockStore := NewMockTerraformProviderMirrorStore(t)
 			mockGroups := db.NewMockGroups(t)
 			mockPlatformMirrors := db.NewMockTerraformProviderPlatformMirrors(t)
@@ -1948,4 +1809,74 @@ func providerMirrorTestUserCaller() *auth.UserCaller {
 // mockCallerActor returns a valid user actor for mock caller GetActor stubs.
 func mockCallerActor() models.Actor {
 	return models.NewUserActor("9c8b7a6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d")
+}
+
+// A caller with no access to a resource gets the caller's denial for a missing ID and for an existing
+// one, so the response does not say which IDs exist.
+func TestProviderMirrorIDMethodsMissingMatchesDenied(t *testing.T) {
+	const mirrorID = "mirror-1"
+
+	existing := &models.TerraformProviderVersionMirror{
+		Metadata: models.ResourceMetadata{ID: mirrorID},
+		GroupID:  "group-1",
+	}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc *service) error
+	}{
+		{
+			name: "GetProviderVersionMirrorByID",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetProviderVersionMirrorByID(ctx, mirrorID)
+
+				return err
+			},
+		},
+		{
+			name: "DeleteProviderPlatformMirror (version mirror lookup)",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetProviderPlatformMirrors(ctx, &GetProviderPlatformMirrorsInput{VersionMirrorID: mirrorID})
+
+				return err
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(exists bool) error {
+				mockMirrors := db.NewMockTerraformProviderVersionMirrors(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				var found *models.TerraformProviderVersionMirror
+				if exists {
+					found = existing
+				}
+
+				mockMirrors.On("GetVersionMirrorByID", mock.Anything, mirrorID).Return(found, nil)
+
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				mockAuthorizer.On("RequireAccessToInheritableResource", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+
+				svc := &service{dbClient: &db.Client{TerraformProviderVersionMirrors: mockMirrors}}
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
+		})
+	}
 }

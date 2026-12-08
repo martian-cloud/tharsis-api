@@ -172,36 +172,6 @@ func (_m *MockService) GetPackageByID(ctx context.Context, id string) (*models.P
 	return r0, r1
 }
 
-// GetPackageByTRN provides a mock function with given fields: ctx, trn
-func (_m *MockService) GetPackageByTRN(ctx context.Context, trn string) (*models.Package, error) {
-	ret := _m.Called(ctx, trn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetPackageByTRN")
-	}
-
-	var r0 *models.Package
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.Package, error)); ok {
-		return rf(ctx, trn)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) *models.Package); ok {
-		r0 = rf(ctx, trn)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.Package)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, trn)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
 // GetPackageVersionByID provides a mock function with given fields: ctx, id
 func (_m *MockService) GetPackageVersionByID(ctx context.Context, id string) (*models.PackageVersion, error) {
 	ret := _m.Called(ctx, id)
@@ -225,36 +195,6 @@ func (_m *MockService) GetPackageVersionByID(ctx context.Context, id string) (*m
 
 	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
 		r1 = rf(ctx, id)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
-// GetPackageVersionByTRN provides a mock function with given fields: ctx, trn
-func (_m *MockService) GetPackageVersionByTRN(ctx context.Context, trn string) (*models.PackageVersion, error) {
-	ret := _m.Called(ctx, trn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetPackageVersionByTRN")
-	}
-
-	var r0 *models.PackageVersion
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.PackageVersion, error)); ok {
-		return rf(ctx, trn)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) *models.PackageVersion); ok {
-		r0 = rf(ctx, trn)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.PackageVersion)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, trn)
 	} else {
 		r1 = ret.Error(1)
 	}

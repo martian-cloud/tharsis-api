@@ -8,6 +8,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/middleware"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/providermirror"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
@@ -29,10 +30,10 @@ type InstallationPackageResponse struct {
 }
 
 type providerMirrorController struct {
-	logger                logger.Logger
-	respWriter            response.Writer
-	jwtAuthMiddleware     middleware.Handler
-	providerMirrorService providermirror.Service
+	logger            logger.Logger
+	respWriter        response.Writer
+	jwtAuthMiddleware middleware.Handler
+	serviceCatalog    *services.Catalog
 }
 
 // NewProviderMirrorController creates an instance of providerMirrorController.
@@ -40,13 +41,13 @@ func NewProviderMirrorController(
 	logger logger.Logger,
 	respWriter response.Writer,
 	jwtAuthMiddleware middleware.Handler,
-	providerMirrorService providermirror.Service,
+	serviceCatalog *services.Catalog,
 ) Controller {
 	return &providerMirrorController{
-		logger:                logger,
-		respWriter:            respWriter,
-		jwtAuthMiddleware:     jwtAuthMiddleware,
-		providerMirrorService: providerMirrorService,
+		logger:            logger,
+		respWriter:        respWriter,
+		jwtAuthMiddleware: jwtAuthMiddleware,
+		serviceCatalog:    serviceCatalog,
 	}
 }
 
@@ -70,7 +71,7 @@ func (c *providerMirrorController) GetAvailableProviderVersions(w http.ResponseW
 		GroupPath:         chi.URLParam(r, "groupName"),
 	}
 
-	versions, err := c.providerMirrorService.GetAvailableProviderVersions(r.Context(), input)
+	versions, err := c.serviceCatalog.TerraformProviderMirrorService.GetAvailableProviderVersions(r.Context(), input)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -88,7 +89,7 @@ func (c *providerMirrorController) GetAvailableInstallationPackages(w http.Respo
 		GroupPath:         chi.URLParam(r, "groupName"),
 	}
 
-	packages, err := c.providerMirrorService.GetAvailableInstallationPackages(r.Context(), input)
+	packages, err := c.serviceCatalog.TerraformProviderMirrorService.GetAvailableInstallationPackages(r.Context(), input)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -108,7 +109,7 @@ func (c *providerMirrorController) GetInstallationPackage(w http.ResponseWriter,
 		Arch:              chi.URLParam(r, "arch"),
 	}
 
-	pkg, err := c.providerMirrorService.GetInstallationPackage(r.Context(), input)
+	pkg, err := c.serviceCatalog.TerraformProviderMirrorService.GetInstallationPackage(r.Context(), input)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -125,7 +126,7 @@ func (c *providerMirrorController) UploadInstallationPackage(w http.ResponseWrit
 		Architecture:    chi.URLParam(r, "architecture"),
 	}
 
-	if err := c.providerMirrorService.UploadInstallationPackage(r.Context(), input); err != nil {
+	if err := c.serviceCatalog.TerraformProviderMirrorService.UploadInstallationPackage(r.Context(), input); err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}

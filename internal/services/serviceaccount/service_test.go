@@ -30,6 +30,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	terrs "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -55,7 +56,7 @@ type serviceAccountMocks struct {
 }
 
 func newServiceAccountMocks(t *testing.T) *serviceAccountMocks {
-	return &serviceAccountMocks{
+	m := &serviceAccountMocks{
 		caller:               auth.NewMockCaller(t),
 		serviceAccounts:      db.NewMockServiceAccounts(t),
 		namespaceMemberships: db.NewMockNamespaceMemberships(t),
@@ -65,6 +66,10 @@ func newServiceAccountMocks(t *testing.T) *serviceAccountMocks {
 		configFetcher:        auth.NewMockOpenIDConfigFetcher(t),
 		tokenVerifier:        auth.NewMockOIDCTokenVerifier(t),
 	}
+
+	m.caller.On("UnauthorizedError", mock.Anything, false).Return(terrs.New("not found", terrs.WithErrorCode(terrs.ENotFound))).Maybe()
+
+	return m
 }
 
 // serviceAccountTestUserContext returns a context whose caller is a user, which the audit log records and which
@@ -132,68 +137,6 @@ func TestGetServiceAccountByID(t *testing.T) {
 			service := &service{dbClient: m.dbClient()}
 
 			actualServiceAccount, err := service.GetServiceAccountByID(auth.WithCaller(t.Context(), m.caller), sampleServiceAccount.Metadata.ID)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, terrs.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, sampleServiceAccount, actualServiceAccount)
-		})
-	}
-}
-
-func TestGetServiceAccountByTRN(t *testing.T) {
-	sampleServiceAccount := &models.ServiceAccount{
-		Metadata: models.ResourceMetadata{
-			ID:  "service-account-id-1",
-			TRN: trn.TypeServiceAccount.Build("my-group/service-account-1"),
-		},
-		Name:        "service-account-1",
-		GroupID:     "group-1",
-		Description: "test service account",
-	}
-
-	type testCase struct {
-		name            string
-		setupMocks      func(*serviceAccountMocks)
-		expectErrorCode terrs.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name: "successfully get service account by trn",
-			setupMocks: func(m *serviceAccountMocks) {
-				m.serviceAccounts.On("GetServiceAccountByTRN", mock.Anything, sampleServiceAccount.Metadata.TRN).Return(sampleServiceAccount, nil)
-				m.caller.On("RequireAccessToInheritableResource", mock.Anything, types.ServiceAccountModelType, mock.Anything, mock.Anything).Return(nil)
-			},
-		},
-		{
-			name: "service account not found",
-			setupMocks: func(m *serviceAccountMocks) {
-				m.serviceAccounts.On("GetServiceAccountByTRN", mock.Anything, sampleServiceAccount.Metadata.TRN).Return(nil, nil)
-			},
-			expectErrorCode: terrs.ENotFound,
-		},
-		{
-			name: "subject is not authorized to view service account",
-			setupMocks: func(m *serviceAccountMocks) {
-				m.serviceAccounts.On("GetServiceAccountByTRN", mock.Anything, sampleServiceAccount.Metadata.TRN).Return(sampleServiceAccount, nil)
-				m.caller.On("RequireAccessToInheritableResource", mock.Anything, types.ServiceAccountModelType, mock.Anything, mock.Anything).Return(terrs.New("Forbidden", terrs.WithErrorCode(terrs.EForbidden)))
-			},
-			expectErrorCode: terrs.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			m := newServiceAccountMocks(t)
-			test.setupMocks(m)
-
-			service := &service{dbClient: m.dbClient()}
-
-			actualServiceAccount, err := service.GetServiceAccountByTRN(auth.WithCaller(t.Context(), m.caller), sampleServiceAccount.Metadata.TRN)
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, terrs.ErrorCode(err))
@@ -1690,4 +1633,88 @@ func FuzzExtractClaimsFromToken(f *testing.F) {
 			assert.Equal(t, json.Number(strconv.FormatInt(exp.Unix(), 10)), claims["exp"])
 		}
 	})
+}
+
+// A caller with no access to a resource gets the caller's denial for a missing ID and for an existing
+// one, so the response does not say which IDs exist.
+func TestServiceAccountIDMethodsMissingMatchesDenied(t *testing.T) {
+	const serviceAccountID = "sa-1"
+
+	existing := &models.ServiceAccount{
+		Metadata: models.ResourceMetadata{ID: serviceAccountID},
+		GroupID:  "group-1",
+	}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc *service) error
+	}{
+		{
+			name: "GetServiceAccountByID",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetServiceAccountByID(ctx, serviceAccountID)
+
+				return err
+			},
+		},
+		{
+			name: "UpdateServiceAccount",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.UpdateServiceAccount(ctx, &UpdateServiceAccountInput{ID: serviceAccountID})
+
+				return err
+			},
+		},
+		{
+			name: "DeleteServiceAccount",
+			call: func(ctx context.Context, svc *service) error {
+				return svc.DeleteServiceAccount(ctx, &DeleteServiceAccountInput{ID: serviceAccountID})
+			},
+		},
+		{
+			name: "ResetClientCredentials",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.ResetClientCredentials(ctx, &ResetClientCredentialsInput{ID: serviceAccountID})
+
+				return err
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(exists bool) error {
+				mockServiceAccounts := db.NewMockServiceAccounts(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				var found *models.ServiceAccount
+				if exists {
+					found = existing
+				}
+
+				mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(found, nil)
+
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				mockAuthorizer.On("RequireAccessToInheritableResource", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+
+				svc := &service{dbClient: &db.Client{ServiceAccounts: mockServiceAccounts}}
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, terrs.ENotFound, terrs.ErrorCode(missingErr))
+			assert.Equal(t, terrs.ErrorCode(deniedErr), terrs.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
+		})
+	}
 }

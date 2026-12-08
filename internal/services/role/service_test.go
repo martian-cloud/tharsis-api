@@ -18,7 +18,6 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 func TestGetAvailablePermissions(t *testing.T) {
@@ -110,72 +109,6 @@ func TestGetRoleByID(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectedRole, actualRole)
-		})
-	}
-}
-
-func TestGetRoleByTRN(t *testing.T) {
-	sampleRole := &models.Role{
-		Metadata: models.ResourceMetadata{
-			ID:  "role-id-1",
-			TRN: trn.TypeRole.Build("my-role/role-1"),
-		},
-		Name:        "role-1",
-		Description: "Test role",
-	}
-
-	type testCase struct {
-		caller          auth.Caller
-		name            string
-		role            *models.Role
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:   "successfully get role by trn",
-			caller: &auth.SystemCaller{},
-			role:   sampleRole,
-		},
-		{
-			name:            "role not found",
-			caller:          &auth.SystemCaller{},
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "without caller",
-			expectErrorCode: errors.EUnauthorized,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockRoles := db.NewMockRoles(t)
-
-			if test.caller != nil {
-				ctx = auth.WithCaller(ctx, test.caller)
-				mockRoles.On("GetRoleByTRN", mock.Anything, sampleRole.Metadata.TRN).Return(test.role, nil)
-			}
-
-			dbClient := &db.Client{
-				Roles: mockRoles,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualRole, err := service.GetRoleByTRN(ctx, sampleRole.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.role, actualRole)
 		})
 	}
 }

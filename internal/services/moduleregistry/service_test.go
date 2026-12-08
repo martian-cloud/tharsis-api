@@ -24,6 +24,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -82,6 +83,7 @@ func TestGetModuleByID(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			if test.expectModule != nil && test.expectModule.Private {
 				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformModuleModelType, mock.Anything).Return(test.authError)
@@ -111,96 +113,6 @@ func TestGetModuleByID(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectModule, module)
-		})
-	}
-}
-
-func TestGetModuleByTRN(t *testing.T) {
-	groupID := "group-1"
-	moduleID := "module-1"
-	moduleTRN := trn.TypeTerraformModule.Build("group/test-module/aws")
-
-	type testCase struct {
-		module          *models.TerraformModule
-		name            string
-		authError       error
-		expectErrorCode errors.CodeType
-	}
-
-	tests := []testCase{
-		{
-			name: "get private module by TRN",
-			module: &models.TerraformModule{
-				Metadata: models.ResourceMetadata{
-					ID:  moduleID,
-					TRN: moduleTRN,
-				},
-				GroupID: groupID,
-				Name:    "test-module",
-				Private: true,
-			},
-		},
-		{
-			name: "get public module by TRN",
-			module: &models.TerraformModule{
-				Metadata: models.ResourceMetadata{
-					ID:  moduleID,
-					TRN: moduleTRN,
-				},
-				GroupID: groupID,
-				Name:    "test-module",
-			},
-		},
-		{
-			name: "subject does not have access to private module",
-			module: &models.TerraformModule{
-				Metadata: models.ResourceMetadata{
-					ID:  moduleID,
-					TRN: moduleTRN,
-				},
-				GroupID: groupID,
-				Name:    "test-module",
-				Private: true,
-			},
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-		{
-			name:            "module not found",
-			expectErrorCode: errors.ENotFound,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockModules := db.NewMockTerraformModules(t)
-
-			mockModules.On("GetModuleByTRN", mock.Anything, moduleTRN).Return(test.module, nil)
-
-			if test.module != nil && test.module.Private {
-				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformModuleModelType, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				TerraformModules: mockModules,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			module, err := service.GetModuleByTRN(auth.WithCaller(ctx, mockCaller), moduleTRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.module, module)
 		})
 	}
 }
@@ -1088,6 +1000,7 @@ func TestGetModuleVersionByID(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			if test.expectModule != nil && test.expectModule.Private {
 				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformModuleModelType, mock.Anything).Return(test.authError)
@@ -1123,92 +1036,6 @@ func TestGetModuleVersionByID(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectModuleVersion, moduleVersion)
-		})
-	}
-}
-
-func TestGetModuleVersionByTRN(t *testing.T) {
-	sampleVersion := &models.TerraformModuleVersion{
-		Metadata: models.ResourceMetadata{
-			ID:  "version-1",
-			TRN: trn.TypeTerraformModuleVersion.Build("group-1/module-1/version-1"),
-		},
-		ModuleID: "module-1",
-	}
-
-	groupID := "group-1"
-
-	type testCase struct {
-		name          string
-		version       *models.TerraformModuleVersion
-		isPrivate     bool
-		authError     error
-		expectErrCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:      "get version for private module by TRN",
-			isPrivate: true,
-			version:   sampleVersion,
-		},
-		{
-			name:    "get version for public module by TRN",
-			version: sampleVersion,
-		},
-		{
-			name:          "subject does not have access to private module version",
-			isPrivate:     true,
-			version:       sampleVersion,
-			authError:     errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrCode: errors.EForbidden,
-		},
-		{
-			name:          "module version not found",
-			expectErrCode: errors.ENotFound,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockModules := db.NewMockTerraformModules(t)
-			mockModuleVersions := db.NewMockTerraformModuleVersions(t)
-
-			mockModuleVersions.On("GetModuleVersionByTRN", mock.Anything, sampleVersion.Metadata.TRN).Return(test.version, nil)
-
-			if test.version != nil {
-				mockModules.On("GetModuleByID", mock.Anything, sampleVersion.ModuleID).Return(&models.TerraformModule{
-					Metadata: models.ResourceMetadata{ID: sampleVersion.ModuleID},
-					GroupID:  groupID,
-					Private:  test.isPrivate,
-				}, nil)
-			}
-
-			if test.isPrivate {
-				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformModuleModelType, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				TerraformModules:        mockModules,
-				TerraformModuleVersions: mockModuleVersions,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			moduleVersion, err := service.GetModuleVersionByTRN(auth.WithCaller(ctx, mockCaller), sampleVersion.Metadata.TRN)
-
-			if test.expectErrCode != "" {
-				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.version, moduleVersion)
 		})
 	}
 }
@@ -2183,6 +2010,7 @@ func TestGetModuleConfigurationDetails(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			if test.module != nil && test.module.Private {
 				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformModuleModelType, mock.Anything).Return(test.authError)
@@ -2485,6 +2313,7 @@ func TestGetModuleVersionPackageDownloadURL(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			if test.module != nil && test.module.Private {
 				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformModuleModelType, mock.Anything).Return(test.authError)
@@ -2791,6 +2620,7 @@ func TestGetModuleAttestationByID(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			if test.expectModule != nil && test.expectModule.Private {
 				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformModuleModelType, mock.Anything).Return(test.authError)
@@ -2826,92 +2656,6 @@ func TestGetModuleAttestationByID(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectModuleAttestation, moduleAttestation)
-		})
-	}
-}
-
-func TestGetModuleAttestationByTRN(t *testing.T) {
-	sampleAttestation := &models.TerraformModuleAttestation{
-		Metadata: models.ResourceMetadata{
-			ID:  "attestation-1",
-			TRN: trn.TypeTerraformModuleAttestation.Build("group-1/module-1/attestation-1"),
-		},
-		ModuleID: "module-1",
-	}
-
-	groupID := "group-1"
-
-	type testCase struct {
-		name          string
-		attestation   *models.TerraformModuleAttestation
-		isPrivate     bool
-		authError     error
-		expectErrCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:        "get attestation for private module by TRN",
-			isPrivate:   true,
-			attestation: sampleAttestation,
-		},
-		{
-			name:        "get attestation for public module by TRN",
-			attestation: sampleAttestation,
-		},
-		{
-			name:          "subject does not have access to private module attestation",
-			isPrivate:     true,
-			attestation:   sampleAttestation,
-			authError:     errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrCode: errors.EForbidden,
-		},
-		{
-			name:          "module attestation not found",
-			expectErrCode: errors.ENotFound,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockModules := db.NewMockTerraformModules(t)
-			mockModuleAttestations := db.NewMockTerraformModuleAttestations(t)
-
-			mockModuleAttestations.On("GetModuleAttestationByTRN", mock.Anything, sampleAttestation.Metadata.TRN).Return(test.attestation, nil)
-
-			if test.attestation != nil {
-				mockModules.On("GetModuleByID", mock.Anything, sampleAttestation.ModuleID).Return(&models.TerraformModule{
-					Metadata: models.ResourceMetadata{ID: sampleAttestation.ModuleID},
-					GroupID:  groupID,
-					Private:  test.isPrivate,
-				}, nil)
-			}
-
-			if test.isPrivate {
-				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformModuleModelType, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				TerraformModules:            mockModules,
-				TerraformModuleAttestations: mockModuleAttestations,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			moduleAttestation, err := service.GetModuleAttestationByTRN(auth.WithCaller(ctx, mockCaller), sampleAttestation.Metadata.TRN)
-
-			if test.expectErrCode != "" {
-				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.attestation, moduleAttestation)
 		})
 	}
 }
@@ -3530,4 +3274,67 @@ func FuzzModuleObjectKeys(f *testing.F) {
 			assert.NotContains(t, metadataKey, `\`)
 		}
 	})
+}
+
+// A caller with no access to a resource gets the caller's denial for a missing ID and for an existing
+// one, so the response does not say which IDs exist.
+func TestModuleIDMethodsMissingMatchesDenied(t *testing.T) {
+	const moduleID = "module-1"
+
+	existing := &models.TerraformModule{
+		Metadata: models.ResourceMetadata{ID: moduleID},
+		GroupID:  "group-1",
+		Private:  true,
+	}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc *service) error
+	}{
+		{
+			name: "GetModuleByID",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetModuleByID(ctx, moduleID)
+
+				return err
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(exists bool) error {
+				mockModules := db.NewMockTerraformModules(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				var found *models.TerraformModule
+				if exists {
+					found = existing
+				}
+
+				mockModules.On("GetModuleByID", mock.Anything, moduleID).Return(found, nil)
+
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				mockAuthorizer.On("RequireAccessToInheritableResource", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+
+				svc := &service{dbClient: &db.Client{TerraformModules: mockModules}}
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
+		})
+	}
 }

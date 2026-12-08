@@ -174,13 +174,18 @@ func availableRolePermissionsQuery(ctx context.Context) ([]string, error) {
 
 // DEPRECATED: use node query instead with a TRN
 func roleQuery(ctx context.Context, args *RoleQueryArgs) (*RoleResolver, error) {
-	role, err := getServiceCatalog(ctx).RoleService.GetRoleByTRN(ctx, trn.TypeRole.Build(args.Name))
+	model, err := getServiceCatalog(ctx).FetchModel(ctx, trn.TypeRole.Build(args.Name))
 	if err != nil {
 		if errors.ErrorCode(err) == errors.ENotFound {
 			return nil, nil
 		}
 
 		return nil, err
+	}
+
+	role, ok := model.(*models.Role)
+	if !ok {
+		return nil, errors.New("expected role model type, got %T", model)
 	}
 
 	return &RoleResolver{role: role}, nil

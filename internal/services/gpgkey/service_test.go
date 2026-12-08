@@ -334,7 +334,7 @@ lNBLBcAMCdEMd4qgt0YvzKzE3GbQoiAkBKJ2qoqun2MXM60324j01B/x/r3E+p15
 	}
 }
 
-func TestGPGKeyByTRN(t *testing.T) {
+func TestGPGKeyByID(t *testing.T) {
 	sampleGPGKey := &models.GPGKey{
 		Metadata: models.ResourceMetadata{
 			ID:  "gpg-key-id-1",
@@ -352,7 +352,7 @@ func TestGPGKeyByTRN(t *testing.T) {
 
 	testCases := []testCase{
 		{
-			name:   "successfully get gpg key by trn",
+			name:   "successfully get gpg key by id",
 			gpgkey: sampleGPGKey,
 		},
 		{
@@ -372,9 +372,10 @@ func TestGPGKeyByTRN(t *testing.T) {
 			ctx := t.Context()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockGPGKeys := db.NewMockGPGKeys(t)
 
-			mockGPGKeys.On("GetGPGKeyByTRN", mock.Anything, sampleGPGKey.Metadata.TRN).Return(test.gpgkey, nil)
+			mockGPGKeys.On("GetGPGKeyByID", mock.Anything, sampleGPGKey.Metadata.ID).Return(test.gpgkey, nil)
 
 			if test.gpgkey != nil {
 				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.GPGKeyModelType, mock.Anything).Return(test.authError)
@@ -388,7 +389,7 @@ func TestGPGKeyByTRN(t *testing.T) {
 				dbClient: dbClient,
 			}
 
-			actualGPGKey, err := service.GetGPGKeyByTRN(auth.WithCaller(ctx, mockCaller), sampleGPGKey.Metadata.TRN)
+			actualGPGKey, err := service.GetGPGKeyByID(auth.WithCaller(ctx, mockCaller), sampleGPGKey.Metadata.ID)
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
@@ -516,4 +517,66 @@ func newArmoredEntity(tb testing.TB) (string, string, string) {
 	require.NoError(tb, w.Close())
 
 	return public.String(), private.String(), privateInPublic.String()
+}
+
+// A caller with no access to a resource gets the caller's denial for a missing ID and for an existing
+// one, so the response does not say which IDs exist.
+func TestGPGKeyIDMethodsMissingMatchesDenied(t *testing.T) {
+	const gpgKeyID = "gpg-key-1"
+
+	existing := &models.GPGKey{
+		Metadata: models.ResourceMetadata{ID: gpgKeyID},
+		GroupID:  "group-1",
+	}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc *service) error
+	}{
+		{
+			name: "GetGPGKeyByID",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetGPGKeyByID(ctx, gpgKeyID)
+
+				return err
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(exists bool) error {
+				mockGPGKeys := db.NewMockGPGKeys(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				var found *models.GPGKey
+				if exists {
+					found = existing
+				}
+
+				mockGPGKeys.On("GetGPGKeyByID", mock.Anything, gpgKeyID).Return(found, nil)
+
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				mockAuthorizer.On("RequireAccessToInheritableResource", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+
+				svc := &service{dbClient: &db.Client{GPGKeys: mockGPGKeys}}
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
+		})
+	}
 }

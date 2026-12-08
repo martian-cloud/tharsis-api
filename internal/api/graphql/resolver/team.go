@@ -173,13 +173,18 @@ func (r *TeamResolver) Members(ctx context.Context, args *ConnectionQueryArgs) (
 
 // DEPRECATED: use node query instead with a TRN
 func teamQuery(ctx context.Context, args *TeamQueryArgs) (*TeamResolver, error) {
-	team, err := getServiceCatalog(ctx).TeamService.GetTeamByTRN(ctx, trn.TypeTeam.Build(args.Name))
+	model, err := getServiceCatalog(ctx).FetchModel(ctx, trn.TypeTeam.Build(args.Name))
 	if err != nil {
 		if errors.ErrorCode(err) == errors.ENotFound {
 			return nil, nil
 		}
 
 		return nil, err
+	}
+
+	team, ok := model.(*models.Team)
+	if !ok {
+		return nil, errors.New("expected team model type, got %T", model)
 	}
 
 	return &TeamResolver{team: team}, nil

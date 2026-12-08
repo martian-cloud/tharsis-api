@@ -249,7 +249,6 @@ type ReportRunPolicyOutcomesInput struct {
 // Service encapsulates Terraform Enterprise Support
 type Service interface {
 	GetRunByID(ctx context.Context, runID string) (*models.Run, error)
-	GetRunByTRN(ctx context.Context, trn string) (*models.Run, error)
 	GetRunByNodeID(ctx context.Context, nodeID string) (*models.Run, error)
 	GetRuns(ctx context.Context, input *GetRunsInput) (*db.RunsResult, error)
 	GetRunsByIDs(ctx context.Context, idList []string) ([]*models.Run, error)
@@ -278,12 +277,10 @@ type Service interface {
 	SubscribeToRunEvents(ctx context.Context, options *EventSubscriptionOptions) (<-chan *Event, error)
 	GetStateVersionsByRunIDs(ctx context.Context, idList []string) ([]models.StateVersion, error)
 	GetRunGateByID(ctx context.Context, id string) (*models.RunGate, error)
-	GetRunGateByTRN(ctx context.Context, trn string) (*models.RunGate, error)
 	GetRunGates(ctx context.Context, input *GetRunGatesInput) (*db.RunGatesResult, error)
 	GetRunGatesByIDs(ctx context.Context, ids []string) ([]*models.RunGate, error)
 	GetRunGatesByPolicyCheckIDs(ctx context.Context, policyCheckIDs []string) ([]*models.RunGate, error)
 	GetRunGateApprovalByID(ctx context.Context, id string) (*models.RunGateApproval, error)
-	GetRunGateApprovalByTRN(ctx context.Context, trn string) (*models.RunGateApproval, error)
 	GetRunGateApprovalsByGateID(ctx context.Context, gateID string) ([]models.RunGateApproval, error)
 	GetRunGatesAwaitingDecision(ctx context.Context, input *GetRunGatesAwaitingDecisionInput) (*db.RunGatesResult, error)
 	ApproveRunGate(ctx context.Context, input *ApproveRunGateInput) (*models.RunGate, error)
@@ -637,6 +634,9 @@ func (s *service) authorizeRunMutation(ctx context.Context, runID string) (auth.
 
 	run, err := s.getRun(ctx, runID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, nil, err
 	}
 
@@ -783,34 +783,10 @@ func (s *service) GetRunByID(ctx context.Context, runID string) (*models.Run, er
 
 	run, err := s.getRun(ctx, runID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get run", errors.WithSpan(span))
-	}
-
-	err = caller.RequirePermission(ctx, models.ViewRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithWorkspaceID(run.WorkspaceID))
-	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
-	}
-
-	return run, nil
-}
-
-// GetRunByTRN returns a run by TRN
-func (s *service) GetRunByTRN(ctx context.Context, trn string) (*models.Run, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetRunByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	run, err := s.dbClient.Runs.GetRunByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get run by TRN", errors.WithSpan(span))
-	}
-
-	if run == nil {
-		return nil, errors.New("run with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound))
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithWorkspaceID(run.WorkspaceID))
@@ -837,7 +813,7 @@ func (s *service) GetRunByNodeID(ctx context.Context, nodeID string) (*models.Ru
 	}
 
 	if run == nil {
-		return nil, errors.New("run with node ID %s not found", nodeID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithWorkspaceID(run.WorkspaceID))
@@ -961,7 +937,7 @@ func (s *service) UpdatePlan(ctx context.Context, input *UpdatePlanInput) (*mode
 		return nil, errors.Wrap(err, "failed to get run by plan node ID", errors.WithSpan(span))
 	}
 	if run == nil {
-		return nil, errors.New("plan with ID %s not found", input.PlanID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithPlanID(input.PlanID))
@@ -995,7 +971,7 @@ func (s *service) ReportRunPolicyOutcomes(ctx context.Context, input *ReportRunP
 		return errors.Wrap(err, "failed to get run by policy check node ID", errors.WithSpan(span))
 	}
 	if run == nil || run.PolicyCheckByID(input.PolicyCheckID) == nil {
-		return errors.New("policy check node with ID %s not found", input.PolicyCheckID, errors.WithErrorCode(errors.ENotFound))
+		return caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithPolicyCheckID(input.PolicyCheckID)); err != nil {
@@ -1041,7 +1017,7 @@ func (s *service) DownloadPlan(ctx context.Context, planID string) (io.ReadClose
 	}
 
 	if run == nil {
-		return nil, errors.New("plan with ID %s not found", planID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	// The plan embeds the run's input variable values, sensitive ones included, and the prior state, so
@@ -1078,7 +1054,7 @@ func (s *service) DownloadPlanJSON(ctx context.Context, planID string) (io.ReadC
 	}
 
 	if run == nil {
-		return nil, errors.New("plan with ID %s not found", planID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	// The plan embeds the run's input variable values, sensitive ones included, and the prior state, so
@@ -1115,7 +1091,7 @@ func (s *service) GetRunVariables(ctx context.Context, runID string, includeSens
 	}
 
 	if run == nil {
-		return nil, errors.New("run with ID %s not found", runID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	// Sensitive variable values are only included if the caller has ViewSensitiveVariableValuePermission
@@ -1182,7 +1158,7 @@ func (s *service) SetVariablesIncludedInTFConfig(ctx context.Context, input *Set
 	}
 
 	if run == nil {
-		return errors.New("run with ID %s not found", input.RunID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return caller.UnauthorizedError(ctx, false)
 	}
 
 	// Since variables should only be updated during the plan operation, we're requiring that permission here.
@@ -1253,7 +1229,7 @@ func (s *service) UploadPlanBinary(ctx context.Context, planID string, reader io
 	}
 
 	if run == nil {
-		return errors.New("plan with ID %s not found", planID, errors.WithErrorCode(errors.ENotFound))
+		return caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithPlanID(planID))
@@ -1287,7 +1263,7 @@ func (s *service) ProcessPlanData(ctx context.Context, planID string, tfPlan *tf
 		return errors.Wrap(err, "failed to get run by plan node ID", errors.WithSpan(span))
 	}
 	if run == nil {
-		return errors.New("plan with ID %s not found", planID, errors.WithErrorCode(errors.ENotFound))
+		return caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithPlanID(planID))
@@ -1326,7 +1302,7 @@ func (s *service) GetPlanDiff(ctx context.Context, planID string) (*plan.Diff, e
 	}
 
 	if run == nil {
-		return nil, errors.New("run with plan ID %s not found", planID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithWorkspaceID(run.WorkspaceID))
@@ -1374,7 +1350,7 @@ func (s *service) GetPlanCheckResults(ctx context.Context, planID string) ([]cor
 	}
 
 	if run == nil {
-		return nil, errors.New("run with plan ID %s not found", planID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithWorkspaceID(run.WorkspaceID))
@@ -1445,7 +1421,7 @@ func (s *service) GetPolicyCheckPolicyMessages(ctx context.Context, policyCheckI
 		return nil, errors.Wrap(err, "failed to get run by policy check node ID", errors.WithSpan(span))
 	}
 	if run == nil {
-		return nil, errors.New("policy check with ID %s not found", policyCheckID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = caller.RequirePermission(ctx, models.ViewRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithWorkspaceID(run.WorkspaceID)); err != nil {
@@ -1502,7 +1478,7 @@ func (s *service) UpdateApply(ctx context.Context, input *UpdateApplyInput) (*mo
 		return nil, errors.Wrap(err, "failed to get run by apply node ID", errors.WithSpan(span))
 	}
 	if run == nil {
-		return nil, errors.New("apply with ID %s not found", input.ApplyID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithApplyID(input.ApplyID))
@@ -1593,31 +1569,7 @@ func (s *service) GetRunGateByID(ctx context.Context, id string) (*models.RunGat
 		return nil, errors.Wrap(err, "failed to get run gate by ID", errors.WithSpan(span))
 	}
 	if gate == nil {
-		return nil, errors.New("run gate with id %s not found", id, errors.WithErrorCode(errors.ENotFound))
-	}
-
-	if err = s.requireRunViewAccess(ctx, caller, gate.RunID); err != nil {
-		return nil, err
-	}
-
-	return gate, nil
-}
-
-func (s *service) GetRunGateByTRN(ctx context.Context, trnValue string) (*models.RunGate, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetRunGateByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	gate, err := s.dbClient.RunGates.GetRunGateByTRN(ctx, trnValue)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get run gate by TRN", errors.WithSpan(span))
-	}
-	if gate == nil {
-		return nil, errors.New("run gate with TRN %s not found", trnValue, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = s.requireRunViewAccess(ctx, caller, gate.RunID); err != nil {
@@ -1740,7 +1692,7 @@ func (s *service) GetRunGateApprovalByID(ctx context.Context, id string) (*model
 		return nil, errors.Wrap(err, "failed to get run gate approval by ID", errors.WithSpan(span))
 	}
 	if approval == nil {
-		return nil, errors.New("run gate approval with id %s not found", id, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	gate, err := s.dbClient.RunGates.GetRunGateByID(ctx, approval.RunGateID)
@@ -1748,39 +1700,7 @@ func (s *service) GetRunGateApprovalByID(ctx context.Context, id string) (*model
 		return nil, errors.Wrap(err, "failed to get run gate by ID", errors.WithSpan(span))
 	}
 	if gate == nil {
-		return nil, errors.New("run gate with id %s not found", approval.RunGateID, errors.WithErrorCode(errors.ENotFound))
-	}
-
-	if err = s.requireRunViewAccess(ctx, caller, gate.RunID); err != nil {
-		return nil, err
-	}
-
-	return approval, nil
-}
-
-func (s *service) GetRunGateApprovalByTRN(ctx context.Context, trnValue string) (*models.RunGateApproval, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetRunGateApprovalByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	approval, err := s.dbClient.RunGateApprovals.GetRunGateApprovalByTRN(ctx, trnValue)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get run gate approval by TRN", errors.WithSpan(span))
-	}
-	if approval == nil {
-		return nil, errors.New("run gate approval with TRN %s not found", trnValue, errors.WithErrorCode(errors.ENotFound))
-	}
-
-	gate, err := s.dbClient.RunGates.GetRunGateByID(ctx, approval.RunGateID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get run gate by ID", errors.WithSpan(span))
-	}
-	if gate == nil {
-		return nil, errors.New("run gate with id %s not found", approval.RunGateID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = s.requireRunViewAccess(ctx, caller, gate.RunID); err != nil {
@@ -1804,7 +1724,7 @@ func (s *service) GetRunGateApprovalsByGateID(ctx context.Context, gateID string
 		return nil, errors.Wrap(err, "failed to get run gate by ID", errors.WithSpan(span))
 	}
 	if gate == nil {
-		return nil, errors.New("run gate with id %s not found", gateID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = s.requireRunViewAccess(ctx, caller, gate.RunID); err != nil {
@@ -1922,7 +1842,7 @@ func (s *service) ApproveRunGate(ctx context.Context, input *ApproveRunGateInput
 		return nil, errors.Wrap(err, "failed to get run gate", errors.WithSpan(span))
 	}
 	if gate == nil {
-		return nil, errors.New("run gate with id %s not found", input.GateID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = s.requireRunViewAccess(ctx, caller, gate.RunID); err != nil {
@@ -1961,7 +1881,7 @@ func (s *service) OverrideRunGate(ctx context.Context, gateID string, comment *s
 		return nil, errors.Wrap(err, "failed to get run gate", errors.WithSpan(span))
 	}
 	if gate == nil {
-		return nil, errors.New("run gate with id %s not found", gateID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	// Checked before anything about the gate's state is resolved, so a caller who cannot see the run
@@ -1980,6 +1900,9 @@ func (s *service) OverrideRunGate(ctx context.Context, gateID string, comment *s
 	run, err := s.dbClient.Runs.GetRunByID(ctx, gate.RunID)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get run", errors.WithSpan(span))
+	}
+	if run == nil {
+		return nil, errors.New("run with id %s not found", gate.RunID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
 	}
 
 	check := run.PolicyCheckByID(gate.PolicyCheckID)

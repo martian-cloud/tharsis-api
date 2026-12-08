@@ -109,36 +109,6 @@ func (_m *MockService) GetAuditEventByID(ctx context.Context, id string) (*model
 	return r0, r1
 }
 
-// GetAuditEventByTRN provides a mock function with given fields: ctx, trn
-func (_m *MockService) GetAuditEventByTRN(ctx context.Context, trn string) (*models.AuditEvent, error) {
-	ret := _m.Called(ctx, trn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetAuditEventByTRN")
-	}
-
-	var r0 *models.AuditEvent
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.AuditEvent, error)); ok {
-		return rf(ctx, trn)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) *models.AuditEvent); ok {
-		r0 = rf(ctx, trn)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.AuditEvent)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, trn)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
 // GetAuditEvents provides a mock function with given fields: ctx, input
 func (_m *MockService) GetAuditEvents(ctx context.Context, input *GetAuditEventsInput) (*db.AuditEventsResult, error) {
 	ret := _m.Called(ctx, input)
@@ -192,36 +162,6 @@ func (_m *MockService) GetAuditLogByID(ctx context.Context, id string) (*models.
 
 	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
 		r1 = rf(ctx, id)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
-// GetAuditLogByTRN provides a mock function with given fields: ctx, trn
-func (_m *MockService) GetAuditLogByTRN(ctx context.Context, trn string) (*models.AuditLog, error) {
-	ret := _m.Called(ctx, trn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetAuditLogByTRN")
-	}
-
-	var r0 *models.AuditLog
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.AuditLog, error)); ok {
-		return rf(ctx, trn)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) *models.AuditLog); ok {
-		r0 = rf(ctx, trn)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.AuditLog)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, trn)
 	} else {
 		r1 = ret.Error(1)
 	}

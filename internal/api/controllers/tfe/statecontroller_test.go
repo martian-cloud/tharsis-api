@@ -19,6 +19,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	workspaceservice "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/workspace"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
@@ -63,9 +64,9 @@ func TestStateController_DownloadStateVersionJSON(t *testing.T) {
 
 			testLogger, _ := logger.NewForTest()
 			c := &stateController{
-				respWriter:       response.NewWriter(testLogger),
-				logger:           testLogger,
-				workspaceService: mockWorkspaceService,
+				respWriter:     response.NewWriter(testLogger),
+				logger:         testLogger,
+				serviceCatalog: &services.Catalog{WorkspaceService: mockWorkspaceService},
 			}
 
 			rec := httptest.NewRecorder()
@@ -228,7 +229,7 @@ func TestStateController_UploadStateVersionJSON(t *testing.T) {
 			c := &stateController{
 				respWriter:                response.NewWriter(testLogger),
 				logger:                    testLogger,
-				workspaceService:          mockWorkspaceService,
+				serviceCatalog:            &services.Catalog{WorkspaceService: mockWorkspaceService},
 				stateVersionMaxUploadSize: maxSize,
 			}
 
@@ -260,7 +261,7 @@ func TestStateController_UploadStateVersionJSONTruncatedBody(t *testing.T) {
 	c := &stateController{
 		respWriter:                response.NewWriter(testLogger),
 		logger:                    testLogger,
-		workspaceService:          mockWorkspaceService,
+		serviceCatalog:            &services.Catalog{WorkspaceService: mockWorkspaceService},
 		stateVersionMaxUploadSize: 1024 * 1024,
 	}
 

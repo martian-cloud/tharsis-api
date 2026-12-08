@@ -90,74 +90,6 @@ func TestGetUserByID(t *testing.T) {
 	}
 }
 
-func TestGetUserByTRN(t *testing.T) {
-	sampleUser := &models.User{
-		Metadata: models.ResourceMetadata{
-			ID:  "user-id-1",
-			TRN: trn.TypeUser.Build("user-1"),
-		},
-		Username: "user-1",
-		Email:    "user@test.com",
-		Active:   true,
-		Admin:    false,
-	}
-
-	type testCase struct {
-		caller          auth.Caller
-		name            string
-		user            *models.User
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:   "successfully get user by trn",
-			caller: &auth.SystemCaller{},
-			user:   sampleUser,
-		},
-		{
-			name:            "user not found",
-			caller:          &auth.SystemCaller{},
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "without caller",
-			expectErrorCode: errors.EUnauthorized,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockUsers := db.NewMockUsers(t)
-
-			if test.caller != nil {
-				ctx = auth.WithCaller(ctx, test.caller)
-				mockUsers.On("GetUserByTRN", mock.Anything, sampleUser.Metadata.TRN).Return(test.user, nil)
-			}
-
-			dbClient := &db.Client{
-				Users: mockUsers,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualUser, err := service.GetUserByTRN(ctx, sampleUser.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.user, actualUser)
-		})
-	}
-}
-
 func TestGetNotificationPreference(t *testing.T) {
 	userID := "user123"
 	scope := models.NotificationPreferenceScopeAll
@@ -941,7 +873,7 @@ func TestGetUserSessionByID(t *testing.T) {
 				},
 			},
 			expectError:     true,
-			expectErrorCode: errors.EForbidden,
+			expectErrorCode: errors.ENotFound,
 		},
 		{
 			name:            "service account cannot access user sessions",
@@ -968,7 +900,7 @@ func TestGetUserSessionByID(t *testing.T) {
 					Metadata: models.ResourceMetadata{ID: tc.userSessionID},
 					UserID:   userID,
 				}, nil)
-			} else if tc.expectErrorCode == errors.EForbidden {
+			} else if tc.expectErrorCode == errors.EForbidden || tc.expectErrorCode == errors.ENotFound {
 				// For forbidden cases where we need to check ownership, we still need to return the session
 				userCaller, isUserCaller := tc.caller.(*auth.UserCaller)
 				if isUserCaller && !userCaller.User.IsAdminModeActive() {
@@ -1003,135 +935,6 @@ func TestGetUserSessionByID(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, result)
 			assert.Equal(t, tc.userSessionID, result.Metadata.ID)
-		})
-	}
-}
-
-func TestGetUserSessionByTRN(t *testing.T) {
-	userID := "user-id"
-	adminUserID := "admin-user-id"
-	otherUserID := "other-user-id"
-	userSessionID := "user-session-id"
-	username := "test-user"
-	sessionTRN := "trn:user_session:" + username + "/US_" + userSessionID
-
-	testCases := []struct {
-		name            string
-		trn             string
-		caller          auth.Caller
-		expectError     bool
-		expectErrorCode errors.CodeType
-	}{
-		{
-			name: "admin can access any user session by TRN",
-			trn:  sessionTRN,
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata:            models.ResourceMetadata{ID: adminUserID},
-					Admin:               true,
-					AdminModeExpiration: func() *time.Time { t := time.Now().Add(time.Hour); return &t }(),
-				},
-			},
-		},
-		{
-			name: "user can access their own session by TRN",
-			trn:  sessionTRN,
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata: models.ResourceMetadata{ID: userID},
-					Admin:    false,
-				},
-			},
-		},
-		{
-			name: "user cannot access other user's session by TRN",
-			trn:  sessionTRN,
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata: models.ResourceMetadata{ID: otherUserID},
-					Admin:    false,
-				},
-			},
-			expectError:     true,
-			expectErrorCode: errors.EForbidden,
-		},
-		{
-			name:            "service account cannot access user sessions by TRN",
-			trn:             sessionTRN,
-			caller:          &auth.ServiceAccountCaller{},
-			expectError:     true,
-			expectErrorCode: errors.EForbidden,
-		},
-		{
-			name: "invalid TRN format",
-			trn:  "invalid-trn",
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata:            models.ResourceMetadata{ID: adminUserID},
-					Admin:               true,
-					AdminModeExpiration: func() *time.Time { t := time.Now().Add(time.Hour); return &t }(),
-				},
-			},
-			expectError:     true,
-			expectErrorCode: errors.EInvalid,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-
-			mockUserSessions := db.NewMockUserSessions(t)
-
-			dbClient := &db.Client{
-				UserSessions: mockUserSessions,
-			}
-
-			if !tc.expectError {
-				mockUserSessions.On("GetUserSessionByTRN", mock.Anything, tc.trn).Return(&models.UserSession{
-					Metadata: models.ResourceMetadata{ID: userSessionID, TRN: tc.trn},
-					UserID:   userID,
-				}, nil)
-			} else if tc.expectErrorCode == errors.EForbidden {
-				// For forbidden cases where we need to check ownership, we still need to return the session
-				userCaller, isUserCaller := tc.caller.(*auth.UserCaller)
-				if isUserCaller && !userCaller.User.IsAdminModeActive() {
-					mockUserSessions.On("GetUserSessionByTRN", mock.Anything, tc.trn).Return(&models.UserSession{
-						Metadata: models.ResourceMetadata{ID: userSessionID, TRN: tc.trn},
-						UserID:   userID, // Session belongs to userID, but caller is otherUserID
-					}, nil)
-				}
-				// For service accounts, we don't mock the database call since it should fail before that
-			} else if tc.expectErrorCode == errors.EInvalid {
-				// For invalid TRN, the database call should return an error
-				mockUserSessions.On("GetUserSessionByTRN", mock.Anything, tc.trn).Return(nil, errors.New("invalid TRN format", errors.WithErrorCode(errors.EInvalid)))
-			}
-
-			logger, _ := logger.NewForTest()
-			testService := NewService(logger, dbClient, nil)
-
-			caller := tc.caller
-			if uc, ok := caller.(*auth.UserCaller); ok {
-				mockUsers := db.NewMockUsers(t)
-				mockUsers.On("GetUserByID", mock.Anything, uc.User.Metadata.ID).Return(uc.User, nil).Maybe()
-				caller = auth.NewUserCaller(uc.User, nil, &db.Client{Users: mockUsers}, nil, nil)
-			}
-
-			ctx = auth.WithCaller(ctx, caller)
-
-			result, err := testService.GetUserSessionByTRN(ctx, tc.trn)
-
-			if tc.expectError {
-				assert.Error(t, err)
-				assert.Equal(t, tc.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			require.NotNil(t, result)
-			assert.Equal(t, userSessionID, result.Metadata.ID)
-			assert.Equal(t, tc.trn, result.Metadata.TRN)
 		})
 	}
 }
@@ -1186,7 +989,7 @@ func TestRevokeUserSession(t *testing.T) {
 				},
 			},
 			expectError:     true,
-			expectErrorCode: errors.EForbidden,
+			expectErrorCode: errors.ENotFound,
 		},
 		{
 			name: "service account cannot revoke user sessions",
@@ -1238,7 +1041,7 @@ func TestRevokeUserSession(t *testing.T) {
 				mockUserSessions.On("DeleteUserSession", mock.Anything, mock.MatchedBy(func(session *models.UserSession) bool {
 					return session.Metadata.ID == tc.input.UserSessionID
 				})).Return(nil)
-			} else if tc.expectErrorCode == errors.EForbidden {
+			} else if tc.expectErrorCode == errors.EForbidden || tc.expectErrorCode == errors.ENotFound {
 				// For forbidden cases where we need to check ownership, we still need to return the session
 				userCaller, isUserCaller := tc.caller.(*auth.UserCaller)
 				if isUserCaller && !userCaller.User.IsAdminModeActive() {
@@ -2409,136 +2212,6 @@ func TestGetNamespaceFavoriteByID(t *testing.T) {
 	}
 }
 
-func TestGetNamespaceFavoriteByTRN(t *testing.T) {
-	favoriteID := "favorite-id"
-	userID := "user-id"
-	otherUserID := "other-user-id"
-	resourcePath := "testresource"
-	favoriteTRN := "trn:namespace_favorite:" + resourcePath
-
-	testCases := []struct {
-		name            string
-		trn             string
-		caller          auth.Caller
-		mockFavorite    *models.NamespaceFavorite
-		expectError     bool
-		expectErrorCode errors.CodeType
-	}{
-		{
-			name: "successfully get namespace favorite by TRN",
-			trn:  favoriteTRN,
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata: models.ResourceMetadata{ID: userID},
-				},
-			},
-			mockFavorite: &models.NamespaceFavorite{
-				Metadata: models.ResourceMetadata{ID: favoriteID, TRN: favoriteTRN},
-				UserID:   userID,
-			},
-		},
-		{
-			name: "user cannot access another user's favorite",
-			trn:  favoriteTRN,
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata: models.ResourceMetadata{ID: otherUserID},
-				},
-			},
-			mockFavorite: &models.NamespaceFavorite{
-				Metadata: models.ResourceMetadata{ID: favoriteID, TRN: favoriteTRN},
-				UserID:   userID,
-			},
-			expectError:     true,
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name: "admin cannot access other user's favorite by TRN",
-			trn:  favoriteTRN,
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata:            models.ResourceMetadata{ID: "admin-user-id"},
-					Admin:               true,
-					AdminModeExpiration: func() *time.Time { t := time.Now().Add(time.Hour); return &t }(),
-				},
-			},
-			mockFavorite: &models.NamespaceFavorite{
-				Metadata: models.ResourceMetadata{ID: favoriteID, TRN: favoriteTRN},
-				UserID:   userID,
-			},
-			expectError:     true,
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "service account cannot access favorites",
-			trn:             favoriteTRN,
-			caller:          &auth.ServiceAccountCaller{},
-			expectError:     true,
-			expectErrorCode: errors.EForbidden,
-		},
-		{
-			name:            "unauthenticated caller",
-			trn:             favoriteTRN,
-			caller:          nil,
-			expectError:     true,
-			expectErrorCode: errors.EUnauthorized,
-		},
-		{
-			name: "invalid TRN format",
-			trn:  "invalid-trn",
-			caller: &auth.UserCaller{
-				User: &models.User{
-					Metadata: models.ResourceMetadata{ID: userID},
-				},
-			},
-			expectError:     true,
-			expectErrorCode: errors.EInvalid,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
-
-			mockNamespaceFavorites := db.NewMockNamespaceFavorites(t)
-
-			if tc.caller != nil {
-				ctx = auth.WithCaller(ctx, tc.caller)
-				if _, ok := tc.caller.(*auth.UserCaller); ok {
-					if !tc.expectError {
-						mockNamespaceFavorites.On("GetNamespaceFavoriteByTRN", mock.Anything, tc.trn).Return(tc.mockFavorite, nil)
-					} else if tc.expectErrorCode == errors.EInvalid {
-						mockNamespaceFavorites.On("GetNamespaceFavoriteByTRN", mock.Anything, tc.trn).Return(nil, errors.New("invalid TRN", errors.WithErrorCode(errors.EInvalid)))
-					} else if tc.expectErrorCode == errors.ENotFound && tc.mockFavorite != nil {
-						mockNamespaceFavorites.On("GetNamespaceFavoriteByTRN", mock.Anything, tc.trn).Return(tc.mockFavorite, nil)
-					}
-				}
-			}
-
-			dbClient := &db.Client{
-				NamespaceFavorites: mockNamespaceFavorites,
-			}
-
-			logger, _ := logger.NewForTest()
-			testService := NewService(logger, dbClient, nil)
-
-			result, err := testService.GetNamespaceFavoriteByTRN(ctx, tc.trn)
-
-			if tc.expectError {
-				assert.Error(t, err)
-				assert.Equal(t, tc.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			require.NotNil(t, result)
-			assert.Equal(t, tc.mockFavorite.Metadata.ID, result.Metadata.ID)
-			assert.Equal(t, tc.mockFavorite.UserID, result.UserID)
-
-		})
-	}
-}
-
 // adminModeTestCaller returns the caller for an admin mode test: a user caller whose admin mode reads come from
 // mockUsers, or a mock caller for a caller that isn't a user.
 func adminModeTestCaller(t *testing.T, user *models.User, mockUsers *db.MockUsers) auth.Caller {
@@ -2828,4 +2501,61 @@ func userTestTransactions(t *testing.T) *db.MockTransactions {
 	mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 	mockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
 	return mockTransactions
+}
+
+// A caller who does not own a session gets the same error as for a session ID that does not exist.
+func TestUserSessionIDMethodsMissingMatchesNotOwner(t *testing.T) {
+	const sessionID = "user-session-1"
+
+	existingSession := &models.UserSession{Metadata: models.ResourceMetadata{ID: sessionID}, UserID: "owner-id"}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc Service) error
+	}{
+		{
+			name: "GetUserSessionByID",
+			call: func(ctx context.Context, svc Service) error {
+				_, err := svc.GetUserSessionByID(ctx, sessionID)
+
+				return err
+			},
+		},
+		{
+			name: "RevokeUserSession",
+			call: func(ctx context.Context, svc Service) error {
+				return svc.RevokeUserSession(ctx, &RevokeUserSessionInput{UserSessionID: sessionID})
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(exists bool) error {
+				mockSessions := db.NewMockUserSessions(t)
+
+				var found *models.UserSession
+				if exists {
+					found = existingSession
+				}
+
+				mockSessions.On("GetUserSessionByID", mock.Anything, sessionID).Return(found, nil)
+
+				caller := auth.NewUserCaller(&models.User{Metadata: models.ResourceMetadata{ID: "other-id"}}, nil, nil, nil, nil)
+				testLogger, _ := logger.NewForTest()
+				svc := NewService(testLogger, &db.Client{UserSessions: mockSessions}, nil)
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
+		})
+	}
 }

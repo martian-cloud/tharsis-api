@@ -24,6 +24,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	runservice "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/run"
 	workspaceservice "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/workspace"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -113,7 +114,7 @@ func TestWorkspaceController_CreateStateVersion(t *testing.T) {
 			c := &workspaceController{
 				respWriter:       response.NewWriter(testLogger),
 				logger:           testLogger,
-				workspaceService: mockWorkspaceService,
+				serviceCatalog:   &services.Catalog{WorkspaceService: mockWorkspaceService},
 				tharsisAPIURL:    apiURL,
 				tfeVersionedPath: versionedPath,
 
@@ -260,7 +261,7 @@ func TestWorkspaceController_CreateStateVersionAttributes(t *testing.T) {
 			c := &workspaceController{
 				respWriter:                response.NewWriter(testLogger),
 				logger:                    testLogger,
-				workspaceService:          mockWorkspaceService,
+				serviceCatalog:            &services.Catalog{WorkspaceService: mockWorkspaceService},
 				stateVersionMaxUploadSize: test.maxSize,
 			}
 
@@ -378,10 +379,9 @@ func TestWorkspaceController_GetWorkspaceRuns(t *testing.T) {
 
 			testLogger, _ := logger.NewForTest()
 			c := &workspaceController{
-				respWriter:       response.NewWriter(testLogger),
-				logger:           testLogger,
-				runService:       mockRunService,
-				workspaceService: mockWorkspaceService,
+				respWriter:     response.NewWriter(testLogger),
+				logger:         testLogger,
+				serviceCatalog: &services.Catalog{RunService: mockRunService, WorkspaceService: mockWorkspaceService},
 			}
 			client := newGoTFEClient(t, c)
 

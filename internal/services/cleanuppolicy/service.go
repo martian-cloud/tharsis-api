@@ -47,7 +47,6 @@ type DeleteCleanupPolicyInput struct {
 type Service interface {
 	GetCleanupPolicyByID(ctx context.Context, id string) (*models.CleanupPolicy, error)
 	GetCleanupPoliciesByIDs(ctx context.Context, ids []string) ([]*models.CleanupPolicy, error)
-	GetCleanupPolicyByTRN(ctx context.Context, trnValue string) (*models.CleanupPolicy, error)
 	GetEffectiveCleanupPolicies(ctx context.Context, namespacePath string) ([]*models.CleanupPolicy, error)
 	CreateCleanupPolicy(ctx context.Context, input *CreateCleanupPolicyInput) (*models.CleanupPolicy, error)
 	UpdateCleanupPolicy(ctx context.Context, input *UpdateCleanupPolicyInput) (*models.CleanupPolicy, error)
@@ -85,36 +84,11 @@ func (s *service) GetCleanupPolicyByID(ctx context.Context, id string) (*models.
 	}
 
 	if policy == nil {
-		return nil, errors.New("cleanup policy with id %s not found", id, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = caller.RequireAccessToInheritableResource(ctx, types.CleanupPolicyModelType, auth.WithNamespacePath(policy.NamespacePath())); err != nil {
-		return nil, errors.Wrap(err, "permission check failed", errors.WithSpan(span))
-	}
-
-	return policy, nil
-}
-
-func (s *service) GetCleanupPolicyByTRN(ctx context.Context, trnValue string) (*models.CleanupPolicy, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetCleanupPolicyByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
 		return nil, err
-	}
-
-	policy, err := s.dbClient.CleanupPolicies.GetCleanupPolicyByTRN(ctx, trnValue)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get cleanup policy by TRN", errors.WithSpan(span))
-	}
-
-	if policy == nil {
-		return nil, errors.New("cleanup policy with TRN %s not found", trnValue, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	if err = caller.RequireAccessToInheritableResource(ctx, types.CleanupPolicyModelType, auth.WithNamespacePath(policy.NamespacePath())); err != nil {
-		return nil, errors.Wrap(err, "permission check failed", errors.WithSpan(span))
 	}
 
 	return policy, nil
@@ -162,7 +136,7 @@ func (s *service) GetEffectiveCleanupPolicies(ctx context.Context, namespacePath
 	}
 
 	if err = caller.RequireAccessToInheritableResource(ctx, types.CleanupPolicyModelType, auth.WithNamespacePath(namespacePath)); err != nil {
-		return nil, errors.Wrap(err, "permission check failed", errors.WithSpan(span))
+		return nil, err
 	}
 
 	// A single query fetches policies for all levels; we then pick the closest per kind in memory.
@@ -204,7 +178,7 @@ func (s *service) CreateCleanupPolicy(ctx context.Context, input *CreateCleanupP
 	}
 
 	if err = caller.RequirePermission(ctx, models.CreateCleanupPolicyPermission, auth.WithNamespacePath(input.NamespacePath)); err != nil {
-		return nil, errors.Wrap(err, "permission check failed", errors.WithSpan(span))
+		return nil, err
 	}
 
 	ns, err := s.resolveNamespace(ctx, input.NamespacePath)
@@ -273,11 +247,11 @@ func (s *service) UpdateCleanupPolicy(ctx context.Context, input *UpdateCleanupP
 	}
 
 	if policy == nil {
-		return nil, errors.New("cleanup policy with id %s not found", input.ID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = caller.RequirePermission(ctx, models.UpdateCleanupPolicyPermission, auth.WithNamespacePath(policy.NamespacePath())); err != nil {
-		return nil, errors.Wrap(err, "permission check failed", errors.WithSpan(span))
+		return nil, err
 	}
 
 	// The update replaces fields of policy, so the audit event's changed fields compare against a copy.
@@ -353,11 +327,11 @@ func (s *service) DeleteCleanupPolicy(ctx context.Context, input *DeleteCleanupP
 	}
 
 	if policy == nil {
-		return errors.New("cleanup policy with id %s not found", input.ID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = caller.RequirePermission(ctx, models.DeleteCleanupPolicyPermission, auth.WithNamespacePath(policy.NamespacePath())); err != nil {
-		return errors.Wrap(err, "permission check failed", errors.WithSpan(span))
+		return err
 	}
 
 	if input.Version != nil {

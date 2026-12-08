@@ -59,9 +59,7 @@ type GetAgentSessionRunsInput struct {
 // Service encapsulates the business logic for the agent
 type Service interface {
 	GetAgentSessionByID(ctx context.Context, id string) (*models.AgentSession, error)
-	GetAgentSessionByTRN(ctx context.Context, trn string) (*models.AgentSession, error)
 	GetAgentSessionRunByID(ctx context.Context, id string) (*models.AgentSessionRun, error)
-	GetAgentSessionRunByTRN(ctx context.Context, trn string) (*models.AgentSessionRun, error)
 	CreateAgentSession(ctx context.Context) (*models.AgentSession, error)
 	CreateAgentRun(ctx context.Context, input *CreateAgentRunInput) (*models.AgentSessionRun, error)
 	CancelAgentRun(ctx context.Context, input *CancelAgentRunInput) (*models.AgentSessionRun, error)
@@ -149,28 +147,12 @@ func (s *service) GetAgentSessionByID(ctx context.Context, id string) (*models.A
 	if err != nil {
 		return nil, err
 	}
-	return s.getSessionAssociatedWithUser(ctx, id, userCaller.User.Metadata.ID)
-}
-
-func (s *service) GetAgentSessionByTRN(ctx context.Context, trn string) (*models.AgentSession, error) {
-	if err := s.requireAI(); err != nil {
-		return nil, err
-	}
-
-	userCaller, err := s.authorizeUserCaller(ctx)
+	session, err := s.getSessionAssociatedWithUser(ctx, id, userCaller.User.Metadata.ID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, userCaller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
-	}
-	session, err := s.dbClient.AgentSessions.GetAgentSessionByTRN(ctx, trn)
-	if err != nil {
-		return nil, err
-	}
-	if session == nil {
-		return nil, errors.New("agent session not found", errors.WithErrorCode(errors.ENotFound))
-	}
-
-	if session.UserID != userCaller.User.Metadata.ID {
-		return nil, errors.New("session not found", errors.WithErrorCode(errors.ENotFound))
 	}
 
 	return session, nil
@@ -190,34 +172,13 @@ func (s *service) GetAgentSessionRunByID(ctx context.Context, id string) (*model
 		return nil, errors.Wrap(err, "failed to get agent run")
 	}
 	if run == nil {
-		return nil, errors.New("run not found", errors.WithErrorCode(errors.ENotFound))
+		return nil, userCaller.UnauthorizedError(ctx, false)
 	}
 
 	if _, err := s.getSessionAssociatedWithUser(ctx, run.SessionID, userCaller.User.Metadata.ID); err != nil {
-		return nil, err
-	}
-
-	return run, nil
-}
-
-func (s *service) GetAgentSessionRunByTRN(ctx context.Context, trn string) (*models.AgentSessionRun, error) {
-	if err := s.requireAI(); err != nil {
-		return nil, err
-	}
-
-	userCaller, err := s.authorizeUserCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-	run, err := s.dbClient.AgentSessionRuns.GetAgentSessionRunByTRN(ctx, trn)
-	if err != nil {
-		return nil, err
-	}
-	if run == nil {
-		return nil, errors.New("run not found", errors.WithErrorCode(errors.ENotFound))
-	}
-
-	if _, err := s.getSessionAssociatedWithUser(ctx, run.SessionID, userCaller.User.Metadata.ID); err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, userCaller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
@@ -282,6 +243,9 @@ func (s *service) CreateAgentRun(ctx context.Context, input *CreateAgentRunInput
 
 	session, err := s.getSessionAssociatedWithUser(ctx, input.SessionID, userCaller.User.Metadata.ID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, userCaller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
@@ -394,11 +358,14 @@ func (s *service) CancelAgentRun(ctx context.Context, input *CancelAgentRunInput
 		return nil, errors.Wrap(err, "failed to get agent run")
 	}
 	if run == nil {
-		return nil, errors.New("run not found", errors.WithErrorCode(errors.ENotFound))
+		return nil, userCaller.UnauthorizedError(ctx, false)
 	}
 
 	// Verify the session is owned by the caller
 	if _, err := s.getSessionAssociatedWithUser(ctx, run.SessionID, userCaller.User.Metadata.ID); err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, userCaller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
@@ -432,6 +399,9 @@ func (s *service) SubscribeToAgentSession(ctx context.Context, input *SubscribeT
 
 	session, err := s.getSessionAssociatedWithUser(ctx, input.SessionID, userCaller.User.Metadata.ID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, userCaller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
@@ -707,6 +677,9 @@ func (s *service) GetAgentSessionRuns(ctx context.Context, input *GetAgentSessio
 	}
 
 	if _, err := s.getSessionAssociatedWithUser(ctx, input.SessionID, caller.User.Metadata.ID); err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
