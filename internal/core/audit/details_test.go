@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -22,9 +23,15 @@ func TestDetailsTypesMatchCatalog(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(data, &document))
 
+	// A definition another one refers to whole, such as label_changes, is a shape the schemas share, not a schema.
+	shared := map[string]bool{}
+	for _, match := range regexp.MustCompile(`"#/\$defs/([^"/]+)"`).FindAllSubmatch(data, -1) {
+		shared[string(match[1])] = true
+	}
+
 	var inCatalog []string
 	for name, def := range document.Defs {
-		if def["type"] == "object" && def["additionalProperties"] == false {
+		if def["type"] == "object" && def["additionalProperties"] == false && !shared[name] {
 			inCatalog = append(inCatalog, name)
 		}
 	}
@@ -42,8 +49,9 @@ func TestDetailsTypesMatchCatalog(t *testing.T) {
 }
 
 // TestGoldenEvents checks that every stored-style event in testdata/events is still valid against the current
-// catalog and still parses. The files stand for events already written, so they are never edited: a change to a
-// details schema that breaks one isn't compatible, and needs a new schema name instead (see details.go). When a
+// catalog and still parses. The files stand for events already written, so from the first deploy they are never
+// edited: a change to a details schema that breaks one isn't compatible, and needs a new schema name instead (see
+// details.go). When a
 // schema gains a field, add a new file next to the old one.
 func TestGoldenEvents(t *testing.T) {
 	paths, err := filepath.Glob("testdata/events/*.json")
@@ -82,13 +90,13 @@ func TestGoldenEvents(t *testing.T) {
 }
 
 func TestParseDetails(t *testing.T) {
-	details, err := ParseDetails(DetailsSchemaMembershipUpdate, json.RawMessage(
-		`{"member_type":"team","member_id":"t1","previous_role_id":"r1","role_id":"r2"}`))
+	details, err := ParseDetails(DetailsSchemaMembership, json.RawMessage(
+		`{"member_type":"team","member_id":"t1","role_id":"r2","previous":{"role_id":"r1"}}`))
 	require.NoError(t, err)
-	assert.Equal(t, &MembershipUpdateDetails{MemberType: MemberTypeTeam, MemberID: "t1", PreviousRoleID: "r1", RoleID: "r2"}, details)
+	assert.Equal(t, &MembershipDetails{MemberType: MemberTypeTeam, MemberID: "t1", RoleID: "r2", Previous: &RolePrevious{RoleID: "r1"}}, details)
 
 	// A field the reader doesn't know is ignored, so a reader older than the event still parses it.
-	_, err = ParseDetails(DetailsSchemaMembershipUpdate, json.RawMessage(`{"member_type":"team","expires_at":"x"}`))
+	_, err = ParseDetails(DetailsSchemaMembership, json.RawMessage(`{"member_type":"team","expires_at":"x"}`))
 	require.NoError(t, err)
 
 	details, err = ParseDetails(DetailsSchemaEmpty, json.RawMessage(`{}`))

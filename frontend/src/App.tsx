@@ -45,7 +45,7 @@ function App(props: Props) {
                                         </Button>
                                     )}
                                 >
-                                    <CssBaseline />
+                                    <CssBaseline enableColorScheme />
                                     <MainContent />
                                 </SnackbarProvider>
                             </AgentCopilotProvider>

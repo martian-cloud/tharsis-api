@@ -2,7 +2,7 @@
 package auth
 
 //go:generate go tool mockery --name Authenticator --inpackage --case underscore
-//go:generate go tool mockery --name tokenAuthenticator --inpackage --case underscore
+//go:generate go tool mockery --name TokenAuthenticator --inpackage --case underscore
 
 import (
 	"context"
@@ -42,7 +42,8 @@ type Authenticator interface {
 	Authenticate(ctx context.Context, tokenString string, useCache bool) (Caller, error)
 }
 
-type tokenAuthenticator interface {
+// TokenAuthenticator authenticates the JWTs it uses, such as those of one kind of issuer.
+type TokenAuthenticator interface {
 	Use(token jwt.Token) bool
 	Authenticate(ctx context.Context, tokenString string, useCache bool) (Caller, error)
 }
@@ -50,12 +51,13 @@ type tokenAuthenticator interface {
 // Authenticator is used to authenticate JWT tokens
 type authenticator struct {
 	apiKeyAuthenticator *apiKeyAuthenticator
-	tokenAuthenticators []tokenAuthenticator
+	tokenAuthenticators []TokenAuthenticator
 }
 
 // NewAuthenticator creates a new Authenticator instance
 func NewAuthenticator(
-	userAuth *UserAuth,
+	// userAuth authenticates users with external identity provider tokens.
+	userAuth TokenAuthenticator,
 	federatedRegistryAuth *FederatedRegistryAuth,
 	jwtKeyManager sign.JWTKeyManager,
 	dbClient *db.Client,
@@ -64,7 +66,7 @@ func NewAuthenticator(
 ) Authenticator {
 	return newAuthenticator(
 		&apiKeyAuthenticator{dbClient: dbClient, maintenanceMonitor: maintenanceMonitor},
-		[]tokenAuthenticator{
+		[]TokenAuthenticator{
 			&tharsisIDPTokenAuthenticator{
 				issuerURL:          issuerURL,
 				jwtKeyManager:      jwtKeyManager,
@@ -79,7 +81,7 @@ func NewAuthenticator(
 
 func newAuthenticator(
 	apiKeyAuthenticator *apiKeyAuthenticator,
-	tokenAuthenticators []tokenAuthenticator,
+	tokenAuthenticators []TokenAuthenticator,
 ) *authenticator {
 	return &authenticator{
 		apiKeyAuthenticator: apiKeyAuthenticator,
@@ -130,7 +132,7 @@ func (t *tharsisIDPTokenAuthenticator) Use(token jwt.Token) bool {
 func (t *tharsisIDPTokenAuthenticator) Authenticate(ctx context.Context, tokenString string, useCache bool) (Caller, error) {
 	output, vtErr := t.jwtKeyManager.VerifyToken(ctx, tokenString)
 	if vtErr != nil {
-		return nil, errors.New(errorReason(vtErr), errors.WithErrorCode(errors.EUnauthorized))
+		return nil, errors.New(ErrorReason(vtErr), errors.WithErrorCode(errors.EUnauthorized))
 	}
 
 	tokenType, ok := output.PrivateClaims["type"]
@@ -257,8 +259,8 @@ func (t *tharsisIDPTokenAuthenticator) verifyVCSToken(ctx context.Context, outpu
 	), nil
 }
 
-// ErrorReason will normalize the error message
-func errorReason(err error) string {
+// ErrorReason returns the normalized reason a token failed verification.
+func ErrorReason(err error) string {
 	switch err.Error() {
 	case "exp not satisfied":
 		return errExpired

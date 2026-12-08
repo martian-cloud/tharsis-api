@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 )
@@ -24,12 +23,17 @@ type CreateAuditEventInput struct {
 	// details is marshaled to the event's details object; nil means {}.
 	details any
 	// activity is the activity event written as a side effect for user and service account callers, or nil.
-	activity *activity.CreateActivityEventInput
-	// actor is the acting principal for an action whose actor isn't the caller on the context, such as a login,
-	// which runs before the principal has a token. Nil means the actor is resolved from the caller.
+	activity *activityEvent
+	// noActivity marks an event of an action that writes activity events as having no feed item, such as a shared
+	// runner's, so a builder that drops its activity by mistake is caught.
+	noActivity bool
+	// actor overrides the actor resolved from the caller on the context, for an action whose actor can't be a
+	// caller: a service account login runs before the service account has a token, and authenticates with its
+	// login credential. Nil means the caller on the context.
 	actor  *Actor
 	action Action
-	// namespacePath is the group or workspace the event happened in; empty for system-log actions.
+	// namespacePath is the group or workspace the event happened in; empty for system-log actions, and for an
+	// action that may go to either log when it goes to the system log.
 	namespacePath string
 	targets       []Target
 }
@@ -47,8 +51,8 @@ type namespaceInfo struct {
 // CreateAuditEvent records an action. It resolves the actor from the caller on the context, resolves the event's
 // namespace, builds the event, validates it against the catalog, and inserts the outbox row, whose event ID the
 // database layer assigns. The sequencer later adds the ID and produces the event's canonical bytes and hash (see
-// SealEvent). For actions mapped to an activity event, it also writes that activity event when the caller is a
-// user or service account.
+// SealEvent). For an input with an activity event, it also writes that activity event when the caller on the
+// context is a user or service account. It is the only writer of activity events.
 //
 // It runs in the caller's transaction when the action changes state, or writes an activity event, so every write
 // commits or rolls back together. An action that changes nothing and writes no activity event, like a login,
@@ -63,8 +67,11 @@ func CreateAuditEvent(ctx context.Context, dbClient *db.Client, input *CreateAud
 		return errors.New("audit action %q is not in the event catalog", input.action, errors.WithSpan(span))
 	}
 
-	if definition.writesActivity != (input.activity != nil) {
-		return errors.New("audit action %q disagrees with the catalog on its activity event", input.action, errors.WithSpan(span))
+	if input.activity != nil && (!definition.writesActivity || input.noActivity) {
+		return errors.New("audit action %q writes no activity event here", input.action, errors.WithSpan(span))
+	}
+	if definition.writesActivity && input.activity == nil && !input.noActivity {
+		return errors.New("audit action %q writes an activity event in the catalog but has none", input.action, errors.WithSpan(span))
 	}
 
 	actor, actorPII, err := inputActor(ctx, input)
@@ -98,8 +105,16 @@ func CreateAuditEvent(ctx context.Context, dbClient *db.Client, input *CreateAud
 	// actor_pii envelope under the key of the event's actor when it seals the event.
 	record.ActorPII = actorPII
 
+	routing := definition.routing
+	if routing == rootGroupOrSystemLog {
+		routing = rootGroupLog
+		if input.namespacePath == "" {
+			routing = systemLog
+		}
+	}
+
 	var namespace *namespaceInfo
-	switch definition.routing {
+	switch routing {
 	case rootGroupLog:
 		namespace, err = resolveNamespace(ctx, dbClient, input.namespacePath)
 		if err != nil {
@@ -140,13 +155,17 @@ func CreateAuditEvent(ctx context.Context, dbClient *db.Client, input *CreateAud
 	}
 
 	if input.activity != nil {
-		activityInput := *input.activity
-		if namespace != nil {
-			activityInput.NamespaceID = &namespace.namespaceID
+		// The feed item reuses the event's namespace lookup unless it is in another namespace's feed.
+		var namespacePath, namespaceID *string
+		switch {
+		case input.activity.namespacePath != nil:
+			namespacePath = input.activity.namespacePath
+		case namespace != nil:
+			namespacePath, namespaceID = &input.namespacePath, &namespace.namespaceID
 		}
 
 		// Writes only for user and service account callers, which preserves today's activity feed.
-		if _, err = activity.CreateActivityEvent(ctx, dbClient, &activityInput); err != nil {
+		if err = createActivityEvent(ctx, dbClient, namespacePath, namespaceID, input.activity); err != nil {
 			return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
 		}
 	}
@@ -154,17 +173,18 @@ func CreateAuditEvent(ctx context.Context, dbClient *db.Client, input *CreateAud
 	return nil
 }
 
-// inputActor returns the actor the input names, or else the one resolved from the caller on the context. For a
-// user caller, it also returns the canonical plaintext of the user's personal data (see ActorPII); it is nil for
-// every other actor, including one the input names.
+// inputActor returns the actor the input names, or else the one resolved from the caller on the context. For a user
+// caller, it also returns the canonical plaintext of the user's personal data (see ActorPII); it is nil for every
+// other actor, including one the input names.
 func inputActor(ctx context.Context, input *CreateAuditEventInput) (Actor, []byte, error) {
 	if input.actor != nil {
 		return *input.actor, nil, nil
 	}
 
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return Actor{}, nil, err
+	// The action was authorized before it got here, so a missing caller is a bug, not the client's error.
+	caller := auth.GetCaller(ctx)
+	if caller == nil {
+		return Actor{}, nil, errors.New("audit action %q has no caller to record as its actor", input.action)
 	}
 
 	actor, err := resolveActor(ctx, caller)

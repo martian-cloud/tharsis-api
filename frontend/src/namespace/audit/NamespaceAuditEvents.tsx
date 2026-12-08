@@ -1,12 +1,16 @@
 import graphql from 'babel-plugin-relay/macro';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useFragment, useLazyLoadQuery, usePaginationFragment } from 'react-relay/hooks';
-import { AuditEventFilterVariables, DEFAULT_AUDIT_EVENT_FILTERS, NAMESPACE_MAX_DAYS, useAuditEventFilters } from '../../audit/search/AuditEventFilters';
+import { Route, Routes, useParams } from 'react-router-dom';
+import AuditEventPage from '../../audit/AuditEventPage';
+import { shortID } from '../../audit/AuditEventField';
+import { AuditEventFilterInput, DEFAULT_AUDIT_EVENT_FILTERS, NAMESPACE_MAX_DAYS } from '../../audit/search/AuditEventFilters';
+import { AuditEventViewOptions, useAuditEventSearch } from '../../audit/search/useAuditEventSearch';
 import AuditEventList, { AUDIT_EVENTS_PAGE_SIZE } from '../../audit/AuditEventList';
 import AuditEventsView, { AuditEventResults } from '../../audit/AuditEventsView';
 import { useAuditEventsRefetch } from '../../audit/useAuditEventsRefetch';
 import NamespaceBreadcrumbs from '../NamespaceBreadcrumbs';
-import { NamespaceAuditEventsFragment_namespace$key } from './__generated__/NamespaceAuditEventsFragment_namespace.graphql';
+import { NamespaceAuditEventsFragment_namespace$data, NamespaceAuditEventsFragment_namespace$key } from './__generated__/NamespaceAuditEventsFragment_namespace.graphql';
 import { NamespaceAuditEventsPaginationQuery } from './__generated__/NamespaceAuditEventsPaginationQuery.graphql';
 import { NamespaceAuditEventsQuery } from './__generated__/NamespaceAuditEventsQuery.graphql';
 import { NamespaceAuditEventsResultsFragment_namespace$key } from './__generated__/NamespaceAuditEventsResultsFragment_namespace.graphql';
@@ -17,7 +21,7 @@ const DESCRIPTION = 'An audit event is a tamper-evident record of an action take
 // The query loads the namespace by its ID, as the fragment's refetch query does, so a refetch from the store alone
 // finds what the fetch wrote.
 const query = graphql`
-    query NamespaceAuditEventsQuery($id: String!, $first: Int, $after: String, $timeRangeStart: Time, $timeRangeEnd: Time, $actions: [String!], $actorId: String, $actorTypes: [ActorType!], $resourceTypes: [AuditEventTargetType!], $results: [AuditEventOutcomeResult!], $adminModeOnly: Boolean, $targetId: ID, $requestId: String, $actorIp: String, $includeDescendants: Boolean) {
+    query NamespaceAuditEventsQuery($id: String!, $first: Int, $after: String, $filter: AuditEventFilter) {
         node(id: $id) {
             ... on Namespace @alias(as: "namespace") {
                 ...NamespaceAuditEventsResultsFragment_namespace
@@ -28,12 +32,12 @@ const query = graphql`
 
 interface ResultsProps {
     namespaceId: string
-    filterVariables: AuditEventFilterVariables
+    filter: AuditEventFilterInput
     onClearFilters: () => void
 }
 
-function NamespaceAuditEventResults({ namespaceId, filterVariables, onClearFilters }: ResultsProps) {
-    const variables = useMemo(() => ({ id: namespaceId, first: AUDIT_EVENTS_PAGE_SIZE, ...filterVariables }), [namespaceId, filterVariables]);
+function NamespaceAuditEventResults({ namespaceId, filter, onClearFilters }: ResultsProps) {
+    const variables = useMemo(() => ({ id: namespaceId, first: AUDIT_EVENTS_PAGE_SIZE, filter }), [namespaceId, filter]);
     // The first results load with the page; later filters are fetched without suspending.
     const [initialVariables] = useState(variables);
 
@@ -42,7 +46,7 @@ function NamespaceAuditEventResults({ namespaceId, filterVariables, onClearFilte
     const { data, loadNext, hasNext, refetch } = usePaginationFragment<NamespaceAuditEventsPaginationQuery, NamespaceAuditEventsResultsFragment_namespace$key>(graphql`
         fragment NamespaceAuditEventsResultsFragment_namespace on Namespace
         @refetchable(queryName: "NamespaceAuditEventsPaginationQuery") {
-            auditEvents(first: $first, after: $after, timeRangeStart: $timeRangeStart, timeRangeEnd: $timeRangeEnd, actions: $actions, actorId: $actorId, actorTypes: $actorTypes, resourceTypes: $resourceTypes, results: $results, adminModeOnly: $adminModeOnly, targetId: $targetId, requestId: $requestId, actorIp: $actorIp, includeDescendants: $includeDescendants)
+            auditEvents(first: $first, after: $after, filter: $filter)
             @connection(key: "NamespaceAuditEvents_auditEvents") {
                 edges {
                     node {
@@ -70,12 +74,64 @@ function NamespaceAuditEventResults({ namespaceId, filterVariables, onClearFilte
     );
 }
 
+const namespaceAuditEventsPath = (fullPath: string) => `/groups/${fullPath}/-/audit_events`;
+
+type Namespace = NamespaceAuditEventsFragment_namespace$data;
+
+// NamespaceAuditEventList is the latest events for a group or workspace and everything under it, from its root
+// group's current log.
+function NamespaceAuditEventList({ namespace }: { namespace: Namespace }) {
+    const isGroup = namespace.__typename === 'Group';
+    const viewFor = useCallback((): AuditEventViewOptions => ({
+        maxDays: NAMESPACE_MAX_DAYS,
+        namespacePath: namespace.fullPath,
+        eventsPath: namespaceAuditEventsPath(namespace.fullPath),
+        // A workspace's service accounts are its group's.
+        actorGroupPath: isGroup ? namespace.fullPath : namespace.fullPath.split('/').slice(0, -1).join('/'),
+        descendantsLabel: isGroup ? "Only this group's own events" : undefined,
+    }), [namespace.fullPath, isGroup]);
+    const search = useAuditEventSearch(viewFor);
+
+    return (
+        <AuditEventsView
+            breadcrumbs={<NamespaceBreadcrumbs
+                namespacePath={namespace.fullPath}
+                childRoutes={[{ title: 'audit events', path: 'audit_events' }]}
+            />}
+            description={DESCRIPTION}
+            search={search}
+        >
+            <NamespaceAuditEventResults
+                namespaceId={namespace.id}
+                filter={search.filter}
+                onClearFilters={() => search.setFilters(DEFAULT_AUDIT_EVENT_FILTERS)}
+            />
+        </AuditEventsView>
+    );
+}
+
+// NamespaceAuditEvent is one event's own page, under the namespace's Audit Events tab.
+function NamespaceAuditEvent({ namespace }: { namespace: Namespace }) {
+    const eventId = useParams().eventId as string;
+    return (
+        <AuditEventPage
+            eventId={eventId}
+            breadcrumbs={<NamespaceBreadcrumbs
+                namespacePath={namespace.fullPath}
+                childRoutes={[{ title: 'audit events', path: 'audit_events' }, { title: shortID(eventId), path: encodeURIComponent(eventId) }]}
+            />}
+            eventsPath={namespaceAuditEventsPath(namespace.fullPath)}
+            namespacePath={namespace.fullPath}
+            maxDays={NAMESPACE_MAX_DAYS}
+        />
+    );
+}
+
 interface Props {
     fragmentRef: NamespaceAuditEventsFragment_namespace$key
 }
 
-// NamespaceAuditEvents is the Audit Events tab of a group or workspace: the latest events for it and
-// everything under it, from its root group's current log.
+// NamespaceAuditEvents is the Audit Events tab of a group or workspace: its event table, and each event's own page.
 function NamespaceAuditEvents({ fragmentRef }: Props) {
     const namespace = useFragment<NamespaceAuditEventsFragment_namespace$key>(graphql`
         fragment NamespaceAuditEventsFragment_namespace on Namespace {
@@ -85,29 +141,11 @@ function NamespaceAuditEvents({ fragmentRef }: Props) {
         }
     `, fragmentRef);
 
-    const { filters, variables, setFilters } = useAuditEventFilters(NAMESPACE_MAX_DAYS);
-
     return (
-        <AuditEventsView
-            breadcrumbs={<NamespaceBreadcrumbs
-                namespacePath={namespace.fullPath}
-                childRoutes={[{ title: 'audit events', path: 'audit_events' }]}
-            />}
-            description={DESCRIPTION}
-            filters={filters}
-            onFiltersChange={setFilters}
-            namespacePath={namespace.fullPath}
-            maxDays={NAMESPACE_MAX_DAYS}
-            descendantsLabel={namespace.__typename === 'Group' ? "Only this group's own events" : undefined}
-            // A workspace's service accounts are its group's.
-            actorGroupPath={namespace.__typename === 'Group' ? namespace.fullPath : namespace.fullPath.split('/').slice(0, -1).join('/')}
-        >
-            <NamespaceAuditEventResults
-                namespaceId={namespace.id}
-                filterVariables={variables}
-                onClearFilters={() => setFilters(DEFAULT_AUDIT_EVENT_FILTERS)}
-            />
-        </AuditEventsView>
+        <Routes>
+            <Route index element={<NamespaceAuditEventList namespace={namespace} />} />
+            <Route path=":eventId" element={<NamespaceAuditEvent namespace={namespace} />} />
+        </Routes>
     );
 }
 

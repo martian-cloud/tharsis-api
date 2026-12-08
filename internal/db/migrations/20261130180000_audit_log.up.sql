@@ -1,0 +1,392 @@
+-- Verifiable audit log: the outbox written on the request path, the sequenced event table, one head row per log
+-- (which also tracks its latest published checkpoint), the keys that encrypt user actors' personal data, and
+-- checkpoint signing keys in asym_signing_keys. See .dev/verifiable-audit-log-design.md and
+-- .dev/audit-log-integrator-plan.md.
+--
+-- Audit tables hold group IDs as plain values with no foreign key to groups, so deleting a group can never
+-- cascade into its log or its queued events.
+--
+-- Every statement is idempotent, so the migration can be rerun over a partial or complete earlier run: objects
+-- are created only if missing, and seed rows and backfills skip rows that are already in place.
+
+-- One row per log: every root group's log, past and present, plus the system log. The row is both the log's
+-- database head and its log worker lease.
+CREATE TABLE IF NOT EXISTS audit_logs (
+    -- Identifies the log in the API and in its checkpoint origin.
+    id UUID PRIMARY KEY,
+    version INTEGER NOT NULL,
+    created_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP NOT NULL,
+    -- The root group the log belongs to, or null for the system log. This is the value outbox rows are stamped
+    -- with.
+    root_group_id UUID,
+    -- The number of sequenced positions, which is also the next index to assign. Compare-and-swapped on every
+    -- append.
+    size BIGINT NOT NULL DEFAULT 0,
+    -- The newest position's sequenced_at. Each batch is sequenced at greatest(clock_timestamp(),
+    -- last_sequenced_at), taken by the head compare-and-swap, so sequenced_at never decreases along a log and
+    -- partition expiry always removes a prefix.
+    last_sequenced_at TIMESTAMP,
+    -- The latest published checkpoint's tree size and timestamp. The integrator compare-and-swaps them as the
+    -- last step of publishing, so both only ever grow, and the API serves the archived note at published_size.
+    -- The worker integrates while size is above published_size. A database restore rewinds them, so each pass
+    -- follows the object store's chain of extension records from published_size instead of trusting them.
+    published_size BIGINT NOT NULL DEFAULT 0,
+    published_at TIMESTAMP,
+    -- Set when the root is demoted or deleted. A closed log gets no new events except ones already in flight.
+    closed_at TIMESTAMP,
+    lease_owner VARCHAR,
+    lease_expires_at TIMESTAMP
+);
+-- At most one open log per root, and one open system log: NULLS NOT DISTINCT makes the null root unique too.
+-- Closed logs keep the root's ID, so a root that is demoted and promoted again owns several logs.
+CREATE UNIQUE INDEX IF NOT EXISTS index_audit_logs_on_open_root_group_id ON audit_logs(root_group_id) NULLS NOT DISTINCT
+    WHERE closed_at IS NULL;
+-- Finds a root's most recently closed log, which receives in-flight rows when the root has no open log.
+CREATE INDEX IF NOT EXISTS index_audit_logs_on_root_group_id_closed_at ON audit_logs(root_group_id, closed_at DESC);
+-- Finds logs with positions not yet covered by a published checkpoint. Only logs that grew since their last
+-- checkpoint are in it, so the log worker's poll reads a handful of entries however many logs exist.
+CREATE INDEX IF NOT EXISTS index_audit_logs_on_unpublished ON audit_logs(published_at) WHERE size > published_size;
+
+-- Every log needs an ID of its own, so the logs created at launch are the one place IDs are generated in SQL;
+-- uuidv7() matches the UUIDv7s the database layer generates for new logs. A log's archive is keyed by its ID, so a
+-- fixed ID would give every database the same archive paths: a database recreated on an object store that kept
+-- the old archive, or two sharing one, would find the other's checkpoints and refuse them as forks.
+
+-- The system log is the one log with no root group, and is found by its null root. A rerun keeps whichever system
+-- log already exists.
+INSERT INTO audit_logs
+(id, version, created_at, updated_at, root_group_id)
+SELECT uuidv7(), 1, CURRENT_TIMESTAMP(7), CURRENT_TIMESTAMP(7), NULL
+WHERE NOT EXISTS (SELECT 1 FROM audit_logs WHERE root_group_id IS NULL AND closed_at IS NULL);
+
+-- Every root group that exists at launch gets an empty log. Logs start empty: there is no genesis import. A rerun
+-- only adds logs for roots that have no open log.
+INSERT INTO audit_logs
+(id, version, created_at, updated_at, root_group_id)
+SELECT uuidv7(), 1, CURRENT_TIMESTAMP(7), CURRENT_TIMESTAMP(7), g.id FROM groups g
+WHERE g.parent_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM audit_logs l WHERE l.root_group_id = g.id AND l.closed_at IS NULL);
+
+-- Events written by audit.CreateAuditEvent in the state-changing transaction, waiting to be sequenced. The log
+-- worker claims rows with FOR UPDATE SKIP LOCKED and moves them to audit_events in one transaction, adding
+-- event_id to the payload and producing the event's canonical bytes and hash.
+CREATE TABLE IF NOT EXISTS audit_event_outbox (
+    -- UUIDv7 generated by the database layer, so ordering by it is close to write order.
+    event_id UUID PRIMARY KEY,
+    -- The root group the writer read in its namespace lookup, or null for a system-log event. Final: never
+    -- changed after the write.
+    root_group_id UUID,
+    -- The validated, canonical event JSON without event_id. The sequencer derives the event's search columns
+    -- from it.
+    payload BYTEA COMPRESSION lz4 NOT NULL,
+    -- The root group down to the event's group, then its workspace when there is one, as the writer read them
+    -- from the hierarchy. A search column that isn't in the event.
+    lineage_ids UUID[] NOT NULL,
+    -- The client IP the action came from, as the writer read it. A search column that isn't in the event in
+    -- plaintext: a user's IP is in its encrypted user_pii envelope.
+    actor_ip INET,
+    -- A user actor's personal data, in plaintext until the log worker encrypts it into the event's actor_pii
+    -- envelope, so the request path does no encryption. Stored as the exact canonical bytes that are encrypted
+    -- (BYTEA, not JSONB, which would reformat them), so sealing the same row again gives the same envelope. It
+    -- belongs to the event's actor, whose ID is in the payload.
+    actor_pii BYTEA
+);
+CREATE INDEX IF NOT EXISTS index_audit_event_outbox_on_root_group_id ON audit_event_outbox(root_group_id, event_id);
+
+-- Wakes the log workers on new outbox rows, so their fallback poll can be long. It sends one notification per
+-- statement with no row in it: notify_event() would send each row's payload, which can pass pg_notify's 8000-byte
+-- limit and fail the request's write. Postgres delivers identical notifications of one transaction once.
+CREATE OR REPLACE FUNCTION notify_audit_event_outbox_insert() RETURNS TRIGGER AS $$
+BEGIN
+    PERFORM pg_notify('events', '{"table":"audit_event_outbox","action":"INSERT"}');
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE TRIGGER audit_event_outbox_notify_event
+    AFTER INSERT ON audit_event_outbox
+    FOR EACH STATEMENT EXECUTE PROCEDURE notify_audit_event_outbox_insert();
+
+-- Sequenced events, one row per log position. Partitioned monthly by sequenced_at so body expiry is a partition
+-- drop. Partitions are created ahead by ensure_partitions, never by a migration, and there is no default
+-- partition.
+CREATE TABLE IF NOT EXISTS audit_events (
+    log_id UUID NOT NULL,
+    log_index BIGINT NOT NULL,
+    sequenced_at TIMESTAMP NOT NULL,
+    event_id UUID NOT NULL,
+    event_hash BYTEA NOT NULL,
+    event_bytes BYTEA COMPRESSION lz4 NOT NULL,
+    -- The following columns are unhashed copies for search and access. All but lineage_ids and actor_ip are
+    -- derived from event_bytes by the sequencer (audit.SearchFields), so they can be recomputed without touching
+    -- the tree.
+    group_id UUID,
+    lineage_ids UUID[] NOT NULL,
+    action VARCHAR NOT NULL,
+    actor_id UUID,
+    actor_type VARCHAR NOT NULL,
+    outcome_result VARCHAR NOT NULL,
+    admin_mode BOOLEAN NOT NULL,
+    request_id VARCHAR,
+    -- Every target's ID, primary first.
+    target_ids UUID[] NOT NULL,
+    occurred_at TIMESTAMP NOT NULL,
+    -- The client IP the action came from, copied from the outbox row: a search column for system admins in admin
+    -- mode, never returned with an event. A user's IP is personal data; the event holds it only encrypted, in
+    -- the actor's user_pii envelope, and this plaintext copy lives as long as the event's row.
+    actor_ip INET,
+    -- Unique constraints on a partitioned table must include the partition key. Uniqueness of a position comes
+    -- from the compare-and-swap on audit_logs.size.
+    PRIMARY KEY (log_id, log_index, sequenced_at)
+) PARTITION BY RANGE (sequenced_at);
+-- Serves the system admins' feed of every log, newest first, with the event ID breaking ties between events
+-- sequenced in the same batch. Ordering by sequenced_at rather than occurred_at keeps pages stable: an event
+-- only appears once it's sequenced, and then at the top. Each month's partition is read newest first and the
+-- streams are merged, and a time window prunes older months.
+CREATE INDEX IF NOT EXISTS index_audit_events_on_sequenced_at ON audit_events(sequenced_at DESC, event_id DESC);
+-- Serves reading one event by its ID. The ID is a UUIDv7, whose time bounds sequenced_at from below, so the
+-- lookup probes only the partitions from the event's month on.
+CREATE INDEX IF NOT EXISTS index_audit_events_on_event_id ON audit_events(event_id);
+-- Failed and denied events, and events made in admin mode, are rare, so these stay small and let a namespace view
+-- filtered to them read only the matches. A query uses one only when it repeats the index's condition.
+CREATE INDEX IF NOT EXISTS index_audit_events_on_failures ON audit_events(log_id, log_index DESC) WHERE outcome_result <> 'success';
+CREATE INDEX IF NOT EXISTS index_audit_events_on_admin_mode ON audit_events(log_id, log_index DESC) WHERE admin_mode;
+-- Serves searches by actor: the system admins' feed reads it in its own order, a namespace view reads the actor's
+-- events in the time window and keeps the log's, and an erasure's ClearActorIP finds the actor's events with it.
+CREATE INDEX IF NOT EXISTS index_audit_events_on_actor_id ON audit_events(actor_id, sequenced_at DESC, event_id DESC);
+-- Serves searches by target, such as the earlier events on a target shown with every event, which would
+-- otherwise read every event in the time window.
+CREATE INDEX IF NOT EXISTS index_audit_events_on_target_ids ON audit_events USING GIN (target_ids);
+
+-- One row per event per lineage entry, excluding the root (a root-level search reads the log by primary key). The
+-- ordered B-tree index serves "the latest N events under X" by reading N index entries.
+CREATE TABLE IF NOT EXISTS audit_event_lineage (
+    log_id UUID NOT NULL,
+    lineage_id UUID NOT NULL,
+    log_index BIGINT NOT NULL,
+    sequenced_at TIMESTAMP NOT NULL
+) PARTITION BY RANGE (sequenced_at);
+CREATE INDEX IF NOT EXISTS index_audit_event_lineage_on_lineage_id ON audit_event_lineage(log_id, lineage_id, log_index DESC);
+
+-- Monthly partition maintenance. The DDL runs in SECURITY DEFINER functions, so the API's database role needs only
+-- EXECUTE on them rather than owning the tables. The app passes the table and its policy (months ahead, retention);
+-- the database decides which tables may be maintained at all. The functions run as the role that ran this
+-- migration, which can be highly privileged, so a table name is only used once managed_partitioned_tables lists
+-- it, and every partition name comes from it and months computed from the database clock. They share one advisory
+-- lock, so an instance that finds another one's run in progress skips its own, and the next hourly run catches up.
+
+-- The tables the functions may maintain, each range-partitioned by month on a TIMESTAMP column holding UTC. A
+-- migration that adds a table replaces this function with the full list.
+CREATE OR REPLACE FUNCTION managed_partitioned_tables() RETURNS SETOF text
+LANGUAGE sql IMMUTABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+    VALUES ('audit_events'), ('audit_event_lineage')
+$$;
+
+-- Returns p_table if managed_partitioned_tables lists it, and raises otherwise.
+CREATE OR REPLACE FUNCTION managed_partitioned_table(p_table text) RETURNS text
+LANGUAGE plpgsql STABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+    IF p_table IS NULL OR NOT EXISTS (SELECT FROM public.managed_partitioned_tables() t WHERE t = p_table) THEN
+        RAISE EXCEPTION 'table % is not a managed partitioned table', p_table;
+    END IF;
+    RETURN p_table;
+END;
+$$;
+
+-- Creates and attaches any missing partition of p_table for the current UTC month and the p_months_ahead months
+-- after it. CREATE TABLE ... PARTITION OF would take an ACCESS EXCLUSIVE lock on the parent, blocking writers and
+-- readers. ATTACH takes only SHARE UPDATE EXCLUSIVE, and the new table is empty, so its bound check is instant. LIKE
+-- copies column compression only when asked, so INCLUDING COMPRESSION keeps settings such as event_bytes' lz4.
+-- INCLUDING ALL isn't used because it would copy the parent's indexes, which ATTACH creates anyway.
+CREATE OR REPLACE FUNCTION ensure_partitions(p_table text, p_months_ahead integer) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+SET lock_timeout = '5s'
+AS $$
+DECLARE
+    v_table text := public.managed_partitioned_table(p_table);
+    v_current timestamp := date_trunc('month', now() AT TIME ZONE 'UTC');
+    v_month timestamp;
+    v_partition text;
+BEGIN
+    IF p_months_ahead IS NULL OR p_months_ahead NOT BETWEEN 0 AND 24 THEN
+        RAISE EXCEPTION 'months ahead must be between 0 and 24, got %', p_months_ahead;
+    END IF;
+
+    IF NOT pg_try_advisory_xact_lock(hashtext('partition_maintenance')) THEN
+        RETURN;
+    END IF;
+
+    FOR i IN 0..p_months_ahead LOOP
+        v_month := v_current + make_interval(months => i);
+        v_partition := v_table || '_p' || to_char(v_month, 'YYYY_MM');
+
+        CONTINUE WHEN EXISTS (
+            SELECT FROM pg_inherits
+            WHERE inhparent = format('public.%I', v_table)::regclass
+            AND inhrelid = to_regclass(format('public.%I', v_partition))
+        );
+
+        EXECUTE format(
+            'CREATE TABLE IF NOT EXISTS public.%I (LIKE public.%I INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING STORAGE INCLUDING COMPRESSION)',
+            v_partition, v_table);
+        EXECUTE format('ALTER TABLE public.%I ATTACH PARTITION public.%I FOR VALUES FROM (%L) TO (%L)',
+            v_table, v_partition, v_month, v_month + interval '1 month');
+    END LOOP;
+END;
+$$;
+REVOKE ALL ON FUNCTION ensure_partitions(text, integer) FROM PUBLIC;
+
+-- Drops, oldest first, every month of p_table whose upper bound is at least p_retention_days plus a day in the
+-- past, and returns the months dropped. With rows partitioned by an ever-increasing time, each drop removes the
+-- oldest rows. The extra day absorbs clock error, such as the audit verifiers' in their early-expiry check. The
+-- caller enforces any minimum retention; this only refuses a retention under a day.
+--
+-- Dropping a partition takes ACCESS EXCLUSIVE on its parent until commit, normally milliseconds. The short lock
+-- timeout keeps a drop queued behind a long transaction from stalling readers; expiring late is harmless, and the
+-- next run retries.
+CREATE OR REPLACE FUNCTION expire_partitions(p_table text, p_retention_days integer) RETURNS SETOF date
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+SET lock_timeout = '1s'
+AS $$
+DECLARE
+    v_table text := public.managed_partitioned_table(p_table);
+    v_cutoff timestamp;
+    v_partition text;
+    v_month timestamp;
+BEGIN
+    IF p_retention_days IS NULL OR p_retention_days < 1 THEN
+        RAISE EXCEPTION 'retention must be at least 1 day, got %', p_retention_days;
+    END IF;
+
+    IF NOT pg_try_advisory_xact_lock(hashtext('partition_maintenance')) THEN
+        RETURN;
+    END IF;
+
+    v_cutoff := (now() AT TIME ZONE 'UTC') - make_interval(days => p_retention_days + 1);
+
+    -- Zero-padded names sort chronologically.
+    FOR v_partition IN
+        SELECT c.relname
+        FROM pg_inherits i
+        JOIN pg_class c ON c.oid = i.inhrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+        WHERE i.inhparent = format('public.%I', v_table)::regclass
+        AND c.relname ~ '_p[0-9]{4}_[0-9]{2}$'
+        ORDER BY c.relname
+    LOOP
+        -- to_date, not to_timestamp, so the month doesn't depend on the session time zone.
+        v_month := to_date(right(v_partition, 7), 'YYYY_MM');
+        EXIT WHEN v_month + interval '1 month' > v_cutoff;
+
+        EXECUTE format('DROP TABLE public.%I', v_partition);
+        RETURN NEXT v_month::date;
+    END LOOP;
+END;
+$$;
+REVOKE ALL ON FUNCTION expire_partitions(text, integer) FROM PUBLIC;
+
+-- Analyzes p_table unless it was analyzed within the last day, whichever instance ran it, and reports whether it
+-- did. Autovacuum never analyzes partitioned parents. A statistics reset, as after a failover, only brings the next
+-- run forward.
+CREATE OR REPLACE FUNCTION analyze_partitioned_table(p_table text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+SET lock_timeout = '5s'
+AS $$
+DECLARE
+    v_table text := public.managed_partitioned_table(p_table);
+BEGIN
+    IF NOT pg_try_advisory_xact_lock(hashtext('partition_maintenance')) THEN
+        RETURN false;
+    END IF;
+
+    IF (SELECT last_analyze FROM pg_stat_user_tables WHERE relid = format('public.%I', v_table)::regclass)
+        > now() - interval '1 day' THEN
+        RETURN false;
+    END IF;
+
+    EXECUTE format('ANALYZE public.%I', v_table);
+    RETURN true;
+END;
+$$;
+REVOKE ALL ON FUNCTION analyze_partitioned_table(text) FROM PUBLIC;
+
+-- Intermediate data keys, each encrypted by the secret manager plugin (KMS in production), that encrypt a feature's
+-- data keys locally, so the feature needs no KMS call per key. Each key usage has its own key, so compromising or
+-- rotating one leaves the others alone. Instances decrypt a usage's key once, at startup.
+CREATE TABLE IF NOT EXISTS intermediate_data_keys (
+    id UUID PRIMARY KEY,
+    created_at TIMESTAMP NOT NULL,
+    -- What the key encrypts, such as audit_pii.
+    key_usage VARCHAR NOT NULL,
+    -- The key, encrypted by the secret manager plugin with the usage's purpose, so one usage's key can't be
+    -- decrypted as another's.
+    wrapped_key BYTEA NOT NULL,
+    -- The secret manager plugin that encrypted wrapped_key, as configured; empty for none, which stores the key
+    -- unencrypted. A key stored by none is encrypted by the configured plugin once one is set.
+    plugin_type VARCHAR NOT NULL,
+    -- Set when a newer key replaces this one, as after a compromise. A retired key is kept while data keys still
+    -- reference it.
+    retired_at TIMESTAMP
+);
+-- One active key per usage. Instances that start together race to create it; the loser's insert does nothing and
+-- it reads the winner's.
+CREATE UNIQUE INDEX IF NOT EXISTS index_intermediate_data_keys_on_active_key_usage ON intermediate_data_keys (key_usage)
+    WHERE retired_at IS NULL;
+
+-- Per-user data keys that encrypt the personal data of user actors in audit events (each event's actor_pii
+-- envelope), each encrypted under the audit_pii intermediate data key. Erasure destroys a user's data key, which leaves
+-- the events and their hashes unchanged and the envelopes unreadable. A user has one live key and any number of
+-- destroyed ones. Keys aren't on the user row: a user is deleted with a hard delete, which must not erase their
+-- audit history, and user_id has no foreign key to users for the same reason. Only the audit package reads this
+-- table.
+CREATE TABLE IF NOT EXISTS audit_pii_keys (
+    -- The key ID that envelopes record as kid.
+    id UUID PRIMARY KEY,
+    created_at TIMESTAMP NOT NULL,
+    -- The user the key belongs to.
+    user_id UUID NOT NULL,
+    -- The intermediate data key that encrypted wrapped_dek.
+    intermediate_data_key_id UUID NOT NULL,
+    -- The data key encrypted under the intermediate data key with AES-256-GCM, as version (0x01) || nonce ||
+    -- ciphertext || tag; null once destroyed. The version byte names the format, so a future one can be told apart
+    -- per row.
+    wrapped_dek BYTEA,
+    destroyed_at TIMESTAMP,
+    -- The approved erasure request that destroyed the key.
+    erasure_ref VARCHAR,
+    CONSTRAINT fk_intermediate_data_key_id FOREIGN KEY(intermediate_data_key_id) REFERENCES intermediate_data_keys(id)
+);
+-- One live key per user. Log workers create a user's key the first time they sequence one of the user's events,
+-- so workers of different logs can race for it; the loser's insert does nothing and it reads the winner's.
+CREATE UNIQUE INDEX IF NOT EXISTS index_audit_pii_keys_on_live_user_id ON audit_pii_keys (user_id)
+    WHERE destroyed_at IS NULL;
+-- Backs the intermediate data key foreign key, and finds the keys a retired intermediate data key still encrypts
+-- when they are moved to a new one.
+CREATE INDEX IF NOT EXISTS index_audit_pii_keys_on_intermediate_data_key_id ON audit_pii_keys (intermediate_data_key_id);
+
+-- Checkpoint signing keys share asym_signing_keys and its lifecycle with the JWT signing keys, separated by
+-- key_usage (added by 20261105170000_add_asym_signing_key_usage): 'jws' keys sign JWTs (RS256) and 'audit_checkpoint' keys sign log checkpoints (Ed25519). Rows are
+-- now kept forever: a retired key moves to the terminal 'decommissioned' status, and only its private key is
+-- deleted, so every checkpoint it signed stays verifiable. The explicit lifecycle timestamps replace measuring
+-- the decommission period from updated_at, which would move on any later update to a row that is kept forever.
+ALTER TABLE asym_signing_keys
+    ADD COLUMN IF NOT EXISTS activated_at TIMESTAMP,
+    ADD COLUMN IF NOT EXISTS decommissioning_at TIMESTAMP,
+    ADD COLUMN IF NOT EXISTS decommissioned_at TIMESTAMP;
+-- The backfills only fill timestamps that are still unset, so a rerun never overwrites ones the API recorded.
+UPDATE asym_signing_keys SET activated_at = created_at
+WHERE status IN ('active', 'decommissioning') AND activated_at IS NULL;
+UPDATE asym_signing_keys SET decommissioning_at = updated_at
+WHERE status = 'decommissioning' AND decommissioning_at IS NULL;
+-- One active and one creating key per usage.
+DROP INDEX IF EXISTS index_asym_signing_keys_on_status;
+CREATE UNIQUE INDEX IF NOT EXISTS index_asym_signing_keys_on_key_usage_status ON asym_signing_keys (key_usage, status)
+    WHERE (status = 'active' OR status = 'creating');

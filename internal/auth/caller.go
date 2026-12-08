@@ -5,8 +5,6 @@ package auth
 import (
 	"context"
 	goerror "errors"
-	"net/http"
-	"strings"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
@@ -352,31 +350,4 @@ func HandleCaller(
 	default:
 		return errors.New("Invalid caller type", errors.WithErrorCode(errors.EForbidden))
 	}
-}
-
-// FindToken returns the bearer token from an HTTP request or from the cookie.
-func FindToken(r *http.Request, userSessionManager UserSessionManager) (string, error) {
-	var tokenFromHeader, tokenFromCookie string
-	// Get token from authorization header.
-	bearer := r.Header.Get("Authorization")
-	if len(bearer) > 7 && strings.ToUpper(bearer[0:6]) == "BEARER" {
-		tokenFromHeader = bearer[7:]
-	}
-
-	// Check for token stored in request cookie
-	accessTokenCookie, _ := r.Cookie(userSessionManager.GetUserSessionAccessTokenCookieName())
-	if accessTokenCookie != nil {
-		tokenFromCookie = accessTokenCookie.Value
-	}
-
-	if tokenFromCookie != "" && tokenFromHeader != "" {
-		return "", errors.New("token cannot be set in both cookie and authorization header", errors.WithErrorCode(errors.EInvalid))
-	} else if tokenFromCookie != "" {
-		return tokenFromCookie, nil
-	} else if tokenFromHeader != "" {
-		return tokenFromHeader, nil
-	}
-
-	// No token found in header or cookie
-	return "", nil
 }

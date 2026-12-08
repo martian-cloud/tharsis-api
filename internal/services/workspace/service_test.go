@@ -1,8 +1,11 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,27 +20,68 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	corerun "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run"
 	coreworkspace "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/workspace"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/events"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	namespace "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/namespace"
 
 	db "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
+// IDs recorded as audit event targets, which must be UUIDs.
+const (
+	testWorkspaceUUID   = "0193a1b2-0000-7000-8000-000000000101"
+	testUserUUID        = "0193a1b2-0000-7000-8000-000000000102"
+	testRunUUID         = "0193a1b2-0000-7000-8000-000000000103"
+	testStateUUID       = "0193a1b2-0000-7000-8000-000000000104"
+	testConfigUUID      = "0193a1b2-0000-7000-8000-000000000105"
+	testBindingUUID     = "0193a1b2-0000-7000-8000-000000000106"
+	testRoleUUID        = "0193a1b2-0000-7000-8000-000000000107"
+	testOtherRoleUUID   = "0193a1b2-0000-7000-8000-000000000108"
+	testNewGroupUUID    = "0193a1b2-0000-7000-8000-000000000109"
+	testOldGroupUUID    = "0193a1b2-0000-7000-8000-00000000010a"
+	testVCSEventUUID    = "0193a1b2-0000-7000-8000-00000000010b"
+	testRoleBindingRole = "deployer"
+)
+
+// testAuditUser returns a context carrying a user caller, which audit events can record and which writes activity
+// events, for mocked transactions to return in place of the mock caller.
+func testAuditUser(ctx context.Context) context.Context {
+	return auth.WithCaller(ctx, auth.NewUserCaller(&models.User{Metadata: models.ResourceMetadata{ID: testUserUUID}}, nil, nil, nil, nil))
+}
+
+// requireSingleActivityEvent asserts the one activity event recorded, as the transaction's user.
+func requireSingleActivityEvent(t *testing.T, recorder *audittest.Recorder, action models.ActivityEventAction,
+	targetType models.ActivityEventTargetType, targetID, namespacePath string,
+) *models.ActivityEvent {
+	t.Helper()
+	activityEvents := recorder.ActivityEvents()
+	require.Len(t, activityEvents, 1)
+	event := activityEvents[0]
+	assert.Equal(t, action, event.Action)
+	assert.Equal(t, targetType, event.TargetType)
+	assert.Equal(t, targetID, event.TargetID)
+	require.NotNil(t, event.NamespacePath)
+	assert.Equal(t, namespacePath, *event.NamespacePath)
+	assert.Equal(t, testUserUUID, *event.UserID)
+	return event
+}
+
 func TestCreateWorkspace(t *testing.T) {
 	groupPath := "group/path"
 	groupID := "group-id"
-	workspaceID := "workspace-id"
+	workspaceID := testWorkspaceUUID
 	workspaceName := "workspace-name"
 	workspaceDescription := "workspace description"
 	workspacePath := groupPath + "/" + workspaceName
@@ -166,7 +210,7 @@ func TestCreateWorkspace(t *testing.T) {
 			mockResourceLimits := db.NewMockResourceLimits(t)
 
 			if test.authError == nil {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(testAuditUser(ctx), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				if !test.exceedsLimit {
 					mockTransactions.On("CommitTx", mock.Anything).Return(nil)
@@ -183,6 +227,7 @@ func TestCreateWorkspace(t *testing.T) {
 				Workspaces:     mockWorkspaces,
 				ResourceLimits: mockResourceLimits,
 			}
+			recorder := audittest.Stub(t, &dbClient)
 
 			// Called inside transaction to check resource limits.
 			if test.limit > 0 {
@@ -223,6 +268,19 @@ func TestCreateWorkspace(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectCreatedWorkspace, workspace)
+
+			event := recorder.Event(audit.ActionWorkspaceCreate)
+			require.NotNil(t, event)
+			activity := requireSingleActivityEvent(t, recorder, models.ActionCreate, models.TargetWorkspace, workspaceID, workspacePath)
+			payload, err := json.Marshal(&models.ActivityEventCreateWorkspacePayload{Labels: test.expectCreatedWorkspace.Labels})
+			require.NoError(t, err)
+			assert.JSONEq(t, string(payload), string(activity.Payload))
+			var details audit.WorkspaceCreateDetails
+			require.NoError(t, json.Unmarshal(event.Details, &details))
+			assert.Equal(t, test.expectCreatedWorkspace.Labels, details.Labels)
+			assert.Equal(t, test.expectCreatedWorkspace.TerraformVersion, details.TerraformVersion)
+			assert.Equal(t, test.expectCreatedWorkspace.MaxJobDuration, details.MaxJobDurationMinutes)
+			assert.Equal(t, test.expectCreatedWorkspace.PreventDestroyPlan, details.PreventDestroyPlan)
 		})
 	}
 }
@@ -232,7 +290,7 @@ func TestUpdateWorkspace(t *testing.T) {
 
 	originalWorkspace := &models.Workspace{
 		Metadata: models.ResourceMetadata{
-			ID: "workspace-id",
+			ID: testWorkspaceUUID,
 		},
 		Name:             "workspace-name",
 		FullPath:         "parent-group/workspace-name",
@@ -244,7 +302,7 @@ func TestUpdateWorkspace(t *testing.T) {
 
 	updatedWorkspace := &models.Workspace{
 		Metadata: models.ResourceMetadata{
-			ID: "workspace-id",
+			ID: testWorkspaceUUID,
 		},
 		Name:             "workspace-name",
 		FullPath:         "parent-group/workspace-name",
@@ -284,7 +342,7 @@ func TestUpdateWorkspace(t *testing.T) {
 			name: "successfully update workspace with label changes",
 			foundWorkspace: &models.Workspace{
 				Metadata: models.ResourceMetadata{
-					ID: "workspace-id",
+					ID: testWorkspaceUUID,
 				},
 				Name:             "workspace-name",
 				FullPath:         "parent-group/workspace-name",
@@ -299,7 +357,7 @@ func TestUpdateWorkspace(t *testing.T) {
 			},
 			expectWorkspace: &models.Workspace{
 				Metadata: models.ResourceMetadata{
-					ID: "workspace-id",
+					ID: testWorkspaceUUID,
 				},
 				Name:             "workspace-name",
 				FullPath:         "parent-group/workspace-name",
@@ -341,7 +399,7 @@ func TestUpdateWorkspace(t *testing.T) {
 			mockCaller.On("GetSubject").Return("testsubject").Maybe()
 
 			mockTransactions.On("BeginTx", mock.Anything).
-				Return(auth.WithCaller(ctx, mockCaller), nil).Maybe()
+				Return(testAuditUser(ctx), nil).Maybe()
 			mockTransactions.On("RollbackTx", mock.Anything).
 				Return(nil).Maybe()
 			mockTransactions.On("CommitTx", mock.Anything).
@@ -369,6 +427,7 @@ func TestUpdateWorkspace(t *testing.T) {
 				Workspaces:   mockWorkspaces,
 				Transactions: mockTransactions,
 			}
+			recorder := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := &service{
@@ -393,6 +452,31 @@ func TestUpdateWorkspace(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectWorkspace, actualUpdated)
+
+			event := recorder.Event(audit.ActionWorkspaceUpdate)
+			require.NotNil(t, event)
+			var details audit.WorkspaceUpdateDetails
+			require.NoError(t, json.Unmarshal(event.Details, &details))
+
+			activity := requireSingleActivityEvent(t, recorder, models.ActionUpdate, models.TargetWorkspace,
+				testWorkspaceUUID, "parent-group/workspace-name")
+
+			if test.expectLabelChanges == nil {
+				assert.Equal(t, []string{"description", "max_job_duration_minutes", "runner_tags"}, details.ChangedFields)
+				assert.Nil(t, details.LabelChanges)
+				assert.Nil(t, activity.Payload)
+				return
+			}
+
+			assert.Equal(t, []string{"labels"}, details.ChangedFields)
+			assert.Equal(t, &audit.LabelChanges{
+				Added:   test.expectLabelChanges.Added,
+				Updated: test.expectLabelChanges.Updated,
+				Removed: test.expectLabelChanges.Removed,
+			}, details.LabelChanges)
+			payload, err := json.Marshal(&models.ActivityEventUpdateWorkspacePayload{LabelChanges: test.expectLabelChanges})
+			require.NoError(t, err)
+			assert.JSONEq(t, string(payload), string(activity.Payload))
 		})
 	}
 }
@@ -1044,8 +1128,10 @@ func TestGetConfigurationVersionByID(t *testing.T) {
 }
 
 func TestCV_UploadConfigurationVersion(t *testing.T) {
-	configVersionID := "config-version-1"
-	workspaceID := "workspace-1"
+	// Audit event targets must be record IDs.
+	configVersionID := testConfigUUID
+	workspaceID := testWorkspaceUUID
+	body := []byte("test")
 
 	tests := []struct {
 		name            string
@@ -1091,7 +1177,10 @@ func TestCV_UploadConfigurationVersion(t *testing.T) {
 			mockArtifactStore := coreworkspace.NewMockArtifactStore(t)
 
 			cv := &models.ConfigurationVersion{
-				Metadata:    models.ResourceMetadata{ID: configVersionID},
+				Metadata: models.ResourceMetadata{
+					ID:  configVersionID,
+					TRN: trn.TypeConfigurationVersion.Build("group/ws", gid.ToGlobalID(types.ConfigurationVersionModelType, configVersionID)),
+				},
 				WorkspaceID: workspaceID,
 				Status:      test.status,
 			}
@@ -1105,11 +1194,16 @@ func TestCV_UploadConfigurationVersion(t *testing.T) {
 
 			if test.authError == nil && test.status == models.ConfigurationPending {
 				mockObjectStoreRefs.On("LinkRef", mock.Anything, mock.Anything, db.ObjectStoreRefOwnerConfigurationVersion, cv.Metadata.ID).Return(test.linkRefErr)
+				// The store reads the body, which is what the event's hash is taken from.
 				mockArtifactStore.On("UploadConfigurationVersion", mock.Anything, cv, mock.Anything).
+					Run(func(args mock.Arguments) {
+						_, err := io.ReadAll(args.Get(2).(io.Reader))
+						require.NoError(t, err)
+					}).
 					Return(db.RetainObjectRefFunc(func(ctx context.Context, ownerID string) error {
 						return mockObjectStoreRefs.LinkRef(ctx, "workspaces/workspace-1/configuration_versions/some-uuid", db.ObjectStoreRefOwnerConfigurationVersion, ownerID)
 					}), "workspaces/workspace-1/configuration_versions/some-uuid", nil)
-				mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				if test.linkRefErr == nil {
 					mockTransactions.On("CommitTx", mock.Anything).Return(nil)
@@ -1121,6 +1215,7 @@ func TestCV_UploadConfigurationVersion(t *testing.T) {
 				ConfigurationVersions: mockConfigVersions,
 				Transactions:          mockTransactions,
 			}
+			recorder := audittest.Stub(t, dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -1130,14 +1225,20 @@ func TestCV_UploadConfigurationVersion(t *testing.T) {
 				artifactStore: mockArtifactStore,
 			}
 
-			err := service.UploadConfigurationVersion(auth.WithCaller(ctx, mockCaller), configVersionID, strings.NewReader("test"))
+			err := service.UploadConfigurationVersion(auth.WithCaller(ctx, mockCaller), configVersionID, bytes.NewReader(body))
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, recorder.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+			require.Equal(t, []audit.Action{audit.ActionConfigurationVersionUpload}, recorder.Actions())
+			event := recorder.Event(audit.ActionConfigurationVersionUpload)
+			assert.Equal(t, "group/ws", event.NamespacePathSnapshot)
+			assert.Equal(t, []audit.Target{{Type: trn.TypeConfigurationVersion, ID: configVersionID}}, event.Targets)
+			assert.JSONEq(t, fmt.Sprintf(`{"sha256":"%x","size_bytes":%d}`, sha256.Sum256(body), len(body)), string(event.Details))
 		})
 	}
 }
@@ -2184,9 +2285,10 @@ func TestGetStateVersionJSONContent(t *testing.T) {
 }
 
 func TestCreateStateVersion(t *testing.T) {
-	stateVersionID := "state-version-1"
-	workspaceID := "workspace-1"
-	runID := "run-1"
+	stateVersionID := testStateUUID
+	workspaceID := testWorkspaceUUID
+	runID := testRunUUID
+	previousStateVersionID := testStateUUID + "-previous"
 	subject := "subject-1"
 	goodData := buildEncodedData("{\"version\": 4}")
 	badData := buildEncodedData("{\"version\": 4, \"serial\": \"bad-serial\"}")
@@ -2492,7 +2594,7 @@ func TestCreateStateVersion(t *testing.T) {
 			mockCaller.On("GetActor").Return(mockCallerActor().WithSubject("mockSubject"))
 
 			mockTransactions := db.NewMockTransactions(t)
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil).Maybe()
+			mockTransactions.On("BeginTx", mock.Anything).Return(testAuditUser(ctx), nil).Maybe()
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
 
@@ -2530,6 +2632,8 @@ func TestCreateStateVersion(t *testing.T) {
 					Metadata: models.ResourceMetadata{
 						ID: workspaceID,
 					},
+					FullPath:              "group/ws",
+					CurrentStateVersionID: previousStateVersionID,
 				}, nil).Maybe()
 			mockWorkspaces.On("UpdateWorkspace", mock.Anything, mock.Anything).
 				Return(&models.Workspace{
@@ -2562,6 +2666,7 @@ func TestCreateStateVersion(t *testing.T) {
 				ResourceLimits:      mockResourceLimits,
 				Workspaces:          mockWorkspaces,
 			}
+			recorder := audittest.Stub(t, dbClient)
 
 			service := NewService(testLogger, dbClient, limits.NewLimitChecker(dbClient), &mockArtifactStore, nil, "", nil)
 
@@ -2593,6 +2698,25 @@ func TestCreateStateVersion(t *testing.T) {
 					t.Fatal(err)
 				}
 				assert.Equal(t, test.expectResult, result)
+
+				event := recorder.Event(audit.ActionStateVersionCreate)
+				require.NotNil(t, event)
+				assert.Equal(t, "group/ws", event.NamespacePathSnapshot)
+				assert.Equal(t, []audit.Target{
+					{Type: trn.TypeStateVersion, ID: stateVersionID},
+					{Type: trn.TypeRun, ID: runID},
+				}, event.Targets)
+				requireSingleActivityEvent(t, recorder, models.ActionCreate, models.TargetStateVersion, stateVersionID, "group/ws")
+
+				// The event identifies the exact state uploaded and the one it replaced.
+				decoded, dErr := base64.StdEncoding.DecodeString(testDataString)
+				require.NoError(t, dErr)
+				sum := sha256.Sum256(decoded)
+				var details audit.StateVersionCreateDetails
+				require.NoError(t, json.Unmarshal(event.Details, &details))
+				assert.Equal(t, hex.EncodeToString(sum[:]), details.SHA256)
+				assert.Equal(t, int64(len(decoded)), *details.SizeBytes)
+				assert.Equal(t, previousStateVersionID, details.PreviousStateVersionID)
 			}
 
 			// For output-limit cases, verify exactly which outputs were persisted.
@@ -2776,18 +2900,19 @@ func TestCreateConfigurationVersion(t *testing.T) {
 }
 
 func TestMigrateWorkspace(t *testing.T) {
-	oldParentID := "old-parent-id"
+	oldParentID := testOldGroupUUID
 	oldParentName := "old-parent-name"
 
 	testOldParent := models.Group{
 		Metadata: models.ResourceMetadata{ID: oldParentID},
 		Name:     oldParentName,
-		FullPath: oldParentName,
+		ParentID: "old-root-id",
+		FullPath: "old-root/" + oldParentName,
 	}
 
-	testWorkspaceID := "test-workspace-id"
+	testWorkspaceID := testWorkspaceUUID
 	testWorkspaceName := "test-workspace-name"
-	testWorkspaceOldPath := "old-parent-path/" + testWorkspaceName
+	testWorkspaceOldPath := testOldParent.FullPath + "/" + testWorkspaceName
 
 	testWorkspace := models.Workspace{
 		Metadata: models.ResourceMetadata{ID: testWorkspaceID},
@@ -2796,14 +2921,24 @@ func TestMigrateWorkspace(t *testing.T) {
 		FullPath: testWorkspaceOldPath,
 	}
 
-	newParentID := "new-parent-id"
+	newParentID := testNewGroupUUID
 	newParentName := "new-parent-name"
 	newParentPath := "new-grandparent-name/" + newParentName
 
+	// The new parent is in another tenant than the old one.
 	testNewParent := models.Group{
 		Metadata: models.ResourceMetadata{ID: newParentID},
 		Name:     newParentName,
+		ParentID: "new-grandparent-id",
 		FullPath: newParentPath,
+	}
+
+	sameTenantParentID := "sibling-id"
+	sameTenantParent := models.Group{
+		Metadata: models.ResourceMetadata{ID: sameTenantParentID},
+		Name:     "sibling",
+		ParentID: "old-root-id",
+		FullPath: "old-root/sibling",
 	}
 
 	// Test cases
@@ -2819,8 +2954,11 @@ func TestMigrateWorkspace(t *testing.T) {
 		isGroupOwner             bool
 		isCallerDeployerOfParent bool
 		isCallerOwnerOfParent    bool
+		// expectNamespaces are the namespaces of the workspace.migrate events a successful move records.
+		expectNamespaces []string
 	}{
 		{
+			// A move to another tenant is recorded in both tenants.
 			name:                     "successful move",
 			inputWorkspace:           testWorkspace,
 			newParentID:              newParentID,
@@ -2835,6 +2973,24 @@ func TestMigrateWorkspace(t *testing.T) {
 				GroupID:  newParentID,
 				FullPath: newParentPath + "/" + testWorkspaceName,
 			},
+			expectNamespaces: []string{testOldParent.FullPath, newParentPath + "/" + testWorkspaceName},
+		},
+		{
+			name:                     "successful move within the tenant",
+			inputWorkspace:           testWorkspace,
+			newParentID:              sameTenantParentID,
+			isGroupOwner:             true,
+			isCallerDeployerOfParent: true,
+			isCallerOwnerOfParent:    true,
+			limit:                    5,
+			newParentChildren:        5,
+			expectWorkspace: &models.Workspace{
+				Metadata: models.ResourceMetadata{ID: testWorkspaceID},
+				Name:     testWorkspaceName,
+				GroupID:  sameTenantParentID,
+				FullPath: sameTenantParent.FullPath + "/" + testWorkspaceName,
+			},
+			expectNamespaces: []string{sameTenantParent.FullPath + "/" + testWorkspaceName},
 		},
 		{
 			// Migrating a workspace in introduces principals the destination's administrator never
@@ -2920,19 +3076,19 @@ func TestMigrateWorkspace(t *testing.T) {
 			mockWorkspaces := db.MockWorkspaces{}
 			mockGroups.Test(t)
 
-			mockGroups.On("GetGroupByID", mock.Anything, oldParentID).Return(&testOldParent, nil)
-			mockGroups.On("GetGroupByID", mock.Anything, newParentID).Return(&testNewParent, nil)
+			parents := map[string]*models.Group{
+				oldParentID:        &testOldParent,
+				newParentID:        &testNewParent,
+				sameTenantParentID: &sameTenantParent,
+			}
+			for id, parent := range parents {
+				mockGroups.On("GetGroupByID", mock.Anything, id).Return(parent, nil)
+			}
 
 			mockWorkspaces.On("GetWorkspaceByID", mock.Anything, test.inputWorkspace.Metadata.ID).
 				Return(&test.inputWorkspace, nil)
 
-			newParent := &models.Group{
-				Metadata: models.ResourceMetadata{
-					ID: test.newParentID,
-				},
-				FullPath: newParentPath,
-				Name:     newParentName,
-			}
+			newParent := parents[test.newParentID]
 
 			mockWorkspaces.On("GetWorkspaces", mock.Anything, mock.Anything).Return(
 				&db.WorkspacesResult{
@@ -2960,9 +3116,6 @@ func TestMigrateWorkspace(t *testing.T) {
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
-			mockActivityEventsDB := db.NewMockActivityEvents(t)
-			mockActivityEventsDB.On("CreateActivityEvent", mock.Anything, mock.Anything).Return(&models.ActivityEvent{}, nil).Maybe()
-
 			mockMaintenanceMonitor := maintenance.NewMockMonitor(t)
 
 			mockMaintenanceMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
@@ -2972,15 +3125,15 @@ func TestMigrateWorkspace(t *testing.T) {
 				Workspaces:     &mockWorkspaces,
 				Transactions:   &mockTransactions,
 				ResourceLimits: mockResourceLimits,
-				ActivityEvents: mockActivityEventsDB,
 			}
+			recorder := audittest.Stub(t, &dbClient)
 
 			limiter := limits.NewLimitChecker(&dbClient)
 
 			testCaller := auth.NewUserCaller(
 				&models.User{
 					Metadata: models.ResourceMetadata{
-						ID: "123",
+						ID: testUserUUID,
 					},
 					Admin:    test.isUserAdmin,
 					Username: "user1",
@@ -3004,6 +3157,22 @@ func TestMigrateWorkspace(t *testing.T) {
 				t.Fatal(err)
 			} else {
 				assert.Equal(t, test.expectWorkspace, migrated)
+
+				var namespaces []string
+				for _, event := range recorder.Events() {
+					assert.Equal(t, audit.ActionWorkspaceMigrate, event.Action)
+					// Both events, in the tenant the workspace leaves and the one it joins, name where it went.
+					newGroup := `"parent_id":"` + test.newParentID + `","parent_path":"` + test.expectWorkspace.GetGroupPath() + `",`
+					assert.JSONEq(t, `{`+newGroup+`"previous":{"parent_path":"`+testOldParent.FullPath+`","parent_id":"`+oldParentID+`"}}`,
+						string(event.Details))
+					namespaces = append(namespaces, event.NamespacePathSnapshot)
+				}
+				assert.Equal(t, test.expectNamespaces, namespaces)
+
+				// Only the event in the workspace's new namespace writes the activity event.
+				activity := requireSingleActivityEvent(t, recorder, models.ActionMigrate, models.TargetWorkspace,
+					testWorkspaceID, test.expectWorkspace.FullPath)
+				assert.JSONEq(t, `{"previousGroupPath":"`+testOldParent.FullPath+`"}`, string(activity.Payload))
 			}
 		})
 	}
@@ -3543,7 +3712,8 @@ func TestDeleteWorkspace(t *testing.T) {
 			defer cancel()
 
 			workspace := &models.Workspace{
-				Metadata: models.ResourceMetadata{ID: "workspace-1"},
+				Metadata: models.ResourceMetadata{ID: testWorkspaceUUID},
+				Name:     "workspace-1",
 				FullPath: "group-1/workspace-1",
 				GroupID:  "group-1",
 			}
@@ -3555,29 +3725,40 @@ func TestDeleteWorkspace(t *testing.T) {
 			mockWorkspaces := db.NewMockWorkspaces(t)
 
 			if test.authError == nil {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(testAuditUser(ctx), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockWorkspaces.On("DeleteWorkspace", mock.Anything, workspace).Return(nil)
 			}
 
+			dbClient := &db.Client{
+				Transactions: mockTransactions,
+				Workspaces:   mockWorkspaces,
+			}
+			recorder := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
 			service := &service{
-				dbClient: &db.Client{
-					Transactions: mockTransactions,
-					Workspaces:   mockWorkspaces,
-				},
-				logger: logger,
+				dbClient: dbClient,
+				logger:   logger,
 			}
 
 			err := service.DeleteWorkspace(auth.WithCaller(ctx, mockCaller), workspace, false)
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, recorder.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+
+			// The delete is recorded on the parent group, which still exists.
+			event := recorder.Event(audit.ActionWorkspaceDelete)
+			require.NotNil(t, event)
+			assert.Equal(t, "group-1", event.NamespacePathSnapshot)
+			activity := requireSingleActivityEvent(t, recorder, models.ActionDeleteChildResource, models.TargetGroup, "group-1", "group-1")
+			assert.JSONEq(t, `{"name":"workspace-1","id":"`+testWorkspaceUUID+`","type":"WORKSPACE"}`, string(activity.Payload))
 		})
 	}
 }
@@ -3606,7 +3787,8 @@ func TestLockWorkspace(t *testing.T) {
 			defer cancel()
 
 			workspace := &models.Workspace{
-				Metadata: models.ResourceMetadata{ID: "workspace-1"},
+				Metadata: models.ResourceMetadata{ID: testWorkspaceUUID},
+				FullPath: "group-1/workspace-1",
 			}
 
 			mockCaller := auth.NewMockCaller(t)
@@ -3616,29 +3798,35 @@ func TestLockWorkspace(t *testing.T) {
 			mockWorkspaces := db.NewMockWorkspaces(t)
 
 			if test.authError == nil {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(testAuditUser(ctx), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockWorkspaces.On("UpdateWorkspace", mock.Anything, mock.Anything).Return(workspace, nil)
 			}
 
+			dbClient := &db.Client{
+				Transactions: mockTransactions,
+				Workspaces:   mockWorkspaces,
+			}
+			recorder := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
 			service := &service{
-				dbClient: &db.Client{
-					Transactions: mockTransactions,
-					Workspaces:   mockWorkspaces,
-				},
-				logger: logger,
+				dbClient: dbClient,
+				logger:   logger,
 			}
 
 			_, err := service.LockWorkspace(auth.WithCaller(ctx, mockCaller), workspace)
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, recorder.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+			assert.Equal(t, []audit.Action{audit.ActionWorkspaceLock}, recorder.Actions())
+			requireSingleActivityEvent(t, recorder, models.ActionLock, models.TargetWorkspace, testWorkspaceUUID, "group-1/workspace-1")
 		})
 	}
 }
@@ -3668,7 +3856,8 @@ func TestUnlockWorkspace(t *testing.T) {
 
 			// Must be locked so UnlockWorkspace proceeds past the already-unlocked check.
 			workspace := &models.Workspace{
-				Metadata: models.ResourceMetadata{ID: "workspace-1"},
+				Metadata: models.ResourceMetadata{ID: testWorkspaceUUID},
+				FullPath: "group-1/workspace-1",
 				Locked:   true,
 			}
 
@@ -3680,31 +3869,37 @@ func TestUnlockWorkspace(t *testing.T) {
 			mockWorkItemsQueue := db.NewMockWorkItemsQueue(t)
 
 			if test.authError == nil {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(testAuditUser(ctx), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockWorkspaces.On("UpdateWorkspace", mock.Anything, mock.Anything).Return(workspace, nil)
 				mockWorkItemsQueue.On("AddWorkItemToQueue", mock.Anything, mock.Anything).Return(&db.WorkItem{}, nil)
 			}
 
+			dbClient := &db.Client{
+				Transactions:   mockTransactions,
+				Workspaces:     mockWorkspaces,
+				WorkItemsQueue: mockWorkItemsQueue,
+			}
+			recorder := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
 			service := &service{
-				dbClient: &db.Client{
-					Transactions:   mockTransactions,
-					Workspaces:     mockWorkspaces,
-					WorkItemsQueue: mockWorkItemsQueue,
-				},
-				logger: logger,
+				dbClient: dbClient,
+				logger:   logger,
 			}
 
 			_, err := service.UnlockWorkspace(auth.WithCaller(ctx, mockCaller), workspace)
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, recorder.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+			assert.Equal(t, []audit.Action{audit.ActionWorkspaceUnlock}, recorder.Actions())
+			requireSingleActivityEvent(t, recorder, models.ActionUnlock, models.TargetWorkspace, testWorkspaceUUID, "group-1/workspace-1")
 		})
 	}
 }
@@ -3713,10 +3908,10 @@ func TestUnlockWorkspace(t *testing.T) {
 // check BOTH the WorkspaceRoleBinding permission AND the subset of the bound role's permissions, and
 // BOTH checks must be evaluated against the workspace's PARENT namespace, never the workspace itself.
 func TestSetWorkspaceRoleBinding_CreateEscalation(t *testing.T) {
-	workspaceID := "ws-1"
+	workspaceID := testWorkspaceUUID
 	groupID := "group-1"
 	groupPath := "group-1-path"
-	roleID := "role-1"
+	roleID := testRoleUUID
 
 	testWorkspace := &models.Workspace{
 		Metadata: models.ResourceMetadata{ID: workspaceID},
@@ -3817,7 +4012,6 @@ func TestSetWorkspaceRoleBinding_CreateEscalation(t *testing.T) {
 			mockAuthorizer := auth.NewMockAuthorizer(t)
 			mockMaintenanceMonitor := maintenance.NewMockMonitor(t)
 			mockTransactions := db.NewMockTransactions(t)
-			mockActivityEvents := db.NewMockActivityEvents(t)
 
 			mockMaintenanceMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
 
@@ -3828,12 +4022,12 @@ func TestSetWorkspaceRoleBinding_CreateEscalation(t *testing.T) {
 			if test.isAdmin {
 				future := time.Now().Add(time.Hour)
 				adminUser = &models.User{
-					Metadata:            models.ResourceMetadata{ID: "user-1"},
+					Metadata:            models.ResourceMetadata{ID: testUserUUID},
 					Admin:               true,
 					AdminModeExpiration: &future,
 				}
 				// IsAdminModeActivated re-fetches the user to get the latest admin mode expiration.
-				mockUsers.On("GetUserByID", mock.Anything, "user-1").Return(adminUser, nil)
+				mockUsers.On("GetUserByID", mock.Anything, testUserUUID).Return(adminUser, nil)
 			}
 
 			// Admin mode grants the binding permission outright, so the authorizer is never
@@ -3850,7 +4044,7 @@ func TestSetWorkspaceRoleBinding_CreateEscalation(t *testing.T) {
 			}
 
 			if test.hasBindingPermission {
-				role := &models.Role{}
+				role := &models.Role{Metadata: models.ResourceMetadata{ID: roleID}, Name: testRoleBindingRole}
 				role.SetPermissions(deployerPerms)
 				mockRoles.On("GetRoleByID", mock.Anything, roleID).Return(role, nil)
 				if !test.isAdmin {
@@ -3866,17 +4060,10 @@ func TestSetWorkspaceRoleBinding_CreateEscalation(t *testing.T) {
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockBindings.On("CreateWorkspaceRoleBinding", mock.Anything, mock.Anything).
 					Return(&models.WorkspaceRoleBinding{
-						Metadata:    models.ResourceMetadata{ID: "binding-1"},
+						Metadata:    models.ResourceMetadata{ID: testBindingUUID},
 						WorkspaceID: workspaceID,
 						RoleID:      roleID,
 					}, nil)
-				// The CREATE event must target the new binding's own ID (WORKSPACE_ROLE_BINDING),
-				// not the workspace.
-				mockActivityEvents.On("CreateActivityEvent", mock.Anything, mock.MatchedBy(func(event *models.ActivityEvent) bool {
-					return event.TargetType == models.TargetWorkspaceRoleBinding &&
-						event.TargetID == "binding-1" &&
-						event.Action == models.ActionCreate
-				})).Return(&models.ActivityEvent{}, nil)
 			}
 
 			dbClient := &db.Client{
@@ -3886,8 +4073,8 @@ func TestSetWorkspaceRoleBinding_CreateEscalation(t *testing.T) {
 				WorkspaceRoleBindings: mockBindings,
 				Users:                 mockUsers,
 				Transactions:          mockTransactions,
-				ActivityEvents:        mockActivityEvents,
 			}
+			recorder := audittest.Stub(t, dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -3898,7 +4085,7 @@ func TestSetWorkspaceRoleBinding_CreateEscalation(t *testing.T) {
 
 			user := adminUser
 			if user == nil {
-				user = &models.User{Metadata: models.ResourceMetadata{ID: "user-1"}}
+				user = &models.User{Metadata: models.ResourceMetadata{ID: testUserUUID}}
 			}
 
 			caller := auth.NewUserCaller(
@@ -3920,6 +4107,18 @@ func TestSetWorkspaceRoleBinding_CreateEscalation(t *testing.T) {
 			}
 
 			require.NoError(t, err)
+
+			// The binding is recorded on the workspace; its feed item stays on the parent group.
+			event := recorder.Event(audit.ActionWorkspaceRoleBindingCreate)
+			require.NotNil(t, event)
+			assert.Equal(t, groupPath+"/ws-1", event.NamespacePathSnapshot)
+			assert.Equal(t, []audit.Target{
+				{Type: trn.TypeWorkspaceRoleBinding, ID: testBindingUUID},
+				{Type: trn.TypeRole, ID: roleID, Name: testRoleBindingRole},
+			}, event.Targets)
+			assert.JSONEq(t, `{"role_id":"`+roleID+`"}`, string(event.Details))
+			activity := requireSingleActivityEvent(t, recorder, models.ActionCreate, models.TargetWorkspaceRoleBinding, testBindingUUID, groupPath)
+			assert.JSONEq(t, `{"newRoleId":"`+roleID+`"}`, string(activity.Payload))
 		})
 	}
 }
@@ -3934,10 +4133,10 @@ func TestSetWorkspaceRoleBinding_CreateEscalation(t *testing.T) {
 // with the workspace's own FullPath: if the implementation passed the workspace's path instead, this
 // expectation would go unmet and testify would fail the test for an unexpected call.
 func TestSetWorkspaceRoleBinding_ChecksParentNotWorkspace(t *testing.T) {
-	workspaceID := "ws-1"
+	workspaceID := testWorkspaceUUID
 	groupID := "group-1"
 	groupPath := "group-1-path"
-	roleID := "role-1"
+	roleID := testRoleUUID
 
 	testWorkspace := &models.Workspace{
 		Metadata: models.ResourceMetadata{ID: workspaceID},
@@ -3961,7 +4160,6 @@ func TestSetWorkspaceRoleBinding_ChecksParentNotWorkspace(t *testing.T) {
 	mockAuthorizer := auth.NewMockAuthorizer(t)
 	mockMaintenanceMonitor := maintenance.NewMockMonitor(t)
 	mockTransactions := db.NewMockTransactions(t)
-	mockActivityEvents := db.NewMockActivityEvents(t)
 
 	mockMaintenanceMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
 	mockWorkspaces.On("GetWorkspaceByID", mock.Anything, workspaceID).Return(testWorkspace, nil)
@@ -3974,7 +4172,7 @@ func TestSetWorkspaceRoleBinding_ChecksParentNotWorkspace(t *testing.T) {
 	mockAuthorizer.On("RequireAccess", mock.Anything,
 		[]models.Permission{models.CreateWorkspaceRoleBindingPermission}, mock.Anything).Return(nil)
 
-	role := &models.Role{}
+	role := &models.Role{Metadata: models.ResourceMetadata{ID: roleID}, Name: "viewer"}
 	role.SetPermissions(viewerPerms)
 	mockRoles.On("GetRoleByID", mock.Anything, roleID).Return(role, nil)
 
@@ -3991,12 +4189,10 @@ func TestSetWorkspaceRoleBinding_ChecksParentNotWorkspace(t *testing.T) {
 	mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 	mockBindings.On("CreateWorkspaceRoleBinding", mock.Anything, mock.Anything).
 		Return(&models.WorkspaceRoleBinding{
-			Metadata:    models.ResourceMetadata{ID: "binding-1"},
+			Metadata:    models.ResourceMetadata{ID: testBindingUUID},
 			WorkspaceID: workspaceID,
 			RoleID:      roleID,
 		}, nil)
-	mockActivityEvents.On("CreateActivityEvent", mock.Anything, mock.Anything).
-		Return(&models.ActivityEvent{}, nil)
 
 	dbClient := &db.Client{
 		Workspaces:            mockWorkspaces,
@@ -4004,14 +4200,14 @@ func TestSetWorkspaceRoleBinding_ChecksParentNotWorkspace(t *testing.T) {
 		Roles:                 mockRoles,
 		WorkspaceRoleBindings: mockBindings,
 		Transactions:          mockTransactions,
-		ActivityEvents:        mockActivityEvents,
 	}
+	recorder := audittest.Stub(t, dbClient)
 
 	testLogger, _ := logger.NewForTest()
 
 	_, err := (&service{dbClient: dbClient, logger: testLogger}).SetWorkspaceRoleBinding(
 		auth.WithCaller(ctx, auth.NewUserCaller(
-			&models.User{Metadata: models.ResourceMetadata{ID: "user-1"}},
+			&models.User{Metadata: models.ResourceMetadata{ID: testUserUUID}},
 			mockAuthorizer,
 			dbClient,
 			mockMaintenanceMonitor,
@@ -4021,13 +4217,14 @@ func TestSetWorkspaceRoleBinding_ChecksParentNotWorkspace(t *testing.T) {
 	)
 
 	require.NoError(t, err)
+	assert.Equal(t, []audit.Action{audit.ActionWorkspaceRoleBindingCreate}, recorder.Actions())
 }
 
 // TestSetWorkspaceRoleBinding_Remove covers removal: it is gated only on
 // DeleteWorkspaceRoleBindingPermission at the parent namespace, since removing a binding never
 // grants anything and so needs no subset check.
 func TestSetWorkspaceRoleBinding_Remove(t *testing.T) {
-	workspaceID := "ws-1"
+	workspaceID := testWorkspaceUUID
 	groupID := "group-1"
 	groupPath := "group-1-path"
 
@@ -4038,13 +4235,13 @@ func TestSetWorkspaceRoleBinding_Remove(t *testing.T) {
 	}
 
 	existingBinding := &models.WorkspaceRoleBinding{
-		Metadata:    models.ResourceMetadata{ID: "binding-1"},
+		Metadata:    models.ResourceMetadata{ID: testBindingUUID},
 		WorkspaceID: workspaceID,
-		RoleID:      "role-1",
+		RoleID:      testRoleUUID,
 	}
 
 	existingRole := &models.Role{
-		Metadata: models.ResourceMetadata{ID: "role-1"},
+		Metadata: models.ResourceMetadata{ID: testRoleUUID},
 		Name:     "deployer",
 	}
 
@@ -4069,7 +4266,6 @@ func TestSetWorkspaceRoleBinding_Remove(t *testing.T) {
 			mockAuthorizer := auth.NewMockAuthorizer(t)
 			mockMaintenanceMonitor := maintenance.NewMockMonitor(t)
 			mockTransactions := db.NewMockTransactions(t)
-			mockActivityEvents := db.NewMockActivityEvents(t)
 
 			mockMaintenanceMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
 			mockWorkspaces.On("GetWorkspaceByID", mock.Anything, workspaceID).Return(testWorkspace, nil)
@@ -4097,22 +4293,6 @@ func TestSetWorkspaceRoleBinding_Remove(t *testing.T) {
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockBindings.On("DeleteWorkspaceRoleBinding", mock.Anything, existingBinding).Return(nil)
-				// Removing a binding is recorded as a DeleteChildResource event against the
-				// WORKSPACE, not the binding itself — the binding no longer exists once deleted.
-				mockActivityEvents.On("CreateActivityEvent", mock.Anything, mock.MatchedBy(func(event *models.ActivityEvent) bool {
-					if event.TargetType != models.TargetWorkspace ||
-						event.TargetID != workspaceID ||
-						event.Action != models.ActionDeleteChildResource {
-						return false
-					}
-					var payload models.ActivityEventDeleteChildResourcePayload
-					if err := json.Unmarshal(event.Payload, &payload); err != nil {
-						return false
-					}
-					return payload.Name == existingRole.Name &&
-						payload.ID == existingBinding.Metadata.ID &&
-						payload.Type == string(models.TargetWorkspaceRoleBinding)
-				})).Return(&models.ActivityEvent{}, nil)
 			}
 
 			dbClient := &db.Client{
@@ -4120,8 +4300,8 @@ func TestSetWorkspaceRoleBinding_Remove(t *testing.T) {
 				Roles:                 mockRoles,
 				WorkspaceRoleBindings: mockBindings,
 				Transactions:          mockTransactions,
-				ActivityEvents:        mockActivityEvents,
 			}
+			recorder := audittest.Stub(t, dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -4131,7 +4311,7 @@ func TestSetWorkspaceRoleBinding_Remove(t *testing.T) {
 			}
 
 			caller := auth.NewUserCaller(
-				&models.User{Metadata: models.ResourceMetadata{ID: "user-1"}},
+				&models.User{Metadata: models.ResourceMetadata{ID: testUserUUID}},
 				mockAuthorizer,
 				dbClient,
 				mockMaintenanceMonitor,
@@ -4149,6 +4329,19 @@ func TestSetWorkspaceRoleBinding_Remove(t *testing.T) {
 			}
 
 			require.NoError(t, err)
+
+			// Removing a binding is recorded as a DeleteChildResource feed item against the WORKSPACE,
+			// since the binding no longer exists once deleted.
+			event := recorder.Event(audit.ActionWorkspaceRoleBindingDelete)
+			require.NotNil(t, event)
+			assert.Equal(t, groupPath+"/ws-1", event.NamespacePathSnapshot)
+			assert.Equal(t, []audit.Target{
+				{Type: trn.TypeWorkspaceRoleBinding, ID: testBindingUUID},
+				{Type: trn.TypeRole, ID: existingRole.Metadata.ID, Name: existingRole.Name},
+			}, event.Targets)
+			assert.JSONEq(t, `{"role_id":"`+existingRole.Metadata.ID+`"}`, string(event.Details))
+			activity := requireSingleActivityEvent(t, recorder, models.ActionDeleteChildResource, models.TargetWorkspace, workspaceID, groupPath+"/ws-1")
+			assert.JSONEq(t, `{"name":"`+existingRole.Name+`","id":"`+testBindingUUID+`","type":"WORKSPACE_ROLE_BINDING"}`, string(activity.Payload))
 		})
 	}
 }
@@ -4158,10 +4351,10 @@ func TestSetWorkspaceRoleBinding_Remove(t *testing.T) {
 // (not ActionCreate) with both the previous and new role IDs recorded in the payload, since this is
 // a change to an existing binding, not the binding coming into existence for the first time.
 func TestSetWorkspaceRoleBinding_UpdateRole(t *testing.T) {
-	workspaceID := "ws-1"
+	workspaceID := testWorkspaceUUID
 	groupID := "group-1"
 	groupPath := "group-1-path"
-	newRoleID := "role-2"
+	newRoleID := testOtherRoleUUID
 
 	testWorkspace := &models.Workspace{
 		Metadata: models.ResourceMetadata{ID: workspaceID},
@@ -4174,9 +4367,9 @@ func TestSetWorkspaceRoleBinding_UpdateRole(t *testing.T) {
 	testGroup := &models.Group{Metadata: models.ResourceMetadata{ID: groupID}, FullPath: groupPath}
 
 	existingBinding := &models.WorkspaceRoleBinding{
-		Metadata:    models.ResourceMetadata{ID: "binding-1"},
+		Metadata:    models.ResourceMetadata{ID: testBindingUUID},
 		WorkspaceID: workspaceID,
-		RoleID:      "role-1",
+		RoleID:      testRoleUUID,
 	}
 
 	deployerPerms, ok := models.DeployerRoleID.Permissions()
@@ -4195,7 +4388,6 @@ func TestSetWorkspaceRoleBinding_UpdateRole(t *testing.T) {
 	mockAuthorizer := auth.NewMockAuthorizer(t)
 	mockMaintenanceMonitor := maintenance.NewMockMonitor(t)
 	mockTransactions := db.NewMockTransactions(t)
-	mockActivityEvents := db.NewMockActivityEvents(t)
 
 	mockMaintenanceMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
 	mockWorkspaces.On("GetWorkspaceByID", mock.Anything, workspaceID).Return(testWorkspace, nil)
@@ -4205,7 +4397,7 @@ func TestSetWorkspaceRoleBinding_UpdateRole(t *testing.T) {
 	mockAuthorizer.On("RequireAccess", mock.Anything,
 		[]models.Permission{models.UpdateWorkspaceRoleBindingPermission}, mock.Anything).Return(nil)
 
-	role := &models.Role{}
+	role := &models.Role{Metadata: models.ResourceMetadata{ID: newRoleID}, Name: testRoleBindingRole}
 	role.SetPermissions(deployerPerms)
 	mockRoles.On("GetRoleByID", mock.Anything, newRoleID).Return(role, nil)
 	mockAuthorizer.On("GetEffectivePermissions", mock.Anything, groupPath).Return(effective, nil)
@@ -4221,31 +4413,20 @@ func TestSetWorkspaceRoleBinding_UpdateRole(t *testing.T) {
 	}
 	mockBindings.On("UpdateWorkspaceRoleBinding", mock.Anything, mock.Anything).Return(updatedBinding, nil)
 
-	mockActivityEvents.On("CreateActivityEvent", mock.Anything, mock.MatchedBy(func(event *models.ActivityEvent) bool {
-		if event.TargetType != models.TargetWorkspaceRoleBinding ||
-			event.TargetID != existingBinding.Metadata.ID ||
-			event.Action != models.ActionUpdate {
-			return false
-		}
-		var payload models.ActivityEventSetWorkspaceRoleBindingPayload
-		require.NoError(t, json.Unmarshal(event.Payload, &payload))
-		return payload.PreviousRoleID == "role-1" && payload.NewRoleID == newRoleID
-	})).Return(&models.ActivityEvent{}, nil)
-
 	dbClient := &db.Client{
 		Workspaces:            mockWorkspaces,
 		Groups:                mockGroups,
 		Roles:                 mockRoles,
 		WorkspaceRoleBindings: mockBindings,
 		Transactions:          mockTransactions,
-		ActivityEvents:        mockActivityEvents,
 	}
+	recorder := audittest.Stub(t, dbClient)
 
 	testLogger, _ := logger.NewForTest()
 
 	_, err := (&service{dbClient: dbClient, logger: testLogger}).SetWorkspaceRoleBinding(
 		auth.WithCaller(ctx, auth.NewUserCaller(
-			&models.User{Metadata: models.ResourceMetadata{ID: "user-1"}},
+			&models.User{Metadata: models.ResourceMetadata{ID: testUserUUID}},
 			mockAuthorizer,
 			dbClient,
 			mockMaintenanceMonitor,
@@ -4255,6 +4436,12 @@ func TestSetWorkspaceRoleBinding_UpdateRole(t *testing.T) {
 	)
 
 	require.NoError(t, err)
+
+	event := recorder.Event(audit.ActionWorkspaceRoleBindingUpdate)
+	require.NotNil(t, event)
+	assert.JSONEq(t, `{"role_id":"`+newRoleID+`","previous":{"role_id":"`+testRoleUUID+`"}}`, string(event.Details))
+	activity := requireSingleActivityEvent(t, recorder, models.ActionUpdate, models.TargetWorkspaceRoleBinding, testBindingUUID, groupPath)
+	assert.JSONEq(t, `{"previousRoleId":"`+testRoleUUID+`","newRoleId":"`+newRoleID+`"}`, string(activity.Payload))
 }
 
 // TestGetWorkspaceRoleBindingsByWorkspaceIDs covers the batch loader's backing service method: it
@@ -4992,6 +5179,52 @@ func TestGetStateVersionOutputByTRN(t *testing.T) {
 			} else {
 				assert.NotNil(t, result.Value)
 			}
+		})
+	}
+}
+
+func TestGetWorkspacesByIDs(t *testing.T) {
+	forbidden := errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden))
+	workspaces := []models.Workspace{
+		{Metadata: models.ResourceMetadata{ID: "ws-1"}, FullPath: "group-a/ws-1"},
+		{Metadata: models.ResourceMetadata{ID: "ws-2"}, FullPath: "group-b/ws-2"},
+	}
+
+	type testCase struct {
+		name            string
+		checks          []error
+		expectIDs       []string
+		expectErrorCode errors.CodeType
+	}
+
+	testCases := []testCase{
+		{name: "one check covers every viewable workspace", checks: []error{nil}, expectIDs: []string{"ws-1", "ws-2"}},
+		{name: "a workspace the caller can't view is left out", checks: []error{forbidden, nil, forbidden}, expectIDs: []string{"ws-1"}},
+		{name: "any other failure fails the request", checks: []error{errors.New("failed", errors.WithErrorCode(errors.EInternal))}, expectErrorCode: errors.EInternal},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			mockCaller := auth.NewMockCaller(t)
+			for _, check := range test.checks {
+				mockCaller.On("RequirePermission", mock.Anything, models.ViewWorkspacePermission, mock.Anything).Return(check).Once()
+			}
+			mockWorkspaces := db.NewMockWorkspaces(t)
+			mockWorkspaces.On("GetWorkspaces", mock.Anything, mock.Anything).Return(&db.WorkspacesResult{Workspaces: workspaces}, nil)
+
+			svc := &service{dbClient: &db.Client{Workspaces: mockWorkspaces}}
+			result, err := svc.GetWorkspacesByIDs(auth.WithCaller(t.Context(), mockCaller), []string{"ws-1", "ws-2"})
+
+			if test.expectErrorCode != "" {
+				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				return
+			}
+			require.NoError(t, err)
+			ids := []string{}
+			for _, ws := range result {
+				ids = append(ids, ws.Metadata.ID)
+			}
+			assert.Equal(t, test.expectIDs, ids)
 		})
 	}
 }

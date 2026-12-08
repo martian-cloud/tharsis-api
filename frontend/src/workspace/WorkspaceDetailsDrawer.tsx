@@ -9,7 +9,7 @@ import { AuditIcon } from '../common/Icons';
 import { AccountLockOutline as ManagedIdentityIcon, ContentDuplicate as ProviderMirrorIcon, DeleteClockOutline as CleanupPolicyIcon, RocketLaunchOutline as RunIcon, SourceBranch as VCSEventsIcon, ShieldAccountOutline as RoleBindingIcon, ShieldLockOutline as PolicyIcon } from 'mdi-material-ui';
 import { Link } from 'react-router-dom';
 import Drawer from '../common/Drawer';
-import NamespaceAvatar from '../common/NamespaceAvatar';
+import NamespaceIcon from '../common/NamespaceIcon';
 
 interface Props {
     workspacePath: string
@@ -111,7 +111,7 @@ function WorkspaceDetailsDrawer(props: Props) {
                         px: theme.spacing(1),
                         borderRadius: '8px',
                         minHeight: 0,
-                        gap: theme.spacing(1.25),
+                        gap: theme.spacing(0.5),
                         position: 'relative',
                         justifyContent: fullSize ? 'flex-start' : 'center',
                         '&:hover': { background: theme.palette.action.hover },
@@ -132,7 +132,7 @@ function WorkspaceDetailsDrawer(props: Props) {
                         },
                     }}
                 >
-                    <NamespaceAvatar name={workspaceName} type="workspace" size="sm" appearance="gradient" />
+                    <NamespaceIcon type="workspace" size="sm" sx={route === '' ? { color: 'primary.main' } : undefined} />
                     {fullSize && (
                         <Box sx={{ flex: 1, minWidth: 0 }}>
                             <Typography variant="subtitle2" component="div" sx={{ color: theme.palette.text.primary, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.3 }}>

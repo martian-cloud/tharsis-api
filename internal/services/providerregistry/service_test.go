@@ -1,18 +1,25 @@
 package providerregistry
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
 	"github.com/aws/smithy-go/ptr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	coreprovider "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/providerregistry"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
@@ -596,6 +603,7 @@ func TestCreateProvider(t *testing.T) {
 			},
 			group: &models.Group{
 				ParentID: "",
+				FullPath: "root-group",
 			},
 			expectCreatedProvider: &models.TerraformProvider{
 				Name:          "test-provider",
@@ -684,7 +692,7 @@ func TestCreateProvider(t *testing.T) {
 			mockResourceLimits := db.NewMockResourceLimits(t)
 
 			if test.authError == nil {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				if !test.exceedsLimit {
 					mockTransactions.On("CommitTx", mock.Anything).Return(nil)
@@ -693,7 +701,11 @@ func TestCreateProvider(t *testing.T) {
 
 			if test.expectCreatedProvider != nil {
 				mockProviders.On("CreateProvider", mock.Anything, test.expectCreatedProvider).
-					Return(test.expectCreatedProvider, nil)
+					Return(func(_ context.Context, p *models.TerraformProvider) (*models.TerraformProvider, error) {
+						created := *p
+						created.Metadata.ID = testProviderID
+						return &created, nil
+					})
 			}
 
 			if test.group != nil {
@@ -712,6 +724,7 @@ func TestCreateProvider(t *testing.T) {
 				Groups:             mockGroups,
 				ResourceLimits:     mockResourceLimits,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			// Called inside transaction to check resource limits.
 			if test.limit > 0 {
@@ -751,13 +764,19 @@ func TestCreateProvider(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			assert.Equal(t, test.expectCreatedProvider, provider)
+			expected := *test.expectCreatedProvider
+			expected.Metadata.ID = testProviderID
+			assert.Equal(t, &expected, provider)
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformProviderCreate}, rec.Actions())
+			assert.JSONEq(t, `{"private":true}`, string(rec.Event(audit.ActionTerraformProviderCreate).Details))
+			testRequireActivity(t, rec, models.ActionCreate, models.TargetTerraformProvider, testProviderID, test.group.FullPath)
 		})
 	}
 }
 
 func TestCreateProviderVersion(t *testing.T) {
-	providerID := "provider123"
+	providerID := testProviderID
 	groupID := "group123"
 	currentTime := time.Now().UTC()
 
@@ -941,7 +960,7 @@ func TestCreateProviderVersion(t *testing.T) {
 
 			mockResourceLimits := db.NewMockResourceLimits(t)
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -981,7 +1000,11 @@ func TestCreateProviderVersion(t *testing.T) {
 			mockProviderVersions.On("CreateProviderVersion", mock.Anything, mock.MatchedBy(func(pv *models.TerraformProviderVersion) bool {
 				return pv.DocsProcessingStatus == models.TerraformProviderVersionDocsProcessingStatusNotStarted
 			})).
-				Return(test.expectCreatedProviderVersion, nil)
+				Return(func(_ context.Context, _ *models.TerraformProviderVersion) (*models.TerraformProviderVersion, error) {
+					created := *test.expectCreatedProviderVersion
+					created.Metadata.ID = testProviderVersionID
+					return &created, nil
+				})
 
 			mockGroups.On("GetGroupByID", mock.Anything, mock.Anything).Return(&models.Group{
 				FullPath: "testGroupFullPath",
@@ -994,6 +1017,7 @@ func TestCreateProviderVersion(t *testing.T) {
 				Groups:                    &mockGroups,
 				ResourceLimits:            mockResourceLimits,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			// Called inside transaction to check resource limits.
 			if test.limit > 0 {
@@ -1034,12 +1058,18 @@ func TestCreateProviderVersion(t *testing.T) {
 
 			assert.Equal(t, test.expectCreatedProviderVersion.SemanticVersion, providerVersion.SemanticVersion)
 			assert.Equal(t, test.expectCreatedProviderVersion.Latest, providerVersion.Latest)
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformProviderVersionCreate}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformProviderVersionCreate)
+			assert.Equal(t, []string{testProviderVersionID, providerID}, testTargetIDs(event))
+			assert.JSONEq(t, `{"version":"`+test.expectCreatedProviderVersion.SemanticVersion+`"}`, string(event.Details))
+			testRequireActivity(t, rec, models.ActionCreate, models.TargetTerraformProviderVersion, testProviderVersionID, "testgroup")
 		})
 	}
 }
 
 func TestDeleteProviderVersion(t *testing.T) {
-	providerID := "provider123"
+	providerID := testProviderID
 	groupID := "group123"
 
 	// Test cases
@@ -1052,14 +1082,14 @@ func TestDeleteProviderVersion(t *testing.T) {
 		{
 			name: "version to delete is the latest version",
 			providerVersionToDelete: models.TerraformProviderVersion{
-				Metadata:        models.ResourceMetadata{ID: "1"},
+				Metadata:        models.ResourceMetadata{ID: testProviderVersionID},
 				ProviderID:      providerID,
 				SemanticVersion: "1.0.0",
 				Latest:          true,
 			},
 			existingProviderVersions: []models.TerraformProviderVersion{
 				{
-					Metadata:        models.ResourceMetadata{ID: "1"},
+					Metadata:        models.ResourceMetadata{ID: testProviderVersionID},
 					ProviderID:      providerID,
 					SemanticVersion: "1.0.0",
 					Latest:          true,
@@ -1087,14 +1117,14 @@ func TestDeleteProviderVersion(t *testing.T) {
 		{
 			name: "version to delete is not the latest version",
 			providerVersionToDelete: models.TerraformProviderVersion{
-				Metadata:        models.ResourceMetadata{ID: "1"},
+				Metadata:        models.ResourceMetadata{ID: testProviderVersionID},
 				ProviderID:      providerID,
 				SemanticVersion: "1.0.0",
 				Latest:          false,
 			},
 			existingProviderVersions: []models.TerraformProviderVersion{
 				{
-					Metadata:        models.ResourceMetadata{ID: "1"},
+					Metadata:        models.ResourceMetadata{ID: testProviderVersionID},
 					ProviderID:      providerID,
 					SemanticVersion: "1.0.0",
 					Latest:          false,
@@ -1116,14 +1146,14 @@ func TestDeleteProviderVersion(t *testing.T) {
 		{
 			name: "version to delete is the latest version and a pre-release",
 			providerVersionToDelete: models.TerraformProviderVersion{
-				Metadata:        models.ResourceMetadata{ID: "1"},
+				Metadata:        models.ResourceMetadata{ID: testProviderVersionID},
 				ProviderID:      providerID,
 				SemanticVersion: "1.0.0-pre.2",
 				Latest:          true,
 			},
 			existingProviderVersions: []models.TerraformProviderVersion{
 				{
-					Metadata:        models.ResourceMetadata{ID: "1"},
+					Metadata:        models.ResourceMetadata{ID: testProviderVersionID},
 					ProviderID:      providerID,
 					SemanticVersion: "1.0.0-pre.2",
 					Latest:          true,
@@ -1145,14 +1175,14 @@ func TestDeleteProviderVersion(t *testing.T) {
 		{
 			name: "version to delete is the only version",
 			providerVersionToDelete: models.TerraformProviderVersion{
-				Metadata:        models.ResourceMetadata{ID: "1"},
+				Metadata:        models.ResourceMetadata{ID: testProviderVersionID},
 				ProviderID:      providerID,
 				SemanticVersion: "1.0.0",
 				Latest:          true,
 			},
 			existingProviderVersions: []models.TerraformProviderVersion{
 				{
-					Metadata:        models.ResourceMetadata{ID: "1"},
+					Metadata:        models.ResourceMetadata{ID: testProviderVersionID},
 					ProviderID:      providerID,
 					SemanticVersion: "1.0.0",
 					Latest:          true,
@@ -1180,7 +1210,7 @@ func TestDeleteProviderVersion(t *testing.T) {
 			mockProviderVersions := db.MockTerraformProviderVersions{}
 			mockProviderVersions.Test(t)
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -1214,6 +1244,7 @@ func TestDeleteProviderVersion(t *testing.T) {
 				TerraformProviders:        &mockProviders,
 				TerraformProviderVersions: &mockProviderVersions,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -1223,13 +1254,19 @@ func TestDeleteProviderVersion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformProviderVersionDelete}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformProviderVersionDelete)
+			assert.Equal(t, []string{testProviderVersionID, testProviderID}, testTargetIDs(event))
+			assert.JSONEq(t, `{"version":"`+test.providerVersionToDelete.SemanticVersion+`"}`, string(event.Details))
+			assert.Empty(t, rec.ActivityEvents())
 		})
 	}
 }
 
 func TestCreateProviderPlatform(t *testing.T) {
-	providerID := "provider123"
-	providerVersionID := "provider-version-123"
+	providerID := testProviderID
+	providerVersionID := testProviderVersionID
 	groupID := "group123"
 
 	// Test cases
@@ -1344,11 +1381,15 @@ func TestCreateProviderPlatform(t *testing.T) {
 
 			if test.expectErrCode == "" || test.exceedsLimit {
 				mockProviderPlatforms.On("CreateProviderPlatform", mock.Anything, test.expectCreatedProviderPlatform).
-					Return(test.expectCreatedProviderPlatform, nil)
+					Return(func(_ context.Context, p *models.TerraformProviderPlatform) (*models.TerraformProviderPlatform, error) {
+						created := *p
+						created.Metadata.ID = testProviderPlatformID
+						return &created, nil
+					})
 			}
 
 			if test.shouldDoTx {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				if !test.exceedsLimit {
 					mockTransactions.On("CommitTx", mock.Anything).Return(nil)
@@ -1386,6 +1427,7 @@ func TestCreateProviderPlatform(t *testing.T) {
 				Transactions:               mockTransactions,
 				ResourceLimits:             mockResourceLimits,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -1408,6 +1450,11 @@ func TestCreateProviderPlatform(t *testing.T) {
 			assert.Equal(t, test.expectCreatedProviderPlatform.Filename, providerPlatform.Filename)
 			assert.Equal(t, test.expectCreatedProviderPlatform.CreatedBy, providerPlatform.CreatedBy)
 			assert.Equal(t, test.expectCreatedProviderPlatform.BinaryUploaded, providerPlatform.BinaryUploaded)
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformProviderPlatformCreate}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformProviderPlatformCreate)
+			assert.Equal(t, []string{testProviderPlatformID, providerVersionID, testProviderID}, testTargetIDs(event))
+			assert.JSONEq(t, `{"os":"linux","arch":"amd64","filename":"some-filename"}`, string(event.Details))
 		})
 	}
 }
@@ -1435,14 +1482,16 @@ func TestUpdateProvider(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			provider := &models.TerraformProvider{
+			previous := &models.TerraformProvider{
 				Metadata: models.ResourceMetadata{
-					ID:  "provider-1",
+					ID:  testProviderID,
 					TRN: trn.TypeTerraformProvider.Build("group-1/test-provider"),
 				},
 				Name:    "test-provider",
 				GroupID: "group-1",
 			}
+			provider := *previous
+			provider.Private = true
 
 			mockCaller := auth.NewMockCaller(t)
 			mockCaller.On("RequirePermission", mock.Anything, models.UpdateTerraformProviderPermission, mock.Anything).Return(test.authError)
@@ -1451,22 +1500,26 @@ func TestUpdateProvider(t *testing.T) {
 			mockProviders := db.NewMockTerraformProviders(t)
 
 			if test.authError == nil {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
-				mockProviders.On("UpdateProvider", mock.Anything, provider).Return(provider, nil)
+				mockProviders.On("GetProviderByID", mock.Anything, testProviderID).Return(previous, nil)
+				mockProviders.On("UpdateProvider", mock.Anything, &provider).Return(&provider, nil)
 			}
+
+			dbClient := &db.Client{
+				Transactions:       mockTransactions,
+				TerraformProviders: mockProviders,
+			}
+			rec := audittest.Stub(t, dbClient)
 
 			testLogger, _ := logger.NewForTest()
 			service := &service{
-				dbClient: &db.Client{
-					Transactions:       mockTransactions,
-					TerraformProviders: mockProviders,
-				},
-				logger: testLogger,
+				dbClient: dbClient,
+				logger:   testLogger,
 			}
 
-			_, err := service.UpdateProvider(auth.WithCaller(ctx, mockCaller), provider)
+			_, err := service.UpdateProvider(auth.WithCaller(ctx, mockCaller), &provider)
 
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
@@ -1474,6 +1527,10 @@ func TestUpdateProvider(t *testing.T) {
 			}
 
 			require.NoError(t, err)
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformProviderUpdate}, rec.Actions())
+			assert.JSONEq(t, `{"changed_fields":["private"],"private":true}`, string(rec.Event(audit.ActionTerraformProviderUpdate).Details))
+			testRequireActivity(t, rec, models.ActionUpdate, models.TargetTerraformProvider, testProviderID, "group-1")
 		})
 	}
 }
@@ -1503,7 +1560,7 @@ func TestDeleteProvider(t *testing.T) {
 
 			provider := &models.TerraformProvider{
 				Metadata: models.ResourceMetadata{
-					ID:  "provider-1",
+					ID:  testProviderID,
 					TRN: trn.TypeTerraformProvider.Build("group-1/test-provider"),
 				},
 				Name:    "test-provider",
@@ -1517,19 +1574,22 @@ func TestDeleteProvider(t *testing.T) {
 			mockProviders := db.NewMockTerraformProviders(t)
 
 			if test.authError == nil {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockProviders.On("DeleteProvider", mock.Anything, provider).Return(nil)
 			}
 
+			dbClient := &db.Client{
+				Transactions:       mockTransactions,
+				TerraformProviders: mockProviders,
+			}
+			rec := audittest.Stub(t, dbClient)
+
 			testLogger, _ := logger.NewForTest()
 			service := &service{
-				dbClient: &db.Client{
-					Transactions:       mockTransactions,
-					TerraformProviders: mockProviders,
-				},
-				logger: testLogger,
+				dbClient: dbClient,
+				logger:   testLogger,
 			}
 
 			err := service.DeleteProvider(auth.WithCaller(ctx, mockCaller), provider)
@@ -1540,6 +1600,10 @@ func TestDeleteProvider(t *testing.T) {
 			}
 
 			require.NoError(t, err)
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformProviderDelete}, rec.Actions())
+			activity := testRequireActivity(t, rec, models.ActionDeleteChildResource, models.TargetGroup, "group-1", "group-1")
+			assert.JSONEq(t, `{"name":"test-provider","id":"`+testProviderID+`","type":"TERRAFORM_PROVIDER"}`, string(activity.Payload))
 		})
 	}
 }
@@ -1547,6 +1611,53 @@ func TestDeleteProvider(t *testing.T) {
 // mockCallerActor returns a valid user actor for mock caller GetActor stubs.
 func mockCallerActor() models.Actor {
 	return models.NewUserActor("9c8b7a6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d")
+}
+
+// IDs that end up as audit event targets, which must be UUIDs.
+const (
+	testProviderID         = "0193a1b2-0000-7000-8000-000000000101"
+	testProviderVersionID  = "0193a1b2-0000-7000-8000-000000000102"
+	testProviderPlatformID = "0193a1b2-0000-7000-8000-000000000103"
+	testUserID             = "0193a1b2-0000-7000-8000-000000000104"
+)
+
+// testUserCaller is a user caller for transactions, so audit events also write their activity events.
+func testUserCaller() *auth.UserCaller {
+	return auth.NewUserCaller(&models.User{Metadata: models.ResourceMetadata{ID: testUserID}, Username: "test-user"},
+		nil, nil, nil, nil)
+}
+
+// testRequireActivity requires that one activity event, attributed to testUserCaller, was written with the given
+// fields, and returns it.
+func testRequireActivity(
+	t *testing.T,
+	rec *audittest.Recorder,
+	action models.ActivityEventAction,
+	targetType models.ActivityEventTargetType,
+	targetID string,
+	namespacePath string,
+) *models.ActivityEvent {
+	t.Helper()
+	activityEvents := rec.ActivityEvents()
+	require.Len(t, activityEvents, 1)
+	activity := activityEvents[0]
+	assert.Equal(t, action, activity.Action)
+	assert.Equal(t, targetType, activity.TargetType)
+	assert.Equal(t, targetID, activity.TargetID)
+	require.NotNil(t, activity.NamespacePath)
+	assert.Equal(t, namespacePath, *activity.NamespacePath)
+	require.NotNil(t, activity.UserID)
+	assert.Equal(t, testUserID, *activity.UserID)
+	return activity
+}
+
+// testTargetIDs returns the IDs of an audit event's targets, in order.
+func testTargetIDs(event *audit.Event) []string {
+	ids := []string{}
+	for _, target := range event.Targets {
+		ids = append(ids, target.ID)
+	}
+	return ids
 }
 
 func TestGetProviderVersionDocItemData(t *testing.T) {
@@ -1847,8 +1958,9 @@ func TestGetProviderVersionDocItems(t *testing.T) {
 }
 
 func TestUploadProviderVersionDocs(t *testing.T) {
-	providerID := "provider-1"
-	versionID := "version-1"
+	// Audit event targets must be record IDs.
+	providerID := testProviderID
+	versionID := testProviderVersionID
 	groupID := "group-1"
 
 	type testCase struct {
@@ -1985,7 +2097,7 @@ func TestUploadProviderVersionDocs(t *testing.T) {
 					retainFn := func(_ context.Context, _ string) error { return nil }
 					mockRegistryStore.On("UploadProviderVersionDocsPackage", mock.Anything, providerVersion, provider, mock.Anything).
 						Return(db.RetainObjectRefFunc(retainFn), "docs-key", nil)
-					mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+					mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 					mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 					mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 					mockWorkItems.On("AddWorkItemToQueue", mock.Anything, mock.MatchedBy(func(input *db.AddWorkItemToQueueInput) bool {
@@ -2000,6 +2112,7 @@ func TestUploadProviderVersionDocs(t *testing.T) {
 				Transactions:              mockTransactions,
 				WorkItemsQueue:            mockWorkItems,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -2023,14 +2136,402 @@ func TestUploadProviderVersionDocs(t *testing.T) {
 				uploadBody = strings.NewReader(strings.Repeat("a", maxDocsUploadSize))
 			}
 
-			err := service.UploadProviderVersionDocs(callerCtx, versionID, uploadBody)
+			// The event's hash is of the bytes received.
+			uploadBytes, err := io.ReadAll(uploadBody)
+			require.NoError(t, err)
+			uploadSHA256 := sha256.Sum256(uploadBytes)
+
+			err = service.UploadProviderVersionDocs(callerCtx, versionID, bytes.NewReader(uploadBytes))
 
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+			require.Equal(t, []audit.Action{audit.ActionTerraformProviderVersionUpload}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformProviderVersionUpload)
+			assert.Equal(t, []string{versionID, testProviderID}, testTargetIDs(event))
+			assert.JSONEq(t, fmt.Sprintf(`{"sha256":"%x","size_bytes":%d,"file":"docs"}`, uploadSHA256, len(uploadBytes)), string(event.Details))
 		})
 	}
+}
+
+func TestUploadProviderVersionReadmeAndSHA256Sums(t *testing.T) {
+	type upload func(s *service, ctx context.Context, versionID string, body io.Reader) error
+
+	readme := func(s *service, ctx context.Context, versionID string, body io.Reader) error {
+		return s.UploadProviderVersionReadme(ctx, versionID, body)
+	}
+	shasums := func(s *service, ctx context.Context, versionID string, body io.Reader) error {
+		return s.UploadProviderVersionSHA256Sums(ctx, versionID, body)
+	}
+
+	tests := []struct {
+		name          string
+		upload        upload
+		storeMethod   string
+		file          string
+		authError     error
+		expectErrCode errors.CodeType
+	}{
+		{name: "README is uploaded", upload: readme, storeMethod: "UploadProviderVersionReadme", file: "readme"},
+		{name: "SHA256SUMS is uploaded", upload: shasums, storeMethod: "UploadProviderVersionSHASums", file: "shasums"},
+		{
+			name:          "README upload is forbidden",
+			upload:        readme,
+			authError:     errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrCode: errors.EForbidden,
+		},
+		{
+			name:          "SHA256SUMS upload is forbidden",
+			upload:        shasums,
+			authError:     errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrCode: errors.EForbidden,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			body := []byte("file contents")
+
+			providerVersion := &models.TerraformProviderVersion{
+				Metadata:   models.ResourceMetadata{ID: testProviderVersionID},
+				ProviderID: testProviderID,
+			}
+			provider := &models.TerraformProvider{
+				Metadata: models.ResourceMetadata{ID: testProviderID, TRN: trn.TypeTerraformProvider.Build("testgroup/testprovider")},
+				GroupID:  "group-1",
+			}
+
+			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("RequirePermission", mock.Anything, models.UpdateTerraformProviderPermission, mock.Anything).Return(test.authError)
+
+			mockProviders := db.NewMockTerraformProviders(t)
+			mockProviders.On("GetProviderByID", mock.Anything, testProviderID).Return(provider, nil)
+			mockProviderVersions := db.NewMockTerraformProviderVersions(t)
+			mockProviderVersions.On("GetProviderVersionByID", mock.Anything, testProviderVersionID).Return(providerVersion, nil)
+			mockRegistryStore := coreprovider.NewMockRegistryStore(t)
+			mockTransactions := db.NewMockTransactions(t)
+
+			if test.authError == nil {
+				// The store reads the body, which is what the event's hash is taken from.
+				mockRegistryStore.On(test.storeMethod, mock.Anything, providerVersion, provider, mock.Anything).
+					Run(func(args mock.Arguments) {
+						_, err := io.ReadAll(args.Get(3).(io.Reader))
+						require.NoError(t, err)
+					}).
+					Return(db.RetainObjectRefFunc(func(context.Context, string) error { return nil }), "key", nil)
+				mockProviderVersions.On("UpdateProviderVersion", mock.Anything, providerVersion).Return(providerVersion, nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+			}
+
+			dbClient := &db.Client{
+				TerraformProviders:        mockProviders,
+				TerraformProviderVersions: mockProviderVersions,
+				Transactions:              mockTransactions,
+			}
+			rec := audittest.Stub(t, dbClient)
+
+			testLogger, _ := logger.NewForTest()
+			service := &service{logger: testLogger, dbClient: dbClient, registryStore: mockRegistryStore}
+
+			err := test.upload(service, auth.WithCaller(ctx, mockCaller), testProviderVersionID, bytes.NewReader(body))
+			if test.expectErrCode != "" {
+				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, []audit.Action{audit.ActionTerraformProviderVersionUpload}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformProviderVersionUpload)
+			assert.Equal(t, []string{testProviderVersionID, testProviderID}, testTargetIDs(event))
+			assert.JSONEq(t, fmt.Sprintf(`{"sha256":"%x","size_bytes":%d,"file":%q}`, sha256.Sum256(body), len(body), test.file),
+				string(event.Details))
+		})
+	}
+}
+
+func TestUploadProviderVersionSHA256SumsSignature(t *testing.T) {
+	const gpgKeyRecordID = "0193a1b2-0000-7000-8000-000000000104"
+
+	entity, err := openpgp.NewEntity("test", "", "test@invalid.example", &packet.Config{Algorithm: packet.PubKeyAlgoEdDSA})
+	require.NoError(t, err)
+
+	var signature bytes.Buffer
+	require.NoError(t, openpgp.DetachSign(&signature, entity, strings.NewReader("shasums"), nil))
+
+	ctx := t.Context()
+
+	providerVersion := &models.TerraformProviderVersion{
+		Metadata:   models.ResourceMetadata{ID: testProviderVersionID},
+		ProviderID: testProviderID,
+	}
+	provider := &models.TerraformProvider{
+		Metadata: models.ResourceMetadata{ID: testProviderID, TRN: trn.TypeTerraformProvider.Build("testgroup/testprovider")},
+		GroupID:  "group-1",
+	}
+	// The trusted key is in the parent of the provider's group.
+	gpgKey := models.GPGKey{
+		Metadata:   models.ResourceMetadata{ID: gpgKeyRecordID, TRN: trn.TypeGPGKey.Build("testgroup", gpgKeyRecordID)},
+		GPGKeyID:   entity.PrimaryKey.KeyId,
+		ASCIIArmor: "armor",
+	}
+
+	mockCaller := auth.NewMockCaller(t)
+	mockCaller.On("RequirePermission", mock.Anything, models.UpdateTerraformProviderPermission, mock.Anything).Return(nil)
+
+	mockProviders := db.NewMockTerraformProviders(t)
+	mockProviders.On("GetProviderByID", mock.Anything, testProviderID).Return(provider, nil)
+	mockProviderVersions := db.NewMockTerraformProviderVersions(t)
+	mockProviderVersions.On("GetProviderVersionByID", mock.Anything, testProviderVersionID).Return(providerVersion, nil)
+	mockProviderVersions.On("UpdateProviderVersion", mock.Anything, mock.MatchedBy(func(pv *models.TerraformProviderVersion) bool {
+		return pv.SHASumsSignatureUploaded && *pv.GPGKeyID == entity.PrimaryKey.KeyId
+	})).Return(providerVersion, nil)
+	mockGroups := db.NewMockGroups(t)
+	mockGroups.On("GetGroupByID", mock.Anything, "group-1").Return(&models.Group{FullPath: "testgroup/testprovider-group"}, nil)
+	mockGPGKeys := db.NewMockGPGKeys(t)
+	mockGPGKeys.On("GetGPGKeys", mock.Anything, mock.Anything).Return(&db.GPGKeysResult{GPGKeys: []models.GPGKey{gpgKey}}, nil)
+	mockRegistryStore := coreprovider.NewMockRegistryStore(t)
+	mockRegistryStore.On("UploadProviderVersionSHASumsSignature", mock.Anything, providerVersion, provider, mock.Anything).
+		Return(db.RetainObjectRefFunc(func(context.Context, string) error { return nil }), "key", nil)
+	mockTransactions := db.NewMockTransactions(t)
+	mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
+	mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+	mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+
+	dbClient := &db.Client{
+		TerraformProviders:        mockProviders,
+		TerraformProviderVersions: mockProviderVersions,
+		Groups:                    mockGroups,
+		GPGKeys:                   mockGPGKeys,
+		Transactions:              mockTransactions,
+	}
+	rec := audittest.Stub(t, dbClient)
+
+	testLogger, _ := logger.NewForTest()
+	service := &service{logger: testLogger, dbClient: dbClient, registryStore: mockRegistryStore}
+
+	require.NoError(t, service.UploadProviderVersionSHA256SumsSignature(auth.WithCaller(ctx, mockCaller), testProviderVersionID,
+		bytes.NewReader(signature.Bytes())))
+
+	// The event names the trusted key the signature matched, and hashes the signature that was stored.
+	require.Equal(t, []audit.Action{audit.ActionTerraformProviderVersionUpload}, rec.Actions())
+	event := rec.Event(audit.ActionTerraformProviderVersionUpload)
+	assert.Equal(t, []string{testProviderVersionID, testProviderID, gpgKeyRecordID}, testTargetIDs(event))
+	assert.Equal(t, "testgroup", event.Targets[1].GroupPath)
+	assert.JSONEq(t, fmt.Sprintf(`{"sha256":"%x","size_bytes":%d,"file":"shasums_signature"}`,
+		sha256.Sum256(signature.Bytes()), signature.Len()), string(event.Details))
+}
+
+func TestDeleteProviderPlatform(t *testing.T) {
+	platform := &models.TerraformProviderPlatform{
+		Metadata:          models.ResourceMetadata{ID: testProviderPlatformID},
+		ProviderVersionID: testProviderVersionID,
+		OperatingSystem:   "linux",
+		Architecture:      "amd64",
+	}
+
+	tests := []struct {
+		authError     error
+		name          string
+		expectErrCode errors.CodeType
+	}{
+		{
+			name:          "subject is not authorized",
+			authError:     errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrCode: errors.EForbidden,
+		},
+		{
+			name: "subject is authorized",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("RequirePermission", mock.Anything, models.UpdateTerraformProviderPermission, mock.Anything).Return(test.authError)
+
+			mockTransactions := db.NewMockTransactions(t)
+			mockProviders := db.NewMockTerraformProviders(t)
+			mockProviderVersions := db.NewMockTerraformProviderVersions(t)
+			mockProviderPlatforms := db.NewMockTerraformProviderPlatforms(t)
+
+			mockProviderVersions.On("GetProviderVersionByID", mock.Anything, testProviderVersionID).Return(&models.TerraformProviderVersion{
+				Metadata:   models.ResourceMetadata{ID: testProviderVersionID},
+				ProviderID: testProviderID,
+			}, nil)
+			mockProviders.On("GetProviderByID", mock.Anything, testProviderID).Return(&models.TerraformProvider{
+				Metadata: models.ResourceMetadata{ID: testProviderID, TRN: trn.TypeTerraformProvider.Build("testgroup/testprovider")},
+				GroupID:  "group-1",
+			}, nil)
+
+			if test.authError == nil {
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+				mockProviderPlatforms.On("DeleteProviderPlatform", mock.Anything, platform).Return(nil)
+			}
+
+			dbClient := &db.Client{
+				Transactions:               mockTransactions,
+				TerraformProviders:         mockProviders,
+				TerraformProviderVersions:  mockProviderVersions,
+				TerraformProviderPlatforms: mockProviderPlatforms,
+			}
+			rec := audittest.Stub(t, dbClient)
+
+			testLogger, _ := logger.NewForTest()
+			service := &service{dbClient: dbClient, logger: testLogger}
+
+			err := service.DeleteProviderPlatform(auth.WithCaller(ctx, mockCaller), platform)
+			if test.expectErrCode != "" {
+				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, []audit.Action{audit.ActionTerraformProviderPlatformDelete}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformProviderPlatformDelete)
+			assert.Equal(t, []string{testProviderPlatformID, testProviderVersionID, testProviderID}, testTargetIDs(event))
+			assert.JSONEq(t, `{"os":"linux","arch":"amd64"}`, string(event.Details))
+		})
+	}
+}
+
+func TestUploadProviderPlatformBinary(t *testing.T) {
+	binary := "provider binary"
+	// sha256 of binary.
+	binarySHA256 := "2c45057ea2fd0ced9eb3794f5c5e90e089b0dd4d4840f220b7c7c532a97c380c"
+
+	tests := []struct {
+		name           string
+		expectErrCode  errors.CodeType
+		binaryUploaded bool
+	}{
+		{
+			name:           "binary already uploaded",
+			binaryUploaded: true,
+			expectErrCode:  errors.EConflict,
+		},
+		{
+			name: "uploads the binary",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			platform := &models.TerraformProviderPlatform{
+				Metadata:          models.ResourceMetadata{ID: testProviderPlatformID},
+				ProviderVersionID: testProviderVersionID,
+				OperatingSystem:   "linux",
+				Architecture:      "amd64",
+				BinaryUploaded:    test.binaryUploaded,
+			}
+			providerVersion := &models.TerraformProviderVersion{
+				Metadata:   models.ResourceMetadata{ID: testProviderVersionID},
+				ProviderID: testProviderID,
+			}
+			provider := &models.TerraformProvider{
+				Metadata: models.ResourceMetadata{ID: testProviderID, TRN: trn.TypeTerraformProvider.Build("testgroup/testprovider")},
+				GroupID:  "group-1",
+			}
+
+			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("RequirePermission", mock.Anything, models.UpdateTerraformProviderPermission, mock.Anything).Return(nil)
+
+			mockTransactions := db.NewMockTransactions(t)
+			mockProviders := db.NewMockTerraformProviders(t)
+			mockProviderVersions := db.NewMockTerraformProviderVersions(t)
+			mockProviderPlatforms := db.NewMockTerraformProviderPlatforms(t)
+			mockRegistryStore := coreprovider.NewMockRegistryStore(t)
+
+			mockProviderPlatforms.On("GetProviderPlatformByID", mock.Anything, testProviderPlatformID).Return(platform, nil)
+			mockProviderVersions.On("GetProviderVersionByID", mock.Anything, testProviderVersionID).Return(providerVersion, nil)
+			mockProviders.On("GetProviderByID", mock.Anything, testProviderID).Return(provider, nil)
+
+			if !test.binaryUploaded {
+				mockRegistryStore.On("UploadProviderPlatformBinary", mock.Anything, platform, providerVersion, provider, mock.Anything).
+					Return(func(_ context.Context, _ *models.TerraformProviderPlatform, _ *models.TerraformProviderVersion,
+						_ *models.TerraformProvider, body io.Reader,
+					) (db.RetainObjectRefFunc, string, error) {
+						if _, err := io.ReadAll(body); err != nil {
+							return nil, "", err
+						}
+						return func(_ context.Context, _ string) error { return nil }, "binary-key", nil
+					})
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+				mockProviderPlatforms.On("UpdateProviderPlatform", mock.Anything, mock.MatchedBy(func(p *models.TerraformProviderPlatform) bool {
+					return p.BinaryUploaded && ptr.ToString(p.BinaryObjectStoreKey) == "binary-key"
+				})).Return(platform, nil)
+			}
+
+			dbClient := &db.Client{
+				Transactions:               mockTransactions,
+				TerraformProviders:         mockProviders,
+				TerraformProviderVersions:  mockProviderVersions,
+				TerraformProviderPlatforms: mockProviderPlatforms,
+			}
+			rec := audittest.Stub(t, dbClient)
+
+			testLogger, _ := logger.NewForTest()
+			service := &service{dbClient: dbClient, logger: testLogger, registryStore: mockRegistryStore}
+
+			err := service.UploadProviderPlatformBinary(auth.WithCaller(ctx, mockCaller), testProviderPlatformID, strings.NewReader(binary))
+			if test.expectErrCode != "" {
+				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, []audit.Action{audit.ActionTerraformProviderPlatformUpload}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformProviderPlatformUpload)
+			assert.Equal(t, []string{testProviderPlatformID, testProviderVersionID, testProviderID}, testTargetIDs(event))
+			assert.JSONEq(t, `{"sha256":"`+binarySHA256+`","size_bytes":15}`, string(event.Details))
+		})
+	}
+}
+
+func TestGetProviderVersionsByIDs(t *testing.T) {
+	forbidden := errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden))
+
+	mockCaller := auth.NewMockCaller(t)
+	// The check covering both providers fails, then each is checked on its own: one is viewable.
+	mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformProviderModelType, mock.Anything).Return(forbidden).Once()
+	mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformProviderModelType, mock.Anything).Return(nil).Once()
+	mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.TerraformProviderModelType, mock.Anything).Return(forbidden).Once()
+
+	mockProviders := db.NewMockTerraformProviders(t)
+	mockProviders.On("GetProviders", mock.Anything, mock.Anything).Return(&db.ProvidersResult{Providers: []models.TerraformProvider{
+		{Metadata: models.ResourceMetadata{ID: "viewable", TRN: trn.TypeTerraformProvider.Build("group-a/viewable")}, Private: true},
+		{Metadata: models.ResourceMetadata{ID: "hidden", TRN: trn.TypeTerraformProvider.Build("group-b/hidden")}, Private: true},
+	}}, nil)
+
+	mockVersions := db.NewMockTerraformProviderVersions(t)
+	mockVersions.On("GetProviderVersions", mock.Anything, mock.Anything).Return(&db.ProviderVersionsResult{ProviderVersions: []models.TerraformProviderVersion{
+		{Metadata: models.ResourceMetadata{ID: "version-1"}, ProviderID: "viewable"},
+		{Metadata: models.ResourceMetadata{ID: "version-2"}, ProviderID: "hidden"},
+	}}, nil)
+
+	svc := &service{dbClient: &db.Client{TerraformProviders: mockProviders, TerraformProviderVersions: mockVersions}}
+
+	versions, err := svc.GetProviderVersionsByIDs(auth.WithCaller(t.Context(), mockCaller), []string{"version-1", "version-2"})
+	require.NoError(t, err)
+	require.Len(t, versions, 1, "the hidden provider's version is left out")
+	assert.Equal(t, "version-1", versions[0].Metadata.ID)
 }

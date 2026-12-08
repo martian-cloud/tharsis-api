@@ -419,23 +419,32 @@ func RegisterPackageLoader(collection *loader.Collection) {
 	collection.Register(packageLoaderKey, packageBatchFunc)
 }
 
-func loadPackage(ctx context.Context, id string) (*models.Package, error) {
+// queuePackage adds a package to the data loader's next batch and returns a function that waits for it,
+// so several can be queued before waiting and go in one batch.
+func queuePackage(ctx context.Context, id string) func() (*models.Package, error) {
 	ldr, err := loader.Extract(ctx, packageLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.Package, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.Package, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	pkg, ok := data.(models.Package)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		pkg, ok := data.(models.Package)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &pkg, nil
+		return &pkg, nil
+	}
+}
+
+func loadPackage(ctx context.Context, id string) (*models.Package, error) {
+	return queuePackage(ctx, id)()
 }
 
 func packageBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

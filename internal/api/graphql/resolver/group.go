@@ -997,23 +997,32 @@ func RegisterGroupLoader(collection *loader.Collection) {
 	collection.Register(groupLoaderKey, groupBatchFunc)
 }
 
-func loadGroup(ctx context.Context, id string) (*models.Group, error) {
+// queueGroup adds a group to the data loader's next batch and returns a function that waits for it, so
+// several can be queued before waiting and go in one batch.
+func queueGroup(ctx context.Context, id string) func() (*models.Group, error) {
 	ldr, err := loader.Extract(ctx, groupLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.Group, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.Group, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	group, ok := data.(models.Group)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		group, ok := data.(models.Group)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &group, nil
+		return &group, nil
+	}
+}
+
+func loadGroup(ctx context.Context, id string) (*models.Group, error) {
+	return queueGroup(ctx, id)()
 }
 
 func groupBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

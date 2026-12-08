@@ -7,7 +7,7 @@ import (
 	"context"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/registry"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
@@ -126,6 +126,7 @@ func (s *service) CreateFederatedRegistryTokensForJob(ctx context.Context, jobID
 	}
 
 	response := []*Token{}
+	registryIDs := []string{}
 	for _, federatedRegistry := range federatedRegistries {
 		// Create a token for the registry.
 		token, err := registry.NewFederatedRegistryToken(ctx, &registry.FederatedRegistryTokenInput{
@@ -139,6 +140,33 @@ func (s *service) CreateFederatedRegistryTokensForJob(ctx context.Context, jobID
 			Token:    token,
 			Hostname: federatedRegistry.Hostname,
 		})
+		registryIDs = append(registryIDs, federatedRegistry.Metadata.ID)
+	}
+
+	// No tokens issued, nothing to record.
+	if len(registryIDs) == 0 {
+		return response, nil
+	}
+
+	// The tokens are returned only once their issue is recorded.
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer CreateFederatedRegistryTokensForJob: %v", txErr)
+		}
+	}()
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.FederatedRegistryTokensIssue(job, workspace.FullPath, registryIDs)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
 	return response, nil
@@ -164,16 +192,20 @@ func (s *service) GetFederatedRegistriesByIDs(ctx context.Context, ids []string)
 		return nil, errors.Wrap(err, "failed to get federated registries", errors.WithSpan(span))
 	}
 
-	// If querying by federated registry IDs, must check permission here.
+	// Registries the caller can't view are left out rather than failing the whole request, so one inaccessible
+	// ID in a batch doesn't hide the rest.
+	var registries []*models.FederatedRegistry
 	for _, registry := range result.FederatedRegistries {
-		err = caller.RequireAccessToInheritableResource(ctx, types.FederatedRegistryModelType,
-			auth.WithGroupID(registry.GroupID))
-		if err != nil {
+		err = caller.RequireAccessToInheritableResource(ctx, types.FederatedRegistryModelType, auth.WithGroupID(registry.GroupID))
+		if code := errors.ErrorCode(err); err != nil && code != errors.EForbidden && code != errors.ENotFound {
 			return nil, err
+		}
+		if err == nil {
+			registries = append(registries, registry)
 		}
 	}
 
-	return result.FederatedRegistries, nil
+	return registries, nil
 }
 
 func (s *service) GetFederatedRegistryByID(ctx context.Context, id string) (*models.FederatedRegistry, error) {
@@ -303,11 +335,6 @@ func (s *service) CreateFederatedRegistry(ctx context.Context,
 		return nil, err
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested creation of a federated registry.",
-		"groupID", federatedRegistry.GroupID,
-		"registryHostname", federatedRegistry.Hostname,
-	)
-
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
@@ -347,14 +374,9 @@ func (s *service) CreateFederatedRegistry(ctx context.Context,
 		return nil, errors.Wrap(gErr, "failed to get group", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &group.FullPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetFederatedRegistry,
-			TargetID:      createdFederatedRegistry.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.FederatedRegistryCreate(createdFederatedRegistry, group.FullPath)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
@@ -390,11 +412,6 @@ func (s *service) UpdateFederatedRegistry(ctx context.Context,
 		return nil, err
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested update of a federated registry.",
-		"groupID", federatedRegistry.GroupID,
-		"registryHostname", federatedRegistry.Hostname,
-	)
-
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
@@ -405,6 +422,16 @@ func (s *service) UpdateFederatedRegistry(ctx context.Context,
 			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer UpdateFederatedRegistry: %v", txErr)
 		}
 	}()
+
+	// The caller passes the modified model, so the stored one is read to find the changed fields.
+	previous, err := s.dbClient.FederatedRegistries.GetFederatedRegistryByID(txContext, federatedRegistry.Metadata.ID)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get federated registry", errors.WithSpan(span))
+	}
+	if previous == nil {
+		return nil, errors.New("federated registry with ID %s not found", federatedRegistry.Metadata.ID,
+			errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+	}
 
 	// Update the federated registry in DB
 	updatedFederatedRegistry, err := s.dbClient.FederatedRegistries.
@@ -419,14 +446,9 @@ func (s *service) UpdateFederatedRegistry(ctx context.Context,
 		return nil, errors.Wrap(gErr, "failed to get group", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &group.FullPath,
-			Action:        models.ActionUpdate,
-			TargetType:    models.TargetFederatedRegistry,
-			TargetID:      updatedFederatedRegistry.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to update activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.FederatedRegistryUpdate(previous, updatedFederatedRegistry, group.FullPath)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
@@ -455,11 +477,6 @@ func (s *service) DeleteFederatedRegistry(ctx context.Context, federatedRegistry
 		return err
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested deletion of a federated registry.",
-		"groupID", federatedRegistry.GroupID,
-		"federatedRegistryID", federatedRegistry.Metadata.ID,
-	)
-
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
@@ -482,19 +499,9 @@ func (s *service) DeleteFederatedRegistry(ctx context.Context, federatedRegistry
 		return errors.Wrap(gErr, "failed to get group", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &group.FullPath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    models.TargetGroup,
-			TargetID:      federatedRegistry.GroupID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				Name: federatedRegistry.Hostname,
-				ID:   federatedRegistry.Metadata.ID,
-				Type: string(models.TargetFederatedRegistry),
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.FederatedRegistryDelete(federatedRegistry, group.FullPath)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {

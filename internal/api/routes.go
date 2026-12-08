@@ -19,6 +19,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/usersession"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/mcp"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin"
@@ -48,7 +49,7 @@ func BuildRouter(
 	openIDConfigFetcher auth.OpenIDConfigFetcher,
 	serviceCatalog *services.Catalog,
 	searchManager universalsearch.Manager,
-	userSessionManager auth.UserSessionManager,
+	userSessionManager usersession.Manager,
 	jwtKeyManager sign.JWTKeyManager,
 	checkpointKeyManager sign.CheckpointKeyManager,
 	outboundHTTPClient *http.Client,
@@ -103,7 +104,7 @@ func BuildRouter(
 		cors.Handler(cors.Options{
 			AllowedOrigins:   allowedOrigins,
 			AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-			AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", auth.CSRFTokenHeader},
+			AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", usersession.CSRFTokenHeader},
 			AllowCredentials: true,
 		}),
 		middleware.NewRequestIDMiddleware(),

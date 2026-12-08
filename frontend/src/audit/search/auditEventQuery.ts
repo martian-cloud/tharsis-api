@@ -1,6 +1,6 @@
 import { AuditEventFilterState } from './AuditEventFilters';
 import {
-    availableFields, fieldByKey, fieldByQueryKey, matchingActions, SearchContext, SearchField, SearchOption,
+    applyTerm, availableFields, fieldByKey, fieldByQueryKey, matchingActions, SearchContext, SearchField, SearchOption,
 } from './auditEventSearchFields';
 
 export interface ParsedQuery {
@@ -9,13 +9,13 @@ export interface ParsedQuery {
 }
 
 // Typed list values match an option's value or label, ignoring case, with underscores for spaces.
-const normalize = (text: string) => text.toLowerCase().replace(/ /g, '_');
+export const normalize = (text: string) => text.toLowerCase().replace(/ /g, '_');
 
 // The most options an unknown list value's error lists.
 const MAX_LISTED_OPTIONS = 8;
 
 // termOption reads a typed value as one of the field's values, or says why it can't be one.
-function termOption(field: SearchField, value: string, context: SearchContext): { option: SearchOption } | { error: string } {
+export function termOption(field: SearchField, value: string, context: SearchContext): { option: SearchOption } | { error: string } {
     if (field.suggestions !== 'list') {
         const error = field.validate?.(value);
         return error ? { error } : { option: { value, label: value } };
@@ -33,14 +33,26 @@ function termOption(field: SearchField, value: string, context: SearchContext): 
 
 // parseAuditEventQuery applies a query such as "result:denied type:service_account membership" to the filters:
 // each key:value sets one of the search bar's fields, and each other word adds the catalog actions it matches, as
-// the bar's suggestions do. It returns the updated filters and an error for each term it couldn't use.
+// the bar's suggestions do. A leading - excludes the term's values instead, as in -type:job or -membership. It
+// returns the updated filters and an error for each term it couldn't use.
 export function parseAuditEventQuery(query: string, filters: AuditEventFilterState, context: SearchContext): ParsedQuery {
     let result = filters;
     const errors: string[] = [];
     const fields = availableFields(context);
     const actionField = fieldByKey('action');
 
-    for (const term of query.trim().split(/\s+/).filter(Boolean)) {
+    const apply = (field: SearchField, option: SearchOption, excluded: boolean) => {
+        const applied = applyTerm(result, field, option, excluded, context);
+        if ('error' in applied) {
+            errors.push(applied.error);
+        } else {
+            result = applied.filters;
+        }
+    };
+
+    for (const word of query.trim().split(/\s+/).filter(Boolean)) {
+        const excluded = word.length > 1 && word.startsWith('-');
+        const term = excluded ? word.slice(1) : word;
         const separator = term.indexOf(':');
         const key = separator > 0 ? term.slice(0, separator).toLowerCase() : null;
         const value = separator > 0 ? term.slice(separator + 1) : term;
@@ -55,7 +67,7 @@ export function parseAuditEventQuery(query: string, filters: AuditEventFilterSta
             if (matches.length === 0) {
                 errors.push(`No action matches "${value}"`);
             }
-            result = matches.reduce((f, option) => actionField.add(f, option), result);
+            matches.forEach(option => apply(actionField, option, excluded));
             continue;
         }
 
@@ -71,7 +83,7 @@ export function parseAuditEventQuery(query: string, filters: AuditEventFilterSta
         if ('error' in parsed) {
             errors.push(parsed.error);
         } else {
-            result = field.add(result, parsed.option);
+            apply(field, parsed.option, excluded);
         }
     }
 

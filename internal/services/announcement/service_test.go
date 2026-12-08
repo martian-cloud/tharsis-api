@@ -11,13 +11,19 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/email"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
+
+// announcementTestID is the ID of the announcement each write test changes; audit targets must be UUIDs.
+const announcementTestID = "0193a1b2-0000-7000-8000-000000000331"
 
 func TestNewService(t *testing.T) {
 	logger, _ := logger.NewForTest()
@@ -293,7 +299,7 @@ func TestCreateAnnouncement(t *testing.T) {
 			},
 			expectAnnouncement: &models.Announcement{
 				Metadata: models.ResourceMetadata{
-					ID: "created-id",
+					ID: announcementTestID,
 				},
 				Message:     "Test announcement",
 				StartTime:   startTime,
@@ -315,7 +321,7 @@ func TestCreateAnnouncement(t *testing.T) {
 			},
 			expectAnnouncement: &models.Announcement{
 				Metadata: models.ResourceMetadata{
-					ID: "created-id",
+					ID: announcementTestID,
 				},
 				Message:     "Test announcement",
 				StartTime:   time.Now().UTC(),
@@ -337,7 +343,7 @@ func TestCreateAnnouncement(t *testing.T) {
 				SendEmail:   true,
 			},
 			expectAnnouncement: &models.Announcement{
-				Metadata:    models.ResourceMetadata{ID: "created-id"},
+				Metadata:    models.ResourceMetadata{ID: announcementTestID},
 				Message:     "Test announcement",
 				StartTime:   startTime,
 				EndTime:     &endTime,
@@ -360,7 +366,7 @@ func TestCreateAnnouncement(t *testing.T) {
 				EmailSubject: ptr.String("Custom Subject"),
 			},
 			expectAnnouncement: &models.Announcement{
-				Metadata:    models.ResourceMetadata{ID: "created-id"},
+				Metadata:    models.ResourceMetadata{ID: announcementTestID},
 				Message:     "Test announcement",
 				StartTime:   startTime,
 				EndTime:     &endTime,
@@ -420,7 +426,9 @@ func TestCreateAnnouncement(t *testing.T) {
 			mockEnqueuer := email.NewMockEnqueuer(t)
 			mockTransactions := db.NewMockTransactions(t)
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(func(ctx context.Context) context.Context { return ctx }, nil).Maybe()
+			mockTransactions.On("BeginTx", mock.Anything).Return(func(ctx context.Context) context.Context {
+				return auth.WithCaller(ctx, &auth.SystemCaller{})
+			}, nil).Maybe()
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
 
@@ -446,6 +454,7 @@ func TestCreateAnnouncement(t *testing.T) {
 				Users:         mockUsers,
 				Transactions:  mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 
@@ -459,18 +468,24 @@ func TestCreateAnnouncement(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
 			assert.Equal(t, test.expectAnnouncement, announcement)
+			require.Equal(t, []audit.Action{audit.ActionAnnouncementCreate}, rec.Actions())
+			event := rec.Event(audit.ActionAnnouncementCreate)
+			assert.Equal(t, []audit.Target{{Type: trn.TypeAnnouncement, ID: announcementTestID}}, event.Targets)
+			// The message is free text and is never recorded.
+			assert.JSONEq(t, `{}`, string(event.Details))
 		})
 	}
 }
 
 func TestUpdateAnnouncement(t *testing.T) {
 	testSubject := "testSubject"
-	testID := "test-announcement-id"
+	testID := announcementTestID
 	endTime := time.Now().Add(2 * time.Hour)
 
 	existingAnnouncement := &models.Announcement{
@@ -528,6 +543,7 @@ func TestUpdateAnnouncement(t *testing.T) {
 			ctx := t.Context()
 
 			mockAnnouncements := db.NewMockAnnouncements(t)
+			mockTransactions := db.NewMockTransactions(t)
 			mockCaller := auth.NewMockCaller(t)
 
 			mockCaller.On("IsAdminModeActivated", mock.Anything).Return(test.isAdmin)
@@ -538,12 +554,17 @@ func TestUpdateAnnouncement(t *testing.T) {
 
 				if test.existingAnnouncement != nil {
 					mockAnnouncements.On("UpdateAnnouncement", mock.Anything, test.expectAnnouncement).Return(test.expectAnnouncement, nil)
+					mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
+					mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+					mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				}
 			}
 
 			dbClient := &db.Client{
 				Announcements: mockAnnouncements,
+				Transactions:  mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 
@@ -560,18 +581,24 @@ func TestUpdateAnnouncement(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
 			assert.Equal(t, test.expectAnnouncement, announcement)
+			require.Equal(t, []audit.Action{audit.ActionAnnouncementUpdate}, rec.Actions())
+			event := rec.Event(audit.ActionAnnouncementUpdate)
+			assert.Equal(t, []audit.Target{{Type: trn.TypeAnnouncement, ID: announcementTestID}}, event.Targets)
+			// The input clears the end time, which is the only field it doesn't name.
+			assert.JSONEq(t, `{"changed_fields":["message","end_time","type"]}`, string(event.Details))
 		})
 	}
 }
 
 func TestDeleteAnnouncement(t *testing.T) {
 	testSubject := "testSubject"
-	testID := "test-announcement-id"
+	testID := announcementTestID
 	endTime := time.Now().Add(2 * time.Hour)
 
 	existingAnnouncement := &models.Announcement{
@@ -616,6 +643,7 @@ func TestDeleteAnnouncement(t *testing.T) {
 			ctx := t.Context()
 
 			mockAnnouncements := db.NewMockAnnouncements(t)
+			mockTransactions := db.NewMockTransactions(t)
 			mockCaller := auth.NewMockCaller(t)
 
 			mockCaller.On("IsAdminModeActivated", mock.Anything).Return(test.isAdmin)
@@ -626,12 +654,17 @@ func TestDeleteAnnouncement(t *testing.T) {
 
 				if test.existingAnnouncement != nil {
 					mockAnnouncements.On("DeleteAnnouncement", mock.Anything, existingAnnouncement).Return(nil)
+					mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
+					mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+					mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				}
 			}
 
 			dbClient := &db.Client{
 				Announcements: mockAnnouncements,
+				Transactions:  mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 
@@ -646,10 +679,14 @@ func TestDeleteAnnouncement(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+			require.Equal(t, []audit.Action{audit.ActionAnnouncementDelete}, rec.Actions())
+			assert.Equal(t, []audit.Target{{Type: trn.TypeAnnouncement, ID: announcementTestID}},
+				rec.Event(audit.ActionAnnouncementDelete).Targets)
 		})
 	}
 }

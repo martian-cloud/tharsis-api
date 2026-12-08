@@ -15,6 +15,7 @@ import (
 	"github.com/aws/smithy-go/ptr"
 	goversion "github.com/hashicorp/go-version"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/commands"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
@@ -784,7 +785,7 @@ func (s *service) ClaimJob(ctx context.Context, runnerID string) (*ClaimJobRespo
 		job.RunnerID = &runner.Metadata.ID
 		job.RunnerPath = ptr.String(runner.GetResourcePath())
 
-		job, err = s.dbClient.Jobs.UpdateJob(ctx, job)
+		job, err = s.updateClaimedJob(ctx, job, runner)
 		if err != nil {
 			if goerrors.Is(err, db.ErrOptimisticLockError) {
 				continue
@@ -813,13 +814,45 @@ func (s *service) ClaimJob(ctx context.Context, runnerID string) (*ClaimJobRespo
 
 			jobsClaimedCount.WithLabelValues(runner.Metadata.TRN).Inc()
 
-			s.logger.WithContextFields(ctx).Infow("Claimed a job.",
-				"workspaceID", job.WorkspaceID,
-				"jobID", job.Metadata.ID,
-			)
 			return &ClaimJobResponse{Job: job, Token: string(token)}, nil
 		}
 	}
+}
+
+// updateClaimedJob saves runner's claim on job and records the job.claim audit event in one transaction. It
+// returns UpdateJob's error unwrapped, so the caller can retry an optimistic lock error with the next job.
+func (s *service) updateClaimedJob(ctx context.Context, job *models.Job, runner *models.Runner) (*models.Job, error) {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction")
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for ClaimJob: %v", txErr)
+		}
+	}()
+
+	updatedJob, err := s.dbClient.Jobs.UpdateJob(txContext, job)
+	if err != nil || updatedJob == nil {
+		return nil, err
+	}
+
+	// A job's TRN is under its workspace's path, which saves a workspace lookup on every claim.
+	jobTRN, err := trn.TypeJob.Parse(updatedJob.Metadata.TRN)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to parse job TRN")
+	}
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.JobClaim(updatedJob, runner, jobTRN.ParentPath())); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event")
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction")
+	}
+
+	return updatedJob, nil
 }
 
 // JobDispatched records that a runner dispatched a job, storing the opaque dispatcher data and the

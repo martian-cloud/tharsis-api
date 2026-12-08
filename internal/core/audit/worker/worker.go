@@ -63,9 +63,8 @@ const (
 )
 
 var (
-	sequencedEventsTotal = metric.NewCounter("audit_events_sequenced_total", "Number of audit events sequenced into a log.")
-	sequencerFailures    = metric.NewCounter("audit_sequencer_failures_total", "Number of failed audit log sequencing cycles or batches.")
-	sequencingLag        = metric.NewGaugeVec("audit_sequencing_lag_seconds", "Age of the oldest unsequenced audit event; alarm above 60 seconds.", nil).WithLabelValues()
+	sequencerFailures = metric.NewCounter("audit_sequencer_failures_total", "Number of failed audit log sequencing cycles or batches.")
+	sequencingLag     = metric.NewGaugeVec("audit_sequencing_lag_seconds", "Age of the oldest unsequenced audit event; alarm above 60 seconds.", nil).WithLabelValues()
 )
 
 // LogWorker runs each log's worker while this instance holds the log's lease. The worker has two steps:
@@ -504,7 +503,7 @@ func (w *LogWorker) sequenceBatch(ctx context.Context, log *models.AuditLog) (*m
 		return nil, 0, errors.Wrap(err, "failed to commit sequencing transaction")
 	}
 
-	sequencedEventsTotal.Add(float64(len(queued)))
+	audit.RecordAppendedEvents(events)
 	w.logEvents(log, updated, events)
 
 	return updated, len(queued), nil

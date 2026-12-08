@@ -63,9 +63,14 @@
   "$defs": {
     "id": { "type": "string", "minLength": 1, "maxLength": 64 },
     "actor": {
-      "type": "object", "additionalProperties": false, "required": ["type", "auth"],
-      "if": { "properties": { "type": { "const": "user" } } },
-      "then": { "not": { "required": ["trn_snapshot"] }, "description": "a user's TRN names its username" },
+      "type": "object", "additionalProperties": false, "required": ["type"],
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "user" } } },
+          "then": { "not": { "required": ["trn_snapshot"] }, "description": "a user's TRN names its username" } },
+        { "if": { "properties": { "type": { "const": "system" } } },
+          "then": { "not": { "required": ["auth"] }, "description": "the system runs inside the API and has no credential" },
+          "else": { "required": ["auth"] } }
+      ],
       "properties": {
         "type": { "enum": ["user", "service_account", "job", "vcs_provider", "scim", "federated_registry",
                            "system"] },
@@ -76,8 +81,8 @@
           "type": "object", "additionalProperties": false, "required": ["method"],
           "properties": {
             "method": { "enum": ["user_session", "idp_token", "service_account_token", "job_token",
-                                 "scim_token", "vcs_link_token", "federated_registry_token", "internal",
-                                 "oidc_token", "client_secret"] },
+                                 "scim_token", "vcs_link_token", "federated_registry_token", "oidc_token",
+                                 "client_secret"] },
             "token_id":   { "type": "string", "maxLength": 128, "description": "jti, or the session ID" },
             "admin_mode": { "type": "boolean", "description": "user acting with admin mode active" }
           }

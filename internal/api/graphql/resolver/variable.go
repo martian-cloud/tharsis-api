@@ -455,23 +455,32 @@ func RegisterNamespaceVariableLoader(collection *loader.Collection) {
 	collection.Register(namespaceVariableLoaderKey, namespaceVariableBatchFunc)
 }
 
-func loadVariable(ctx context.Context, id string) (*models.Variable, error) {
+// queueVariable adds a variable to the data loader's next batch and returns a function that waits for it,
+// so several can be queued before waiting and go in one batch.
+func queueVariable(ctx context.Context, id string) func() (*models.Variable, error) {
 	ldr, err := loader.Extract(ctx, namespaceVariableLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.Variable, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.Variable, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	namespaceVariable, ok := data.(models.Variable)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		namespaceVariable, ok := data.(models.Variable)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &namespaceVariable, nil
+		return &namespaceVariable, nil
+	}
+}
+
+func loadVariable(ctx context.Context, id string) (*models.Variable, error) {
+	return queueVariable(ctx, id)()
 }
 
 func namespaceVariableBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

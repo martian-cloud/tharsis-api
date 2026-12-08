@@ -12,7 +12,7 @@ import ListSkeleton from '../skeletons/ListSkeleton';
 import LabelList from '../workspace/labels/LabelList';
 import NestedNamespaceList from './NestedNamespaceList';
 import { NamespaceListItemFragment_namespace$key } from './__generated__/NamespaceListItemFragment_namespace.graphql';
-import NamespaceAvatar from '../common/NamespaceAvatar';
+import NamespaceIcon from '../common/NamespaceIcon';
 
 interface Props {
     namespaceKey: NamespaceListItemFragment_namespace$key
@@ -22,9 +22,12 @@ interface Props {
     pathRelativeTo?: string
     // Whether a group with children can be expanded in place to show them
     expandable?: boolean
+    // dense rows, for a sidebar, are shorter, leave out the description, and indent expanded groups less
+    dense?: boolean
 }
 
-function NamespaceListItem({ namespaceKey, last, pathRelativeTo, expandable = true }: Props) {
+function NamespaceListItem({ namespaceKey, last, pathRelativeTo, expandable = true, dense = false }: Props) {
+    const nameVariant = dense ? 'body2' : 'body1';
     const theme = useTheme();
 
     const data = useFragment<NamespaceListItemFragment_namespace$key>(graphql`
@@ -67,10 +70,17 @@ function NamespaceListItem({ namespaceKey, last, pathRelativeTo, expandable = tr
                     {...(hasChildren
                         ? { onClick: () => setExpanded(v => !v), 'aria-expanded': expanded }
                         : { component: LinkRouter, to: `/groups/${data.fullPath}` })}
+                    dense={dense}
                     sx={{ flex: 1, minWidth: 0 }}
                 >
                     <Tooltip title={isGroup ? 'Group' : 'Workspace'} placement="top">
-                        <NamespaceAvatar name={data.name} type={isGroup ? 'group' : 'workspace'} sx={{ marginRight: 2 }} />
+                        <NamespaceIcon
+                            type={isGroup ? 'group' : 'workspace'}
+                            size={dense ? 'xs' : 'md'}
+                            // Dense rows sit above the home page's team rows, so the glyph fills its box and keeps
+                            // the same gap as the team avatars, lining the two lists up.
+                            sx={dense ? { mr: 2, '& .MuiSvgIcon-root': { fontSize: 24 } } : { mr: 1 }}
+                        />
                     </Tooltip>
                     <Box sx={{
                         display: 'flex',
@@ -96,14 +106,14 @@ function NamespaceListItem({ namespaceKey, last, pathRelativeTo, expandable = tr
                                         to={`/groups/${data.fullPath}`}
                                         onClick={(e: React.MouseEvent) => e.stopPropagation()}
                                         underline="hover"
-                                        variant="body1"
+                                        variant={nameVariant}
                                         color="textPrimary"
                                         sx={{ fontWeight: '500' }}
                                     >
                                         {label}
                                     </Link>
                                 ) : (
-                                    <Link component="div" underline="hover" variant="body1" color="textPrimary" sx={{ fontWeight: '500' }}>
+                                    <Link component="div" underline="hover" variant={nameVariant} color="textPrimary" sx={{ fontWeight: '500' }}>
                                         {label}
                                     </Link>
                                 )}
@@ -111,7 +121,7 @@ function NamespaceListItem({ namespaceKey, last, pathRelativeTo, expandable = tr
                                     <Chip size="small" label="Destroyed" sx={{ color: 'runStatus.destroy' }} />
                                 )}
                             </Stack>
-                            <Typography variant="body2" color="textSecondary">{data.description}</Typography>
+                            {!dense && <Typography variant="body2" color="textSecondary">{data.description}</Typography>}
                             {!isGroup && data.labels && data.labels.length > 0 && (
                                 <Box sx={{ mt: 0.5 }}>
                                     <LabelList labels={data.labels} size="xs" maxVisible={3} />
@@ -121,7 +131,7 @@ function NamespaceListItem({ namespaceKey, last, pathRelativeTo, expandable = tr
                     </Box>
                     {hasChildren && (
                         // Inside the row button so it shares the hover highlight; the row itself toggles
-                        <ExpandMoreIcon color="action" aria-hidden="true" sx={{
+                        <ExpandMoreIcon color="action" aria-hidden="true" fontSize={dense ? 'small' : 'medium'} sx={{
                             ml: 1,
                             flexShrink: 0,
                             transition: 'transform 0.2s',
@@ -131,9 +141,9 @@ function NamespaceListItem({ namespaceKey, last, pathRelativeTo, expandable = tr
                 </ListItemButton>
             </Box>
             {expanded && hasChildren && (
-                <Box sx={{ pl: 4, borderTop: `1px solid ${theme.palette.divider}` }}>
+                <Box sx={{ pl: dense ? 2 : 4, borderTop: `1px solid ${theme.palette.divider}` }}>
                     <Suspense fallback={<ListSkeleton rowCount={3} />}>
-                        <NestedNamespaceList parentId={data.id} />
+                        <NestedNamespaceList parentId={data.id} dense={dense} />
                     </Suspense>
                 </Box>
             )}

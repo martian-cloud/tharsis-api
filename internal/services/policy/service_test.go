@@ -2,6 +2,7 @@ package policy
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -22,10 +25,34 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
+const (
+	policyTestID     = "0193a1b2-0000-7000-8000-000000000301"
+	policyTestUserID = "0193a1b2-0000-7000-8000-000000000302"
+)
+
+// policyTestCreated makes a CreatePolicy mock return the policy it was given with an ID, as the database does.
+func policyTestCreated(_ context.Context, policy *models.Policy) (*models.Policy, error) {
+	created := *policy
+	created.Metadata.ID = policyTestID
+	return &created, nil
+}
+
+// policyTestReturnInput makes an UpdatePolicy mock return the policy it was given, as the database does.
+func policyTestReturnInput(_ context.Context, policy *models.Policy) (*models.Policy, error) {
+	return policy, nil
+}
+
+// policyTestUserCtx is a transaction context whose caller is a user, so the audit event also writes its activity
+// event.
+func policyTestUserCtx() context.Context {
+	return auth.WithCaller(context.Background(), auth.NewUserCaller(
+		&models.User{Metadata: models.ResourceMetadata{ID: policyTestUserID}, Username: "jane"}, nil, nil, nil, nil))
+}
+
 func TestCreatePolicy(t *testing.T) {
 	groupID := "group-id"
 	packageSource := "my-group/my-package"
-	policyID := "policy-id"
+	policyID := policyTestID
 	groupPath := "my-group"
 
 	tests := []struct {
@@ -81,11 +108,11 @@ func TestCreatePolicy(t *testing.T) {
 				},
 			}
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+			mockTransactions.On("BeginTx", mock.Anything).Return(policyTestUserCtx(), nil)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 
 			mockPolicies.On("CreatePolicy", mock.Anything, mock.Anything).
-				Return(&models.Policy{Metadata: models.ResourceMetadata{ID: policyID}}, nil)
+				Return(policyTestCreated)
 
 			if test.expectLimitCheck {
 				mockPolicies.On("GetPolicies", mock.Anything, mock.Anything).
@@ -106,6 +133,7 @@ func TestCreatePolicy(t *testing.T) {
 				Transactions:   mockTransactions,
 				ResourceLimits: mockResourceLimits,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 			service := NewService(testLogger, &dbClient, limits.NewLimitChecker(&dbClient))
@@ -118,6 +146,14 @@ func TestCreatePolicy(t *testing.T) {
 
 			assert.NoError(t, err)
 			assert.Equal(t, policyID, policy.Metadata.ID)
+			assert.Equal(t, []audit.Action{audit.ActionPolicyCreate}, rec.Actions())
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionCreate, activityEvents[0].Action)
+			assert.Equal(t, models.TargetPolicy, activityEvents[0].TargetType)
+			assert.Equal(t, policyID, activityEvents[0].TargetID)
+			assert.Equal(t, groupPath, *activityEvents[0].NamespacePath)
 		})
 	}
 }
@@ -160,11 +196,11 @@ func TestCreatePolicy_StageGate(t *testing.T) {
 
 			// An accepted stage proceeds through creation; a rejected stage returns before the tx.
 			if test.expectErrCode == "" {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockPolicies.On("CreatePolicy", mock.Anything, mock.Anything).
-					Return(&models.Policy{Metadata: models.ResourceMetadata{ID: "policy-id"}}, nil)
+					Return(policyTestCreated)
 				mockPolicies.On("GetPolicies", mock.Anything, mock.Anything).
 					Return(&db.PoliciesResult{PageInfo: &pagination.PageInfo{TotalCount: pagination.StaticCount(0)}}, nil)
 				mockResourceLimits.On("GetResourceLimit", mock.Anything, mock.Anything).
@@ -177,6 +213,7 @@ func TestCreatePolicy_StageGate(t *testing.T) {
 				Transactions:   mockTransactions,
 				ResourceLimits: mockResourceLimits,
 			}
+			audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 			service := NewService(testLogger, &dbClient, limits.NewLimitChecker(&dbClient))
@@ -298,11 +335,11 @@ JDtumfHKBfqi9VTde0OZeGGRgJfw9qI3Ogea6hXLZMKtsXNpXtDGOgWbiQ==
 
 			// Leaving these unregistered for the rejected cases asserts nothing was written.
 			if test.expectErrCode == "" {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockPolicies.On("CreatePolicy", mock.Anything, mock.Anything).
-					Return(&models.Policy{Metadata: models.ResourceMetadata{ID: "policy-id"}}, nil)
+					Return(policyTestCreated)
 				mockPolicies.On("GetPolicies", mock.Anything, mock.Anything).
 					Return(&db.PoliciesResult{PageInfo: &pagination.PageInfo{TotalCount: pagination.StaticCount(0)}}, nil)
 				mockResourceLimits.On("GetResourceLimit", mock.Anything, mock.Anything).
@@ -315,6 +352,7 @@ JDtumfHKBfqi9VTde0OZeGGRgJfw9qI3Ogea6hXLZMKtsXNpXtDGOgWbiQ==
 				Transactions:   mockTransactions,
 				ResourceLimits: mockResourceLimits,
 			}
+			audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 			service := NewService(testLogger, &dbClient, limits.NewLimitChecker(&dbClient))
@@ -381,11 +419,11 @@ func TestCreatePolicy_PostApplyAdvisoryOnly(t *testing.T) {
 			mockResourceLimits := db.NewMockResourceLimits(t)
 
 			if test.expectErrCode == "" {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockPolicies.On("CreatePolicy", mock.Anything, mock.Anything).
-					Return(&models.Policy{Metadata: models.ResourceMetadata{ID: "policy-id"}}, nil)
+					Return(policyTestCreated)
 				mockPolicies.On("GetPolicies", mock.Anything, mock.Anything).
 					Return(&db.PoliciesResult{PageInfo: &pagination.PageInfo{TotalCount: pagination.StaticCount(0)}}, nil)
 				mockResourceLimits.On("GetResourceLimit", mock.Anything, mock.Anything).
@@ -398,6 +436,7 @@ func TestCreatePolicy_PostApplyAdvisoryOnly(t *testing.T) {
 				Transactions:   mockTransactions,
 				ResourceLimits: mockResourceLimits,
 			}
+			audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 			service := NewService(testLogger, &dbClient, limits.NewLimitChecker(&dbClient))
@@ -508,11 +547,11 @@ func TestPolicy_ServiceAccountAccessForGroup_MultipleApprovers(t *testing.T) {
 
 			// A rejected approver returns before the transaction is ever opened.
 			if test.expectErrCode == "" {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockPolicies.On("CreatePolicy", mock.Anything, mock.Anything).
-					Return(&models.Policy{Metadata: models.ResourceMetadata{ID: "policy-id"}}, nil)
+					Return(policyTestCreated)
 				mockPolicies.On("GetPolicies", mock.Anything, mock.Anything).
 					Return(&db.PoliciesResult{PageInfo: &pagination.PageInfo{TotalCount: pagination.StaticCount(0)}}, nil)
 				mockResourceLimits.On("GetResourceLimit", mock.Anything, mock.Anything).
@@ -526,6 +565,7 @@ func TestPolicy_ServiceAccountAccessForGroup_MultipleApprovers(t *testing.T) {
 				Transactions:    mockTransactions,
 				ResourceLimits:  mockResourceLimits,
 			}
+			audittest.Stub(t, &dbClient)
 
 			_, err := newTestPolicyService(&dbClient).CreatePolicy(auth.WithCaller(ctx, mockCaller), &CreatePolicyInput{
 				GroupID: groupID,
@@ -559,7 +599,7 @@ func TestPolicy_ServiceAccountAccessForGroup_MultipleApprovers(t *testing.T) {
 func TestPolicy_ServiceAccountAccessForGroup(t *testing.T) {
 	const (
 		groupID   = "group-id"
-		policyID  = "policy-id"
+		policyID  = policyTestID
 		groupPath = "root/mid/team"
 		saID      = "sa-id"
 	)
@@ -664,11 +704,11 @@ func TestPolicy_ServiceAccountAccessForGroup(t *testing.T) {
 
 			// A rejected approver returns before the transaction is ever opened.
 			if test.expectErrCode == "" {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockPolicies.On("CreatePolicy", mock.Anything, mock.Anything).
-					Return(&models.Policy{Metadata: models.ResourceMetadata{ID: policyID}}, nil)
+					Return(policyTestCreated)
 				mockPolicies.On("GetPolicies", mock.Anything, mock.Anything).
 					Return(&db.PoliciesResult{PageInfo: &pagination.PageInfo{TotalCount: pagination.StaticCount(0)}}, nil)
 				mockResourceLimits.On("GetResourceLimit", mock.Anything, mock.Anything).
@@ -682,6 +722,7 @@ func TestPolicy_ServiceAccountAccessForGroup(t *testing.T) {
 				Transactions:    mockTransactions,
 				ResourceLimits:  mockResourceLimits,
 			}
+			audittest.Stub(t, &dbClient)
 
 			policy, err := newTestPolicyService(&dbClient).CreatePolicy(auth.WithCaller(ctx, mockCaller), &CreatePolicyInput{
 				GroupID: groupID,
@@ -738,11 +779,10 @@ func TestPolicy_ServiceAccountAccessForGroup(t *testing.T) {
 			mockTransactions := db.NewMockTransactions(t)
 
 			if test.expectErrCode == "" {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
-				mockPolicies.On("UpdatePolicy", mock.Anything, mock.Anything).
-					Return(&models.Policy{Metadata: models.ResourceMetadata{ID: policyID}}, nil)
+				mockPolicies.On("UpdatePolicy", mock.Anything, mock.Anything).Return(policyTestReturnInput)
 			}
 
 			dbClient := db.Client{
@@ -751,6 +791,7 @@ func TestPolicy_ServiceAccountAccessForGroup(t *testing.T) {
 				ServiceAccounts: setupServiceAccounts(t),
 				Transactions:    mockTransactions,
 			}
+			audittest.Stub(t, &dbClient)
 
 			policy, err := newTestPolicyService(&dbClient).UpdatePolicy(auth.WithCaller(ctx, mockCaller), &UpdatePolicyInput{
 				ID:                       policyID,
@@ -788,12 +829,12 @@ func TestPolicy_NoApproverServiceAccountsSkipsLookup(t *testing.T) {
 
 	mockPolicies := db.NewMockPolicies(t)
 	mockPolicies.On("CreatePolicy", mock.Anything, mock.Anything).
-		Return(&models.Policy{Metadata: models.ResourceMetadata{ID: "policy-id"}}, nil)
+		Return(policyTestCreated)
 	mockPolicies.On("GetPolicies", mock.Anything, mock.Anything).
 		Return(&db.PoliciesResult{PageInfo: &pagination.PageInfo{TotalCount: pagination.StaticCount(0)}}, nil)
 
 	mockTransactions := db.NewMockTransactions(t)
-	mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+	mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 	mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 	mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -809,6 +850,7 @@ func TestPolicy_NoApproverServiceAccountsSkipsLookup(t *testing.T) {
 		Transactions:    mockTransactions,
 		ResourceLimits:  mockResourceLimits,
 	}
+	audittest.Stub(t, &dbClient)
 
 	_, err := newTestPolicyService(&dbClient).CreatePolicy(auth.WithCaller(ctx, mockCaller), &CreatePolicyInput{
 		GroupID: groupID,
@@ -1051,8 +1093,8 @@ func TestGetPoliciesByIDs(t *testing.T) {
 			wantIDs: []string{"policy-1", "policy-2", "policy-3"},
 		},
 		{
-			// All-or-nothing: an unreadable policy fails the batch rather than being dropped from it.
-			name: "returns the access error when a policy in the batch is unreadable",
+			// An unreadable policy is dropped from the batch, so the loader reports it as not found.
+			name: "leaves out a policy the caller can't read",
 			ids:  []string{"policy-1"},
 			setupMocks: func(mockCaller *auth.MockCaller, mockPolicies *db.MockPolicies) {
 				mockPolicies.On("GetPolicies", mock.Anything, mock.Anything).Return(&db.PoliciesResult{
@@ -1061,7 +1103,7 @@ func TestGetPoliciesByIDs(t *testing.T) {
 				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.PolicyModelType, mock.Anything).
 					Return(errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)))
 			},
-			expectErrorCode: errors.EForbidden,
+			wantIDs: []string{},
 		},
 		{
 			// No policies means no group paths, and the inheritable check rejects an empty constraint set —
@@ -1315,7 +1357,7 @@ func TestUpdatePolicy(t *testing.T) {
 			GroupID:  "group-1",
 			Name:     "my-policy",
 			Kind:     models.PolicyKindOPA,
-			Metadata: models.ResourceMetadata{ID: "policy-1"},
+			Metadata: models.ResourceMetadata{ID: policyTestID},
 			OPAData: &models.OPAPolicyData{
 				PackageSource:                  "root/team/pkg",
 				Stage:                          models.RunTaskStageNamePostPlan,
@@ -1341,16 +1383,14 @@ func TestUpdatePolicy(t *testing.T) {
 	// is built per subtest because the service mutates it in place.
 	happyPathMocksFor := func(storedPolicy func() *models.Policy) func(*auth.MockCaller, *db.MockPolicies, *db.MockGroups, *db.MockTransactions) {
 		return func(mockCaller *auth.MockCaller, mockPolicies *db.MockPolicies, mockGroups *db.MockGroups, mockTransactions *db.MockTransactions) {
-			mockPolicies.On("GetPolicyByID", mock.Anything, "policy-1").Return(storedPolicy(), nil)
+			mockPolicies.On("GetPolicyByID", mock.Anything, policyTestID).Return(storedPolicy(), nil)
 			mockCaller.On("RequirePermission", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 			mockGroups.On("GetGroupByID", mock.Anything, "group-1").
 				Return(&models.Group{Metadata: models.ResourceMetadata{ID: "group-1"}, FullPath: "root/team"}, nil)
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(context.Background(), mockCaller), nil)
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(context.Background(), &auth.SystemCaller{}), nil)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
-			mockPolicies.On("UpdatePolicy", mock.Anything, mock.Anything).Return(&models.Policy{
-				Metadata: models.ResourceMetadata{ID: "policy-1"},
-			}, nil)
+			mockPolicies.On("UpdatePolicy", mock.Anything, mock.Anything).Return(policyTestReturnInput)
 		}
 	}
 
@@ -1370,28 +1410,32 @@ func TestUpdatePolicy(t *testing.T) {
 		wantApprovalsCleared  bool
 		wantScopeLen          *int
 		expectErrorCode       errors.CodeType
+		// wantChangedFields, when set, is the audit event's changed_fields.
+		wantChangedFields []string
+		// wantActivity is set when the transaction's caller is a user, which also writes the activity event.
+		wantActivity bool
 	}{
 		{
 			name:  "updates the policy",
-			input: &UpdatePolicyInput{ID: "policy-1", Description: ptr.String("updated")},
+			input: &UpdatePolicyInput{ID: policyTestID, Description: ptr.String("updated")},
 			setupMocks: func(mockCaller *auth.MockCaller, mockPolicies *db.MockPolicies, mockGroups *db.MockGroups, mockTransactions *db.MockTransactions) {
-				mockPolicies.On("GetPolicyByID", mock.Anything, "policy-1").Return(existingPolicy(), nil)
+				mockPolicies.On("GetPolicyByID", mock.Anything, policyTestID).Return(existingPolicy(), nil)
 				mockCaller.On("RequirePermission", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 				mockGroups.On("GetGroupByID", mock.Anything, "group-1").
 					Return(&models.Group{Metadata: models.ResourceMetadata{ID: "group-1"}, FullPath: "root/team"}, nil)
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(context.Background(), mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(policyTestUserCtx(), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
-				mockPolicies.On("UpdatePolicy", mock.Anything, mock.Anything).Return(&models.Policy{
-					Metadata: models.ResourceMetadata{ID: "policy-1"},
-				}, nil)
+				mockPolicies.On("UpdatePolicy", mock.Anything, mock.Anything).Return(policyTestReturnInput)
 			},
-			wantID: "policy-1",
+			wantID:            policyTestID,
+			wantChangedFields: []string{"description"},
+			wantActivity:      true,
 		},
 		{
 			name: "updates the package source",
 			input: &UpdatePolicyInput{
-				ID: "policy-1",
+				ID: policyTestID,
 				OPAData: &models.OPAPolicyData{
 					PackageSource:                  "root/team/other-pkg",
 					Stage:                          models.RunTaskStageNamePostPlan,
@@ -1400,14 +1444,15 @@ func TestUpdatePolicy(t *testing.T) {
 				},
 			},
 			setupMocks:        happyPathMocks,
-			wantID:            "policy-1",
+			wantID:            policyTestID,
 			wantPackageSource: "root/team/other-pkg",
+			wantChangedFields: []string{"package_source"},
 		},
 		{
 			// The stage is mutable, so a supported value replaces the stored one.
 			name: "updates the stage",
 			input: &UpdatePolicyInput{
-				ID: "policy-1",
+				ID: policyTestID,
 				OPAData: &models.OPAPolicyData{
 					PackageSource:                  "root/team/pkg",
 					Stage:                          models.RunTaskStageNamePrePlan,
@@ -1415,16 +1460,17 @@ func TestUpdatePolicy(t *testing.T) {
 					SpeculativeRunEnforcementLevel: models.PolicyEnforcementAdvisory,
 				},
 			},
-			setupMocks: happyPathMocks,
-			wantID:     "policy-1",
-			wantStage:  models.RunTaskStageNamePrePlan,
+			setupMocks:        happyPathMocks,
+			wantID:            policyTestID,
+			wantStage:         models.RunTaskStageNamePrePlan,
+			wantChangedFields: []string{"stage"},
 		},
 		{
 			// The speculative-run enforcement level is mutable; previously the update path dropped it,
 			// so it could never be changed after creation.
 			name: "updates the speculative run enforcement level",
 			input: &UpdatePolicyInput{
-				ID: "policy-1",
+				ID: policyTestID,
 				OPAData: &models.OPAPolicyData{
 					PackageSource:                  "root/team/pkg",
 					Stage:                          models.RunTaskStageNamePostPlan,
@@ -1433,14 +1479,14 @@ func TestUpdatePolicy(t *testing.T) {
 				},
 			},
 			setupMocks:           happyPathMocks,
-			wantID:               "policy-1",
+			wantID:               policyTestID,
 			wantSpeculativeLevel: models.PolicyEnforcementHardMandatory,
 		},
 		{
 			// A partial update that supplies only the description must leave the policy's scope and
 			// approval configuration untouched, not overwrite them with zero values.
 			name:  "partial update preserves scope and approval config",
-			input: &UpdatePolicyInput{ID: "policy-1", Description: ptr.String("updated")},
+			input: &UpdatePolicyInput{ID: policyTestID, Description: ptr.String("updated")},
 			setupMocks: func(mockCaller *auth.MockCaller, mockPolicies *db.MockPolicies, mockGroups *db.MockGroups, mockTransactions *db.MockTransactions) {
 				withApprovers := existingPolicy()
 				withApprovers.OPAData.EnforcementLevel = models.PolicyEnforcementSoftMandatory
@@ -1449,17 +1495,16 @@ func TestUpdatePolicy(t *testing.T) {
 				withApprovers.Scope = []*models.ScopeRule{
 					{Type: models.ScopeRuleTypeWorkspace, Action: models.ScopeRuleActionInclude, Pattern: "root/team/*"},
 				}
-				mockPolicies.On("GetPolicyByID", mock.Anything, "policy-1").Return(withApprovers, nil)
+				mockPolicies.On("GetPolicyByID", mock.Anything, policyTestID).Return(withApprovers, nil)
 				mockCaller.On("RequirePermission", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 				mockGroups.On("GetGroupByID", mock.Anything, "group-1").
 					Return(&models.Group{Metadata: models.ResourceMetadata{ID: "group-1"}, FullPath: "root/team"}, nil)
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(context.Background(), mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(context.Background(), &auth.SystemCaller{}), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
-				mockPolicies.On("UpdatePolicy", mock.Anything, mock.Anything).
-					Return(&models.Policy{Metadata: models.ResourceMetadata{ID: "policy-1"}}, nil)
+				mockPolicies.On("UpdatePolicy", mock.Anything, mock.Anything).Return(policyTestReturnInput)
 			},
-			wantID:                "policy-1",
+			wantID:                policyTestID,
 			wantRequiredApprovals: ptr.Int(2),
 			wantAllowedUserIDs:    []string{"user-1", "user-2"},
 			wantScopeLen:          ptr.Int(1),
@@ -1471,7 +1516,7 @@ func TestUpdatePolicy(t *testing.T) {
 			// level without restating them.
 			name: "resets the approval config when the enforcement level changes",
 			input: &UpdatePolicyInput{
-				ID: "policy-1",
+				ID: policyTestID,
 				OPAData: &models.OPAPolicyData{
 					PackageSource:                  "root/team/pkg",
 					Stage:                          models.RunTaskStageNamePostPlan,
@@ -1480,15 +1525,18 @@ func TestUpdatePolicy(t *testing.T) {
 				},
 			},
 			setupMocks:           happyPathMocksFor(policyWithApprovers),
-			wantID:               "policy-1",
+			wantID:               policyTestID,
 			wantApprovalsCleared: true,
+			wantChangedFields: []string{
+				"required_approvals", "allowed_user_ids", "allowed_service_account_ids", "allowed_team_ids", "enforcement_level",
+			},
 		},
 		{
 			// The reset is keyed on the level actually changing: an update that resends the stored level
 			// while changing something else leaves the approval configuration alone.
 			name: "preserves the approval config when the enforcement level is unchanged",
 			input: &UpdatePolicyInput{
-				ID: "policy-1",
+				ID: policyTestID,
 				OPAData: &models.OPAPolicyData{
 					PackageSource:                  "root/team/other-pkg",
 					Stage:                          models.RunTaskStageNamePostPlan,
@@ -1497,7 +1545,7 @@ func TestUpdatePolicy(t *testing.T) {
 				},
 			},
 			setupMocks:            happyPathMocksFor(policyWithApprovers),
-			wantID:                "policy-1",
+			wantID:                policyTestID,
 			wantPackageSource:     "root/team/other-pkg",
 			wantRequiredApprovals: ptr.Int(2),
 			wantAllowedUserIDs:    []string{"user-1", "user-2"},
@@ -1507,7 +1555,7 @@ func TestUpdatePolicy(t *testing.T) {
 			// the reset only covers the fields left nil.
 			name: "keeps supplied approvals when the enforcement level changes",
 			input: &UpdatePolicyInput{
-				ID: "policy-1",
+				ID: policyTestID,
 				OPAData: &models.OPAPolicyData{
 					PackageSource:                  "root/team/pkg",
 					Stage:                          models.RunTaskStageNamePostPlan,
@@ -1518,7 +1566,7 @@ func TestUpdatePolicy(t *testing.T) {
 				AllowedUserIDs:    &[]string{"user-3"},
 			},
 			setupMocks:            happyPathMocks,
-			wantID:                "policy-1",
+			wantID:                policyTestID,
 			wantRequiredApprovals: ptr.Int(1),
 			wantAllowedUserIDs:    []string{"user-3"},
 		},
@@ -1528,7 +1576,7 @@ func TestUpdatePolicy(t *testing.T) {
 			// real stages are supported.
 			name: "rejects an unsupported stage",
 			input: &UpdatePolicyInput{
-				ID: "policy-1",
+				ID: policyTestID,
 				OPAData: &models.OPAPolicyData{
 					PackageSource:                  "root/team/pkg",
 					Stage:                          models.RunTaskStageName("bogus"),
@@ -1537,7 +1585,7 @@ func TestUpdatePolicy(t *testing.T) {
 				},
 			},
 			setupMocks: func(mockCaller *auth.MockCaller, mockPolicies *db.MockPolicies, mockGroups *db.MockGroups, _ *db.MockTransactions) {
-				mockPolicies.On("GetPolicyByID", mock.Anything, "policy-1").Return(existingPolicy(), nil)
+				mockPolicies.On("GetPolicyByID", mock.Anything, policyTestID).Return(existingPolicy(), nil)
 				mockCaller.On("RequirePermission", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 				mockGroups.On("GetGroupByID", mock.Anything, "group-1").
 					Return(&models.Group{Metadata: models.ResourceMetadata{ID: "group-1"}, FullPath: "root/team"}, nil)
@@ -1549,7 +1597,7 @@ func TestUpdatePolicy(t *testing.T) {
 			// model's own Validate (called after OPAData is applied), not by UpdatePolicyInput.Validate.
 			name: "rejects post_apply with non-advisory enforcement",
 			input: &UpdatePolicyInput{
-				ID: "policy-1",
+				ID: policyTestID,
 				OPAData: &models.OPAPolicyData{
 					PackageSource:                  "root/team/pkg",
 					Stage:                          models.RunTaskStageNamePostApply,
@@ -1558,7 +1606,7 @@ func TestUpdatePolicy(t *testing.T) {
 				},
 			},
 			setupMocks: func(mockCaller *auth.MockCaller, mockPolicies *db.MockPolicies, mockGroups *db.MockGroups, _ *db.MockTransactions) {
-				mockPolicies.On("GetPolicyByID", mock.Anything, "policy-1").Return(existingPolicy(), nil)
+				mockPolicies.On("GetPolicyByID", mock.Anything, policyTestID).Return(existingPolicy(), nil)
 				mockCaller.On("RequirePermission", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 				mockGroups.On("GetGroupByID", mock.Anything, "group-1").
 					Return(&models.Group{Metadata: models.ResourceMetadata{ID: "group-1"}, FullPath: "root/team"}, nil)
@@ -1568,14 +1616,14 @@ func TestUpdatePolicy(t *testing.T) {
 		{
 			name: "rejects opaData without a package source",
 			input: &UpdatePolicyInput{
-				ID: "policy-1",
+				ID: policyTestID,
 				OPAData: &models.OPAPolicyData{
 					EnforcementLevel:               models.PolicyEnforcementAdvisory,
 					SpeculativeRunEnforcementLevel: models.PolicyEnforcementAdvisory,
 				},
 			},
 			setupMocks: func(mockCaller *auth.MockCaller, mockPolicies *db.MockPolicies, mockGroups *db.MockGroups, _ *db.MockTransactions) {
-				mockPolicies.On("GetPolicyByID", mock.Anything, "policy-1").Return(existingPolicy(), nil)
+				mockPolicies.On("GetPolicyByID", mock.Anything, policyTestID).Return(existingPolicy(), nil)
 				mockCaller.On("RequirePermission", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 				mockGroups.On("GetGroupByID", mock.Anything, "group-1").
 					Return(&models.Group{Metadata: models.ResourceMetadata{ID: "group-1"}, FullPath: "root/team"}, nil)
@@ -1584,22 +1632,22 @@ func TestUpdatePolicy(t *testing.T) {
 		},
 		{
 			name:  "returns not found when the policy does not exist",
-			input: &UpdatePolicyInput{ID: "policy-1"},
+			input: &UpdatePolicyInput{ID: policyTestID},
 			setupMocks: func(_ *auth.MockCaller, mockPolicies *db.MockPolicies, _ *db.MockGroups, _ *db.MockTransactions) {
-				mockPolicies.On("GetPolicyByID", mock.Anything, "policy-1").Return(nil, nil)
+				mockPolicies.On("GetPolicyByID", mock.Anything, policyTestID).Return(nil, nil)
 			},
 			expectErrorCode: errors.ENotFound,
 		},
 		{
 			name: "rejects an invalid scope rule",
 			input: &UpdatePolicyInput{
-				ID: "policy-1",
+				ID: policyTestID,
 				Scope: &[]*models.ScopeRule{
 					{Type: models.ScopeRuleTypeWorkspace, Action: models.ScopeRuleActionInclude},
 				},
 			},
 			setupMocks: func(mockCaller *auth.MockCaller, mockPolicies *db.MockPolicies, mockGroups *db.MockGroups, _ *db.MockTransactions) {
-				mockPolicies.On("GetPolicyByID", mock.Anything, "policy-1").Return(existingPolicy(), nil)
+				mockPolicies.On("GetPolicyByID", mock.Anything, policyTestID).Return(existingPolicy(), nil)
 				mockCaller.On("RequirePermission", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 				mockGroups.On("GetGroupByID", mock.Anything, "group-1").
 					Return(&models.Group{Metadata: models.ResourceMetadata{ID: "group-1"}, FullPath: "root/team"}, nil)
@@ -1619,16 +1667,36 @@ func TestUpdatePolicy(t *testing.T) {
 			tt.setupMocks(mockCaller, mockPolicies, mockGroups, mockTransactions)
 
 			dbClient := &db.Client{Policies: mockPolicies, Groups: mockGroups, Transactions: mockTransactions}
+			rec := audittest.Stub(t, dbClient)
 			got, err := newTestPolicyService(dbClient).UpdatePolicy(auth.WithCaller(ctx, mockCaller), tt.input)
 
 			if tt.expectErrorCode != "" {
 				require.Error(t, err)
 				assert.Equal(t, tt.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			assert.Equal(t, tt.wantID, got.Metadata.ID)
+
+			require.Equal(t, []audit.Action{audit.ActionPolicyUpdate}, rec.Actions())
+			if tt.wantChangedFields != nil {
+				var details audit.PolicyUpdateDetails
+				require.NoError(t, json.Unmarshal(rec.Event(audit.ActionPolicyUpdate).Details, &details))
+				assert.Equal(t, tt.wantChangedFields, details.ChangedFields)
+			}
+
+			activityEvents := rec.ActivityEvents()
+			if tt.wantActivity {
+				require.Len(t, activityEvents, 1)
+				assert.Equal(t, models.ActionUpdate, activityEvents[0].Action)
+				assert.Equal(t, models.TargetPolicy, activityEvents[0].TargetType)
+				assert.Equal(t, policyTestID, activityEvents[0].TargetID)
+				assert.Equal(t, "root/team", *activityEvents[0].NamespacePath)
+			} else {
+				assert.Empty(t, activityEvents)
+			}
 
 			// The mock returns a bare policy, so what was actually written is read off the call itself.
 			var updated *models.Policy
@@ -1683,7 +1751,7 @@ func TestDeletePolicy(t *testing.T) {
 	policy := &models.Policy{
 		GroupID:  "group-1",
 		Name:     "my-policy",
-		Metadata: models.ResourceMetadata{ID: "policy-1"},
+		Metadata: models.ResourceMetadata{ID: policyTestID},
 	}
 
 	tests := []struct {
@@ -1697,7 +1765,7 @@ func TestDeletePolicy(t *testing.T) {
 				mockCaller.On("RequirePermission", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 				mockGroups.On("GetGroupByID", mock.Anything, "group-1").
 					Return(&models.Group{Metadata: models.ResourceMetadata{ID: "group-1"}, FullPath: "root/team"}, nil)
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(context.Background(), mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(policyTestUserCtx(), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockPolicies.On("DeletePolicy", mock.Anything, mock.Anything).Return(nil)
@@ -1724,14 +1792,25 @@ func TestDeletePolicy(t *testing.T) {
 			tt.setupMocks(mockCaller, mockGroups, mockPolicies, mockTransactions)
 
 			dbClient := &db.Client{Groups: mockGroups, Policies: mockPolicies, Transactions: mockTransactions}
+			rec := audittest.Stub(t, dbClient)
 			err := newTestPolicyService(dbClient).DeletePolicy(auth.WithCaller(ctx, mockCaller), policy)
 
 			if tt.expectErrorCode != "" {
 				require.Error(t, err)
 				assert.Equal(t, tt.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 			require.NoError(t, err)
+			assert.Equal(t, []audit.Action{audit.ActionPolicyDelete}, rec.Actions())
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionDeleteChildResource, activityEvents[0].Action)
+			assert.Equal(t, models.TargetGroup, activityEvents[0].TargetType)
+			assert.Equal(t, "group-1", activityEvents[0].TargetID)
+			assert.Equal(t, "root/team", *activityEvents[0].NamespacePath)
+			assert.JSONEq(t, `{"name":"my-policy","id":"`+policyTestID+`","type":"POLICY"}`, string(activityEvents[0].Payload))
 		})
 	}
 }

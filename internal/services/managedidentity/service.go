@@ -7,7 +7,7 @@ import (
 
 	"github.com/aws/smithy-go/ptr"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -17,6 +17,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 // GetManagedIdentitiesInput is the input for listing managed identities
@@ -210,11 +211,6 @@ func (s *service) DeleteManagedIdentity(ctx context.Context, input *DeleteManage
 		return err
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested to delete a managed identity.",
-		"groupID", input.ManagedIdentity.GroupID,
-		"managedIdentityID", input.ManagedIdentity.Metadata.ID,
-	)
-
 	if !input.Force {
 		// Verify that managed identity is not assigned to any workspaces
 		workspaces, wErr := s.dbClient.Workspaces.GetWorkspacesForManagedIdentity(ctx, input.ManagedIdentity.Metadata.ID)
@@ -246,21 +242,9 @@ func (s *service) DeleteManagedIdentity(ctx context.Context, input *DeleteManage
 		return errors.Wrap(err, "failed to delete managed identity", errors.WithSpan(span))
 	}
 
-	groupPath := input.ManagedIdentity.GetGroupPath()
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    models.TargetGroup,
-			TargetID:      input.ManagedIdentity.GroupID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				Name: input.ManagedIdentity.Name,
-				ID:   input.ManagedIdentity.Metadata.ID,
-				Type: string(models.TargetManagedIdentity),
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.ManagedIdentityDelete(input.ManagedIdentity, input.Force)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	return s.dbClient.Transactions.CommitTx(txContext)
@@ -373,25 +357,14 @@ func (s *service) AddManagedIdentityToWorkspace(ctx context.Context, managedIden
 		return errors.New("managed identity was moved while adding to workspace", errors.WithErrorCode(errors.EConflict))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &workspace.FullPath,
-			Action:        models.ActionAdd,
-			TargetType:    models.TargetManagedIdentity,
-			TargetID:      identity.Metadata.ID,
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.ManagedIdentityAssign(identity, workspace)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Added a managed identity to a workspace.",
-		"workspaceID", workspace.Metadata.ID,
-		"fullPath", workspace.FullPath,
-		"managedIdentityID", managedIdentityID,
-	)
 	return nil
 }
 
@@ -438,24 +411,14 @@ func (s *service) RemoveManagedIdentityFromWorkspace(ctx context.Context, manage
 		return errors.Wrap(err, "failed to remove managed identity from workspace", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &workspace.FullPath,
-			Action:        models.ActionRemove,
-			TargetType:    models.TargetManagedIdentity,
-			TargetID:      identity.Metadata.ID,
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.ManagedIdentityUnassign(identity, workspace)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Removed a managed identity from workspace.",
-		"workspaceID", workspaceID,
-		"managedIdentityID", managedIdentityID,
-	)
 	return nil
 }
 
@@ -630,24 +593,14 @@ func (s *service) CreateManagedIdentityAlias(ctx context.Context, input *CreateM
 		return nil, err
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetManagedIdentity,
-			TargetID:      createdAlias.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.ManagedIdentityAliasCreate(createdAlias, aliasSourceIdentity)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a managed identity alias.",
-		"groupID", newGroup.Metadata.ID,
-		"aliasID", createdAlias.Metadata.ID,
-	)
 
 	return createdAlias, nil
 }
@@ -682,11 +635,6 @@ func (s *service) DeleteManagedIdentityAlias(ctx context.Context, input *DeleteM
 
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested to delete a managed identity alias.",
-		"groupID", input.ManagedIdentity.GroupID,
-		"aliasID", input.ManagedIdentity.Metadata.ID,
-	)
-
 	if !input.Force {
 		// Verify that managed identity alias is not assigned to any workspaces
 		workspaces, wErr := s.dbClient.Workspaces.GetWorkspacesForManagedIdentity(ctx, input.ManagedIdentity.Metadata.ID)
@@ -718,21 +666,9 @@ func (s *service) DeleteManagedIdentityAlias(ctx context.Context, input *DeleteM
 		return errors.Wrap(err, "failed to delete managed identity", errors.WithSpan(span))
 	}
 
-	groupPath := input.ManagedIdentity.GetGroupPath()
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    models.TargetGroup,
-			TargetID:      input.ManagedIdentity.GroupID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				Name: input.ManagedIdentity.Name,
-				ID:   input.ManagedIdentity.Metadata.ID,
-				Type: string(models.TargetManagedIdentity),
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.ManagedIdentityAliasDelete(input.ManagedIdentity, input.Force)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	return s.dbClient.Transactions.CommitTx(txContext)
@@ -771,11 +707,6 @@ func (s *service) CreateManagedIdentity(ctx context.Context, input *CreateManage
 	if err = managedIdentity.Validate(); err != nil {
 		return nil, err
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Requested to create a new managed identity.",
-		"groupID", input.GroupID,
-		"managedIdentityName", managedIdentity.Name,
-	)
 
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
@@ -822,14 +753,8 @@ func (s *service) CreateManagedIdentity(ctx context.Context, input *CreateManage
 		return nil, err
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetManagedIdentity,
-			TargetID:      managedIdentity.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.ManagedIdentityCreate(managedIdentity)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	// Store access rules
@@ -854,9 +779,14 @@ func (s *service) CreateManagedIdentity(ctx context.Context, input *CreateManage
 				return nil, errors.Wrap(err, "failed to validate managed identity access rule model to create", errors.WithSpan(span))
 			}
 
-			_, err := s.dbClient.ManagedIdentities.CreateManagedIdentityAccessRule(txContext, &ruleToCreate)
+			createdRule, err := s.dbClient.ManagedIdentities.CreateManagedIdentityAccessRule(txContext, &ruleToCreate)
 			if err != nil {
 				return nil, errors.Wrap(err, "failed to create managed identity access rule", errors.WithSpan(span))
+			}
+
+			if err = audit.CreateAuditEvent(txContext, s.dbClient,
+				audit.ManagedIdentityAccessRuleCreate(createdRule, managedIdentity, true)); err != nil {
+				return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 			}
 		}
 	}
@@ -888,19 +818,45 @@ func (s *service) GetManagedIdentitiesByIDs(ctx context.Context, ids []string) (
 		return nil, errors.Wrap(err, "failed to get managed identities", errors.WithSpan(span))
 	}
 
+	// Identities the caller can't view are left out rather than failing the whole request, so one inaccessible
+	// ID in a batch doesn't hide the rest. The caller can usually view every group, so one check covering all of
+	// them is tried first, and each group is checked on its own only if that fails.
 	namespacePaths := []string{}
 	for _, identity := range results.ManagedIdentities {
 		namespacePaths = append(namespacePaths, identity.GetGroupPath())
 	}
 
-	if len(namespacePaths) > 0 {
-		err = caller.RequireAccessToInheritableResource(ctx, types.ManagedIdentityModelType, auth.WithNamespacePaths(namespacePaths))
-		if err != nil {
-			return nil, err
+	if len(namespacePaths) == 0 {
+		return results.ManagedIdentities, nil
+	}
+
+	err = caller.RequireAccessToInheritableResource(ctx, types.ManagedIdentityModelType, auth.WithNamespacePaths(namespacePaths))
+	if err == nil {
+		return results.ManagedIdentities, nil
+	}
+	if code := errors.ErrorCode(err); code != errors.EForbidden && code != errors.ENotFound {
+		return nil, err
+	}
+
+	allowedPaths := map[string]bool{}
+	identities := []models.ManagedIdentity{}
+	for _, identity := range results.ManagedIdentities {
+		groupPath := identity.GetGroupPath()
+		allowed, checked := allowedPaths[groupPath]
+		if !checked {
+			err = caller.RequireAccessToInheritableResource(ctx, types.ManagedIdentityModelType, auth.WithNamespacePaths([]string{groupPath}))
+			if code := errors.ErrorCode(err); err != nil && code != errors.EForbidden && code != errors.ENotFound {
+				return nil, err
+			}
+			allowed = err == nil
+			allowedPaths[groupPath] = allowed
+		}
+		if allowed {
+			identities = append(identities, identity)
 		}
 	}
 
-	return results.ManagedIdentities, nil
+	return identities, nil
 }
 
 func (s *service) UpdateManagedIdentity(ctx context.Context, input *UpdateManagedIdentityInput) (*models.ManagedIdentity, error) {
@@ -933,6 +889,8 @@ func (s *service) UpdateManagedIdentity(ctx context.Context, input *UpdateManage
 		return nil, err
 	}
 
+	previous := *managedIdentity
+
 	if input.Description != nil {
 		managedIdentity.Description = *input.Description
 	}
@@ -947,11 +905,6 @@ func (s *service) UpdateManagedIdentity(ctx context.Context, input *UpdateManage
 			return nil, errors.Wrap(sErr, "failed to set managed identity data", errors.WithErrorCode(errors.EInvalid), errors.WithSpan(span))
 		}
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Updated a managed identity.",
-		"groupID", managedIdentity.GroupID,
-		"managedIdentityID", managedIdentity.Metadata.ID,
-	)
 
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
@@ -970,16 +923,9 @@ func (s *service) UpdateManagedIdentity(ctx context.Context, input *UpdateManage
 		return nil, errors.Wrap(err, "failed to update managed identity", errors.WithSpan(span))
 	}
 
-	groupPath := updatedManagedIdentity.GetGroupPath()
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionUpdate,
-			TargetType:    models.TargetManagedIdentity,
-			TargetID:      updatedManagedIdentity.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.ManagedIdentityUpdate(&previous, updatedManagedIdentity)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
@@ -1048,13 +994,25 @@ func (s *service) GetManagedIdentityAccessRulesByIDs(ctx context.Context,
 		}
 	}
 
-	// Make sure caller has permission to see the affected groups.
-	_, err = s.GetManagedIdentitiesByIDs(ctx, identityIDs)
+	// A rule is viewable only with its identity, so the rules of identities the caller can't view are left out.
+	identities, err := s.GetManagedIdentitiesByIDs(ctx, identityIDs)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get managed identities by IDs", errors.WithSpan(span))
 	}
 
-	return resp.ManagedIdentityAccessRules, nil
+	viewableIdentities := make(map[string]bool, len(identities))
+	for _, identity := range identities {
+		viewableIdentities[identity.Metadata.ID] = true
+	}
+
+	var rules []models.ManagedIdentityAccessRule
+	for _, rule := range resp.ManagedIdentityAccessRules {
+		if viewableIdentities[rule.ManagedIdentityID] {
+			rules = append(rules, rule)
+		}
+	}
+
+	return rules, nil
 }
 
 func (s *service) GetManagedIdentityAccessRuleByID(ctx context.Context, ruleID string) (*models.ManagedIdentityAccessRule, error) {
@@ -1187,28 +1145,15 @@ func (s *service) CreateManagedIdentityAccessRule(ctx context.Context, input *mo
 		return nil, err
 	}
 
-	groupPath := managedIdentity.GetGroupPath()
-
-	// Activity events for creating managed identity access
-	// rules point to the managed identity, not the rule.
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetManagedIdentityAccessRule,
-			TargetID:      rule.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.ManagedIdentityAccessRuleCreate(rule, managedIdentity, false)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Created a managed identity access rule.",
-		"managedIdentityID", rule.ManagedIdentityID,
-		"accessRuleID", rule.Metadata.ID,
-	)
 	return rule, nil
 }
 
@@ -1261,27 +1206,15 @@ func (s *service) UpdateManagedIdentityAccessRule(ctx context.Context, input *mo
 		return nil, errors.Wrap(err, "failed to update managed identity access rule", errors.WithSpan(span))
 	}
 
-	groupPath := managedIdentity.GetGroupPath()
-
-	// Activity events for updating managed identity access rules point to the rule.
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionUpdate,
-			TargetType:    models.TargetManagedIdentityAccessRule,
-			TargetID:      rule.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.ManagedIdentityAccessRuleUpdate(rule, managedIdentity)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Updated a managed identity access rule.",
-		"managedIdentityID", rule.ManagedIdentityID,
-		"accessRuleID", rule.Metadata.ID,
-	)
 	return rule, nil
 }
 
@@ -1326,31 +1259,15 @@ func (s *service) DeleteManagedIdentityAccessRule(ctx context.Context, rule *mod
 		return errors.Wrap(err, "failed to delete managed identity access rule", errors.WithSpan(span))
 	}
 
-	groupPath := managedIdentity.GetGroupPath()
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    models.TargetManagedIdentity,
-			TargetID:      managedIdentity.Metadata.ID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				ID:   rule.Metadata.ID,
-				Name: string(rule.RunStage),
-				Type: string(models.TargetManagedIdentityAccessRule),
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.ManagedIdentityAccessRuleDelete(rule, managedIdentity)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Deleted a managed identity access rule.",
-		"managedIdentityID", rule.ManagedIdentityID,
-		"accessRuleID", rule.Metadata.ID,
-	)
 	return nil
 }
 
@@ -1433,12 +1350,38 @@ func (s *service) CreateCredentials(ctx context.Context, identity *models.Manage
 		return nil, err
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Created credentials for a managed identity.",
-		"groupID", identity.GroupID,
-		"managedIdentityID", identity.Metadata.ID,
-	)
+	// A job's TRN is its workspace path and job ID, so its parent path is the workspace the event is in.
+	jobTRN, err := trn.TypeJob.Parse(job.Metadata.TRN)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to parse job TRN", errors.WithSpan(span))
+	}
 
-	return delegate.CreateCredentials(ctx, identity, job)
+	credentials, err := delegate.CreateCredentials(ctx, identity, job)
+	if err != nil {
+		return nil, err
+	}
+
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for CreateCredentials: %v", txErr)
+		}
+	}()
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.ManagedIdentityCredentialsIssue(identity, job, jobTRN.ParentPath())); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
+
+	return credentials, nil
 }
 
 func (s *service) MoveManagedIdentity(ctx context.Context, input *MoveManagedIdentityInput) (*models.ManagedIdentity, error) {
@@ -1495,11 +1438,6 @@ func (s *service) MoveManagedIdentity(ctx context.Context, input *MoveManagedIde
 		return nil, err
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested to move a managed identity.",
-		"managedIdentityName", managedIdentity.Name,
-		"groupPath", newGroup.FullPath,
-	)
-
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
@@ -1511,7 +1449,14 @@ func (s *service) MoveManagedIdentity(ctx context.Context, input *MoveManagedIde
 		}
 	}()
 
-	oldGroupPath := managedIdentity.GetGroupPath()
+	oldGroupID, oldGroupPath := managedIdentity.GroupID, managedIdentity.GetGroupPath()
+
+	// A move to another root group is also recorded in the group it leaves
+	if utils.RootGroupPath(oldGroupPath) != utils.RootGroupPath(newGroup.FullPath) {
+		if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.ManagedIdentityMoveSource(managedIdentity, newGroup)); err != nil {
+			return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+		}
+	}
 
 	// Record the move in the DB.
 	managedIdentity.GroupID = input.NewGroupID
@@ -1539,17 +1484,9 @@ func (s *service) MoveManagedIdentity(ctx context.Context, input *MoveManagedIde
 		return nil, err
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &newGroup.FullPath,
-			Action:        models.ActionMigrate,
-			TargetType:    models.TargetManagedIdentity,
-			TargetID:      managedIdentity.Metadata.ID,
-			Payload: &models.ActivityEventMoveManagedIdentityPayload{
-				PreviousGroupPath: oldGroupPath,
-			},
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.ManagedIdentityMove(managedIdentity, newGroup, oldGroupID, oldGroupPath)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {

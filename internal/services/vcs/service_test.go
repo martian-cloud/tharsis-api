@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	context "context"
+	"encoding/json"
+	"fmt"
 	"io"
 	http "net/http"
 	"net/url"
@@ -22,6 +24,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/asynctask"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
@@ -38,6 +42,9 @@ import (
 const (
 	// Used for ResourceMetadata.ID by several test resources.
 	resourceUUID = "0e8408de-a2ff-4194-8481-d0bbb0874037"
+
+	// vcsTestProviderUUID is the ID of the VCS provider a test workspace link targets.
+	vcsTestProviderUUID = "0193a1b2-0000-7000-8000-000000000001"
 
 	tharsisURL          = "https://tharsis.domain"
 	vcsOAuthCallbackURL = "https://tharsis.domain/v1/vcs/auth/callback"
@@ -794,7 +801,8 @@ func TestCreateVCSProvider(t *testing.T) {
 			mockProviders.On("DefaultURL").Return(sampleProviderURL)
 			mockProviders.On("BuildOAuthAuthorizationURL", mock.Anything).Return("https://redirect-url", nil)
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+			// A user caller in the transaction, so the audit write also writes the activity event.
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, vcsTestUserCaller()), nil)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 
 			if (test.expectedErrorCode == "") || test.exceedsLimit {
@@ -832,6 +840,7 @@ func TestCreateVCSProvider(t *testing.T) {
 				Transactions:   &mockTransactions,
 				ResourceLimits: mockResourceLimits,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 
@@ -850,11 +859,23 @@ func TestCreateVCSProvider(t *testing.T) {
 			response, err := service.CreateVCSProvider(ctx, test.input)
 			if test.expectedErrorCode != "" {
 				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 			} else if err != nil {
 				t.Fatal(err)
 			} else {
 				assert.NotNil(t, response)
 				assert.Equal(t, test.expectedProvider, response.VCSProvider)
+
+				require.Equal(t, []audit.Action{audit.ActionVCSProviderCreate}, rec.Actions())
+				event := rec.Event(audit.ActionVCSProviderCreate)
+				assert.Equal(t, []audit.Target{{
+					Type:      trn.TypeVCSProvider,
+					ID:        resourceUUID,
+					Name:      test.expectedProvider.Name,
+					GroupPath: "a/resource",
+				}}, event.Targets)
+				assert.JSONEq(t, `{"type":"`+string(test.input.Type)+`","url":"http://example.com:8080/some/instance"}`, string(event.Details))
+				vcsTestAssertActivity(t, rec, models.ActionCreate, models.TargetVCSProvider, resourceUUID, "a/resource")
 			}
 		})
 	}
@@ -907,8 +928,14 @@ func TestUpdateVCSProvider(t *testing.T) {
 			mockTransactions.Test(t)
 
 			mockVCSProviders.On("UpdateProvider", mock.Anything, test.input.Provider).Return(test.input.Provider, nil)
+			if test.input.Provider != nil {
+				previous := *test.input.Provider
+				previous.Description = "the-old-description"
+				mockVCSProviders.On("GetProviderByID", mock.Anything, test.input.Provider.Metadata.ID).Return(&previous, nil)
+			}
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+			// A user caller in the transaction, so the audit write also writes the activity event.
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, vcsTestUserCaller()), nil)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -916,6 +943,7 @@ func TestUpdateVCSProvider(t *testing.T) {
 				VCSProviders: &mockVCSProviders,
 				Transactions: &mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 
@@ -924,11 +952,16 @@ func TestUpdateVCSProvider(t *testing.T) {
 			provider, err := service.UpdateVCSProvider(ctx, test.input)
 			if test.expectedErrorCode != "" {
 				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 			} else if err != nil {
 				t.Fatal(err)
 			} else {
 				assert.NotNil(t, provider)
 				assert.Equal(t, test.input.Provider, provider)
+
+				require.Equal(t, []audit.Action{audit.ActionVCSProviderUpdate}, rec.Actions())
+				assert.JSONEq(t, `{"changed_fields":["description"]}`, string(rec.Event(audit.ActionVCSProviderUpdate).Details))
+				vcsTestAssertActivity(t, rec, models.ActionUpdate, models.TargetVCSProvider, resourceUUID, "a/resource")
 			}
 		})
 	}
@@ -1070,7 +1103,8 @@ func TestDeleteVCSProvider(t *testing.T) {
 
 			mockWorkspaceVCSProviderLinks.On("GetLinksByProviderID", mock.Anything, resourceUUID).Return(test.links, nil)
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+			// A user caller in the transaction, so the audit write also writes the activity event.
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, vcsTestUserCaller()), nil)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -1079,6 +1113,7 @@ func TestDeleteVCSProvider(t *testing.T) {
 				WorkspaceVCSProviderLinks: &mockWorkspaceVCSProviderLinks,
 				Transactions:              &mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			providerMap := map[models.VCSProviderType]Provider{
 				models.GitLabProviderType: &mockProviders,
@@ -1096,8 +1131,19 @@ func TestDeleteVCSProvider(t *testing.T) {
 			err := service.DeleteVCSProvider(ctx, test.input)
 			if test.expectedErrorCode != "" {
 				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 			} else if err != nil {
 				t.Fatal(err)
+			} else {
+				require.Equal(t, []audit.Action{audit.ActionVCSProviderDelete}, rec.Actions())
+				expectDetails := `{}`
+				if test.input.Force {
+					expectDetails = `{"force":true}`
+				}
+				assert.JSONEq(t, expectDetails, string(rec.Event(audit.ActionVCSProviderDelete).Details))
+
+				activityEvents := vcsTestAssertActivity(t, rec, models.ActionDeleteChildResource, models.TargetGroup, "group-id", groupPath)
+				assert.JSONEq(t, `{"name":"some-provider","id":"`+resourceUUID+`","type":"VCS_PROVIDER"}`, string(activityEvents[0].Payload))
 			}
 		})
 	}
@@ -1324,15 +1370,17 @@ func TestCreateWorkspaceVCSProviderLink(t *testing.T) {
 	}
 
 	testCases := []struct {
-		input              *CreateWorkspaceVCSProviderLinkInput
-		getProjectInput    *types.GetProjectInput
-		createWebhookInput *types.CreateWebhookInput
-		createdLink        *models.WorkspaceVCSProviderLink
-		updatedLink        *models.WorkspaceVCSProviderLink
-		expectedResponse   *CreateWorkspaceVCSProviderLinkResponse
-		existingProvider   *models.VCSProvider
-		name               string
-		expectedErrorCode  errors.CodeType
+		input               *CreateWorkspaceVCSProviderLinkInput
+		getProjectInput     *types.GetProjectInput
+		createWebhookInput  *types.CreateWebhookInput
+		createdLink         *models.WorkspaceVCSProviderLink
+		existingLink        *models.WorkspaceVCSProviderLink
+		createLinkErr       error
+		expectWebhookDelete bool
+		expectedResponse    *CreateWorkspaceVCSProviderLinkResponse
+		existingProvider    *models.VCSProvider
+		name                string
+		expectedErrorCode   errors.CodeType
 	}{
 		{
 			name: "positive: AutoCreateWebhooks is true; expect Tharsis configures webhook, no url in response",
@@ -1357,7 +1405,7 @@ func TestCreateWorkspaceVCSProviderLink(t *testing.T) {
 			},
 			existingProvider: &models.VCSProvider{
 				Metadata: models.ResourceMetadata{
-					ID:  "provider-id",
+					ID:  vcsTestProviderUUID,
 					TRN: trn.TypeVCSEvent.Build("full/path/to/provider"),
 				},
 				URL:                sampleProviderURL,
@@ -1368,21 +1416,8 @@ func TestCreateWorkspaceVCSProviderLink(t *testing.T) {
 				Type:               models.GitHubProviderType,
 				AutoCreateWebhooks: true, // Tharsis configures the Git provider.
 			},
+			// The webhook is created first, so the link is created with its ID.
 			createdLink: &models.WorkspaceVCSProviderLink{
-				Metadata: models.ResourceMetadata{
-					ID: resourceUUID,
-				},
-				WorkspaceID:     sampleWorkspace.Metadata.ID,
-				ProviderID:      "provider-id",
-				RepositoryPath:  "owner/repository",
-				Branch:          "main",
-				CreatedBy:       models.Actor{Subject: "some@some-email"},
-				TokenHash:       new("some-token-hash"),
-				ModuleDirectory: ptr.String("hidden/../path"), // Should be cleaned.
-				GlobPatterns:    []string{"/**/directory/*"},
-				// Other fields should remain unchanged.
-			},
-			updatedLink: &models.WorkspaceVCSProviderLink{
 				Metadata: models.ResourceMetadata{
 					ID: resourceUUID,
 				},
@@ -1418,6 +1453,115 @@ func TestCreateWorkspaceVCSProviderLink(t *testing.T) {
 			},
 		},
 		{
+			name: "negative: workspace already linked; expect conflict before any webhook is created",
+			input: &CreateWorkspaceVCSProviderLinkInput{
+				Workspace:       sampleWorkspace,
+				ProviderID:      "provider-id",
+				RepositoryPath:  "owner/repository",
+				Branch:          ptr.String("main"),
+				ModuleDirectory: ptr.String("hidden/../path"),
+				GlobPatterns:    []string{"/**/directory/*"},
+				WebhookDisabled: true, // Tharsis should still configure the webhook.
+			},
+			getProjectInput: &types.GetProjectInput{
+				ProviderURL:    sampleProviderURL,
+				AccessToken:    "an-access-token",
+				RepositoryPath: "owner/repository",
+			},
+			createWebhookInput: &types.CreateWebhookInput{
+				ProviderURL:    sampleProviderURL,
+				AccessToken:    "an-access-token",
+				RepositoryPath: "owner/repository",
+			},
+			existingProvider: &models.VCSProvider{
+				Metadata: models.ResourceMetadata{
+					ID:  vcsTestProviderUUID,
+					TRN: trn.TypeVCSEvent.Build("full/path/to/provider"),
+				},
+				URL:                sampleProviderURL,
+				OAuthClientID:      "a-sample-client-id",
+				OAuthClientSecret:  "a-sample-client-secret",
+				OAuthState:         ptr.String(sampleOAuthState.String()),
+				OAuthAccessToken:   &sampleOAuthAccessToken,
+				Type:               models.GitHubProviderType,
+				AutoCreateWebhooks: true, // Tharsis configures the Git provider.
+			},
+			// The webhook is created first, so the link is created with its ID.
+			createdLink: &models.WorkspaceVCSProviderLink{
+				Metadata: models.ResourceMetadata{
+					ID: resourceUUID,
+				},
+				WorkspaceID:     sampleWorkspace.Metadata.ID,
+				ProviderID:      "provider-id",
+				RepositoryPath:  "owner/repository",
+				Branch:          "main",
+				CreatedBy:       models.Actor{Subject: "some@some-email"},
+				WebhookID:       "webhook-id", // Only present if Tharsis configures Git provider.
+				TokenHash:       new("some-token-hash"),
+				ModuleDirectory: ptr.String("path"), // Should be cleaned.
+				GlobPatterns:    []string{"/**/directory/*"},
+				WebhookDisabled: true,
+				// Other fields should remain unchanged.
+			},
+			existingLink:      &models.WorkspaceVCSProviderLink{Metadata: models.ResourceMetadata{ID: "existing-link"}},
+			expectedErrorCode: errors.EConflict,
+		},
+		{
+			name: "negative: link create fails after the webhook is created; expect the webhook deleted",
+			input: &CreateWorkspaceVCSProviderLinkInput{
+				Workspace:       sampleWorkspace,
+				ProviderID:      "provider-id",
+				RepositoryPath:  "owner/repository",
+				Branch:          ptr.String("main"),
+				ModuleDirectory: ptr.String("hidden/../path"),
+				GlobPatterns:    []string{"/**/directory/*"},
+				WebhookDisabled: true, // Tharsis should still configure the webhook.
+			},
+			getProjectInput: &types.GetProjectInput{
+				ProviderURL:    sampleProviderURL,
+				AccessToken:    "an-access-token",
+				RepositoryPath: "owner/repository",
+			},
+			createWebhookInput: &types.CreateWebhookInput{
+				ProviderURL:    sampleProviderURL,
+				AccessToken:    "an-access-token",
+				RepositoryPath: "owner/repository",
+			},
+			existingProvider: &models.VCSProvider{
+				Metadata: models.ResourceMetadata{
+					ID:  vcsTestProviderUUID,
+					TRN: trn.TypeVCSEvent.Build("full/path/to/provider"),
+				},
+				URL:                sampleProviderURL,
+				OAuthClientID:      "a-sample-client-id",
+				OAuthClientSecret:  "a-sample-client-secret",
+				OAuthState:         ptr.String(sampleOAuthState.String()),
+				OAuthAccessToken:   &sampleOAuthAccessToken,
+				Type:               models.GitHubProviderType,
+				AutoCreateWebhooks: true, // Tharsis configures the Git provider.
+			},
+			// The webhook is created first, so the link is created with its ID.
+			createdLink: &models.WorkspaceVCSProviderLink{
+				Metadata: models.ResourceMetadata{
+					ID: resourceUUID,
+				},
+				WorkspaceID:     sampleWorkspace.Metadata.ID,
+				ProviderID:      "provider-id",
+				RepositoryPath:  "owner/repository",
+				Branch:          "main",
+				CreatedBy:       models.Actor{Subject: "some@some-email"},
+				WebhookID:       "webhook-id", // Only present if Tharsis configures Git provider.
+				TokenHash:       new("some-token-hash"),
+				ModuleDirectory: ptr.String("path"), // Should be cleaned.
+				GlobPatterns:    []string{"/**/directory/*"},
+				WebhookDisabled: true,
+				// Other fields should remain unchanged.
+			},
+			createLinkErr:       errors.New("workspace is already linked with a vcs provider", errors.WithErrorCode(errors.EConflict)),
+			expectWebhookDelete: true,
+			expectedErrorCode:   errors.EConflict,
+		},
+		{
 			name: "positive: valid link, no branch, AutoCreateWebhooks is false; expect webhook url in response",
 			input: &CreateWorkspaceVCSProviderLinkInput{
 				Workspace:       sampleWorkspace,
@@ -1435,7 +1579,7 @@ func TestCreateWorkspaceVCSProviderLink(t *testing.T) {
 			},
 			existingProvider: &models.VCSProvider{
 				Metadata: models.ResourceMetadata{
-					ID:  "provider-id",
+					ID:  vcsTestProviderUUID,
 					TRN: trn.TypeVCSEvent.Build("full/path/to/provider"),
 				},
 				URL:                sampleProviderURL,
@@ -1569,6 +1713,8 @@ func TestCreateWorkspaceVCSProviderLink(t *testing.T) {
 			mockCaller.On("GetActor").Return(mockCallerActor().WithSubject("testsubject"))
 			mockCaller.On("RequirePermission", mock.Anything, models.CreateRunPermission, mock.Anything).Return(nil)
 			ctx := auth.WithCaller(context.Background(), &mockCaller)
+			// The audit write can't record a mock caller, so the transaction carries a user caller.
+			txCtx := auth.WithCaller(ctx, vcsTestUserCaller())
 
 			createAccessTokenInput := &types.CreateAccessTokenInput{
 				ProviderURL:  test.existingProvider.URL,
@@ -1579,7 +1725,7 @@ func TestCreateWorkspaceVCSProviderLink(t *testing.T) {
 
 			createAccessTokenPayload := &types.AccessTokenPayload{AccessToken: "an-access-token"}
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+			mockTransactions.On("BeginTx", mock.Anything).Return(txCtx, nil)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -1595,16 +1741,19 @@ func TestCreateWorkspaceVCSProviderLink(t *testing.T) {
 
 			mockVCSProviders.On("GetProviderByID", mock.Anything, "provider-id").Return(test.existingProvider, nil)
 
+			mockProviders.On("DeleteWebhook", mock.Anything, mock.Anything).Return(nil)
+
+			mockWorkspaceVCSProviderLinks.On("GetLinkByWorkspaceID", mock.Anything, sampleWorkspace.Metadata.ID).Return(test.existingLink, nil)
 			mockWorkspaceVCSProviderLinks.On("CreateLink", mock.Anything, mock.MatchedBy(func(link *models.WorkspaceVCSProviderLink) bool {
 				return link.TokenNonce == nil && link.TokenHash != nil
-			})).Return(test.createdLink, nil)
-			mockWorkspaceVCSProviderLinks.On("UpdateLink", mock.Anything, test.createdLink).Return(test.updatedLink, nil)
+			})).Return(test.createdLink, test.createLinkErr)
 
 			dbClient := &db.Client{
 				VCSProviders:              &mockVCSProviders,
 				WorkspaceVCSProviderLinks: &mockWorkspaceVCSProviderLinks,
 				Transactions:              &mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			providerMap := map[models.VCSProviderType]Provider{
 				models.GitLabProviderType: &mockProviders,
@@ -1620,8 +1769,22 @@ func TestCreateWorkspaceVCSProviderLink(t *testing.T) {
 			service := newService(logger, dbClient, nil, providerMap, nil, nil, nil, stateGeneratorFunc, tharsisURL, 0)
 
 			response, err := service.CreateWorkspaceVCSProviderLink(ctx, test.input)
+			if test.expectWebhookDelete {
+				mockProviders.AssertCalled(t, "DeleteWebhook", mock.Anything, &types.DeleteWebhookInput{
+					ProviderURL:    sampleProviderURL,
+					AccessToken:    "an-access-token",
+					RepositoryPath: "owner/repository",
+					WebhookID:      sampleWebhookPayload.WebhookID,
+				})
+			} else {
+				mockProviders.AssertNotCalled(t, "DeleteWebhook", mock.Anything, mock.Anything)
+			}
 			if test.expectedErrorCode != "" {
 				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
+				if test.existingLink != nil {
+					mockProviders.AssertNotCalled(t, "CreateWebhook", mock.Anything, mock.Anything)
+				}
 			} else if err != nil {
 				t.Fatal(err)
 			} else {
@@ -1641,6 +1804,22 @@ func TestCreateWorkspaceVCSProviderLink(t *testing.T) {
 				}
 
 				assert.Equal(t, test.expectedResponse, response)
+
+				require.Equal(t, []audit.Action{audit.ActionWorkspaceVCSProviderLinkCreate}, rec.Actions())
+				event := rec.Event(audit.ActionWorkspaceVCSProviderLinkCreate)
+				assert.Equal(t, sampleWorkspace.FullPath, event.NamespacePathSnapshot)
+				assert.Equal(t, []audit.Target{
+					{Type: trn.TypeWorkspaceVCSProviderLink, ID: resourceUUID},
+					{Type: trn.TypeVCSProvider, ID: vcsTestProviderUUID, GroupPath: "full/path/to"},
+				}, event.Targets)
+				var details audit.VCSLinkDetails
+				require.NoError(t, json.Unmarshal(event.Details, &details))
+				assert.Equal(t, response.Link.WebhookDisabled, details.WebhookDisabled)
+				assert.Equal(t, response.Link.RepositoryPath, details.RepositoryPath)
+				assert.Equal(t, response.Link.Branch, details.Branch)
+				assert.Equal(t, response.Link.GlobPatterns, details.GlobPatterns)
+				// Linking writes no activity event.
+				assert.Empty(t, rec.ActivityEvents())
 			}
 		})
 	}
@@ -1655,6 +1834,8 @@ func TestUpdateWorkspaceVCSProviderLink(t *testing.T) {
 		expectedLink      *models.WorkspaceVCSProviderLink
 		expectedModuleDir *string
 		expectedErrorCode errors.CodeType
+		// expectedChangedFields are the fields the audit event names.
+		expectedChangedFields string
 	}{
 		{
 			name:   "positive: module directory is cleaned before update; expect no errors",
@@ -1670,8 +1851,24 @@ func TestUpdateWorkspaceVCSProviderLink(t *testing.T) {
 					ModuleDirectory: ptr.String("./modules/../modules/network/"),
 				},
 			},
-			expectedLink:      &models.WorkspaceVCSProviderLink{},
-			expectedModuleDir: ptr.String("modules/network"),
+			existingLink: &models.WorkspaceVCSProviderLink{
+				Metadata: models.ResourceMetadata{
+					ID:  resourceUUID,
+					TRN: trn.TypeWorkspaceVCSProviderLink.Build("full/path/to/workspace", "link-gid"),
+				},
+				RepositoryPath: "owner/repository",
+				Branch:         "main",
+			},
+			expectedLink: &models.WorkspaceVCSProviderLink{
+				Metadata: models.ResourceMetadata{
+					ID: resourceUUID,
+				},
+				RepositoryPath:  "owner/repository",
+				Branch:          "main",
+				ModuleDirectory: ptr.String("modules/network"),
+			},
+			expectedModuleDir:     ptr.String("modules/network"),
+			expectedChangedFields: `["module_directory"]`,
 		},
 		{
 			name:   "positive: valid update input; expect no errors",
@@ -1688,7 +1885,8 @@ func TestUpdateWorkspaceVCSProviderLink(t *testing.T) {
 			},
 			existingLink: &models.WorkspaceVCSProviderLink{
 				Metadata: models.ResourceMetadata{
-					ID: resourceUUID,
+					ID:  resourceUUID,
+					TRN: trn.TypeWorkspaceVCSProviderLink.Build("full/path/to/workspace", "link-gid"),
 				},
 				TokenHash:      new("hash"),
 				RepositoryPath: "owner/repository",
@@ -1702,6 +1900,7 @@ func TestUpdateWorkspaceVCSProviderLink(t *testing.T) {
 				RepositoryPath: "owner/repository",
 				Branch:         "main",
 			},
+			expectedChangedFields: `["branch"]`,
 		},
 		{
 			name:   "negative: invalid glob pattern; expect error EInvalid",
@@ -1730,14 +1929,25 @@ func TestUpdateWorkspaceVCSProviderLink(t *testing.T) {
 			ctx := auth.WithCaller(context.Background(), test.caller)
 
 			mockWorkspaceVCSProviderLinks := db.MockWorkspaceVCSProviderLinks{}
+			mockTransactions := db.MockTransactions{}
 
 			mockWorkspaceVCSProviderLinks.Test(t)
+			mockTransactions.Test(t)
 
 			mockWorkspaceVCSProviderLinks.On("UpdateLink", mock.Anything, test.input.Link).Return(test.expectedLink, nil)
+			if test.existingLink != nil {
+				mockWorkspaceVCSProviderLinks.On("GetLinkByID", mock.Anything, test.existingLink.Metadata.ID).Return(test.existingLink, nil)
+			}
+
+			mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
 			dbClient := &db.Client{
 				WorkspaceVCSProviderLinks: &mockWorkspaceVCSProviderLinks,
+				Transactions:              &mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := newService(logger, dbClient, nil, nil, nil, nil, nil, nil, "", 0)
@@ -1745,10 +1955,17 @@ func TestUpdateWorkspaceVCSProviderLink(t *testing.T) {
 			link, err := service.UpdateWorkspaceVCSProviderLink(ctx, test.input)
 			if test.expectedErrorCode != "" {
 				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 			} else if err != nil {
 				t.Fatal(err)
 			} else {
 				assert.Equal(t, test.expectedLink, link)
+
+				require.Equal(t, []audit.Action{audit.ActionWorkspaceVCSProviderLinkUpdate}, rec.Actions())
+				event := rec.Event(audit.ActionWorkspaceVCSProviderLinkUpdate)
+				assert.Equal(t, "full/path/to/workspace", event.NamespacePathSnapshot)
+				assert.JSONEq(t, fmt.Sprintf(`{"changed_fields":%s,"repository_path":%q,"branch":%q}`,
+					test.expectedChangedFields, link.RepositoryPath, link.Branch), string(event.Details))
 			}
 
 			if test.expectedModuleDir != nil {
@@ -1767,6 +1984,7 @@ func TestDeleteWorkspaceVCSProviderLink(t *testing.T) {
 		name               string
 		input              *DeleteWorkspaceVCSProviderLinkInput
 		deleteWebhookInput *types.DeleteWebhookInput
+		deleteWebhookErr   error
 		existingProvider   *models.VCSProvider
 		expectedErrorCode  errors.CodeType
 	}{
@@ -1776,7 +1994,8 @@ func TestDeleteWorkspaceVCSProviderLink(t *testing.T) {
 			input: &DeleteWorkspaceVCSProviderLinkInput{
 				Link: &models.WorkspaceVCSProviderLink{
 					Metadata: models.ResourceMetadata{
-						ID: resourceUUID,
+						ID:  resourceUUID,
+						TRN: trn.TypeWorkspaceVCSProviderLink.Build("full/path/to/workspace", "link-gid"),
 					},
 					ProviderID:  "provider-id",
 					WorkspaceID: "workspace-id",
@@ -1793,7 +2012,8 @@ func TestDeleteWorkspaceVCSProviderLink(t *testing.T) {
 			input: &DeleteWorkspaceVCSProviderLinkInput{
 				Link: &models.WorkspaceVCSProviderLink{
 					Metadata: models.ResourceMetadata{
-						ID: resourceUUID,
+						ID:  resourceUUID,
+						TRN: trn.TypeWorkspaceVCSProviderLink.Build("full/path/to/workspace", "link-gid"),
 					},
 					ProviderID:     "provider-id",
 					WorkspaceID:    "workspace-id",
@@ -1808,6 +2028,73 @@ func TestDeleteWorkspaceVCSProviderLink(t *testing.T) {
 				RepositoryPath: "owner/repository",
 				WebhookID:      "webhook-id",
 			},
+			existingProvider: &models.VCSProvider{
+				URL:                sampleProviderURL,
+				OAuthClientID:      "a-sample-client-id",
+				OAuthClientSecret:  "a-sample-client-secret",
+				OAuthState:         ptr.String(sampleOAuthState.String()),
+				OAuthAccessToken:   &sampleOAuthAccessToken,
+				Type:               models.GitHubProviderType,
+				AutoCreateWebhooks: true, // Automatically configured provider.
+			},
+		},
+		{
+			name:   "negative: the webhook fails to delete without force; expect the link kept",
+			caller: &auth.SystemCaller{},
+			input: &DeleteWorkspaceVCSProviderLinkInput{
+				Link: &models.WorkspaceVCSProviderLink{
+					Metadata: models.ResourceMetadata{
+						ID:  resourceUUID,
+						TRN: trn.TypeWorkspaceVCSProviderLink.Build("full/path/to/workspace", "link-gid"),
+					},
+					ProviderID:     "provider-id",
+					WorkspaceID:    "workspace-id",
+					RepositoryPath: "owner/repository",
+					WebhookID:      "webhook-id",
+				},
+				Force: false,
+			},
+			deleteWebhookInput: &types.DeleteWebhookInput{
+				ProviderURL:    sampleProviderURL,
+				AccessToken:    "an-access-token",
+				RepositoryPath: "owner/repository",
+				WebhookID:      "webhook-id",
+			},
+			deleteWebhookErr: errors.New("provider unavailable"),
+			existingProvider: &models.VCSProvider{
+				URL:                sampleProviderURL,
+				OAuthClientID:      "a-sample-client-id",
+				OAuthClientSecret:  "a-sample-client-secret",
+				OAuthState:         ptr.String(sampleOAuthState.String()),
+				OAuthAccessToken:   &sampleOAuthAccessToken,
+				Type:               models.GitHubProviderType,
+				AutoCreateWebhooks: true, // Automatically configured provider.
+			},
+			expectedErrorCode: errors.EInternal,
+		},
+		{
+			name:   "positive: the webhook fails to delete with force; expect the link deleted",
+			caller: &auth.SystemCaller{},
+			input: &DeleteWorkspaceVCSProviderLinkInput{
+				Link: &models.WorkspaceVCSProviderLink{
+					Metadata: models.ResourceMetadata{
+						ID:  resourceUUID,
+						TRN: trn.TypeWorkspaceVCSProviderLink.Build("full/path/to/workspace", "link-gid"),
+					},
+					ProviderID:     "provider-id",
+					WorkspaceID:    "workspace-id",
+					RepositoryPath: "owner/repository",
+					WebhookID:      "webhook-id",
+				},
+				Force: true,
+			},
+			deleteWebhookInput: &types.DeleteWebhookInput{
+				ProviderURL:    sampleProviderURL,
+				AccessToken:    "an-access-token",
+				RepositoryPath: "owner/repository",
+				WebhookID:      "webhook-id",
+			},
+			deleteWebhookErr: errors.New("provider unavailable"),
 			existingProvider: &models.VCSProvider{
 				URL:                sampleProviderURL,
 				OAuthClientID:      "a-sample-client-id",
@@ -1848,17 +2135,25 @@ func TestDeleteWorkspaceVCSProviderLink(t *testing.T) {
 			createAccessTokenPayload := &types.AccessTokenPayload{AccessToken: "an-access-token"}
 
 			mockProviders.On("CreateAccessToken", mock.Anything, createAccessTokenInput).Return(createAccessTokenPayload, nil)
-			mockProviders.On("DeleteWebhook", mock.Anything, test.deleteWebhookInput).Return(nil)
+			mockProviders.On("DeleteWebhook", mock.Anything, test.deleteWebhookInput).Return(test.deleteWebhookErr)
 
 			mockVCSProviders.On("GetProviderByID", mock.Anything, test.input.Link.ProviderID).Return(test.existingProvider, nil)
 			mockVCSProviders.On("UpdateProvider", mock.Anything, test.existingProvider).Return(&models.VCSProvider{}, nil)
 
 			mockWorkspaceVCSProviderLinks.On("DeleteLink", mock.Anything, test.input.Link).Return(nil)
 
+			mockTransactions := db.MockTransactions{}
+			mockTransactions.Test(t)
+			mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+
 			dbClient := &db.Client{
 				VCSProviders:              &mockVCSProviders,
 				WorkspaceVCSProviderLinks: &mockWorkspaceVCSProviderLinks,
+				Transactions:              &mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			providerMap := map[models.VCSProviderType]Provider{
 				models.GitLabProviderType: &mockProviders,
@@ -1875,10 +2170,19 @@ func TestDeleteWorkspaceVCSProviderLink(t *testing.T) {
 			err := service.DeleteWorkspaceVCSProviderLink(ctx, test.input)
 			if test.expectedErrorCode != "" {
 				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 			} else if err != nil {
 				t.Fatal(err)
 			} else {
-				assert.Nil(t, err)
+				require.Equal(t, []audit.Action{audit.ActionWorkspaceVCSProviderLinkDelete}, rec.Actions())
+				event := rec.Event(audit.ActionWorkspaceVCSProviderLinkDelete)
+				assert.Equal(t, "full/path/to/workspace", event.NamespacePathSnapshot)
+				assert.Equal(t, []audit.Target{{Type: trn.TypeWorkspaceVCSProviderLink, ID: resourceUUID}}, event.Targets)
+				expectDetails := `{}`
+				if test.input.Force {
+					expectDetails = `{"force":true}`
+				}
+				assert.JSONEq(t, expectDetails, string(event.Details))
 			}
 		})
 	}
@@ -2418,6 +2722,11 @@ func TestResetVCSProviderOAuthToken(t *testing.T) {
 			},
 			expectedResponse: &ResetVCSProviderOAuthTokenResponse{
 				VCSProvider: &models.VCSProvider{
+					Metadata: models.ResourceMetadata{
+						ID:  resourceUUID,
+						TRN: trn.TypeVCSProvider.Build(groupPath + "/some-provider"),
+					},
+					Name:       "some-provider",
 					Type:       models.GitHubProviderType,
 					URL:        sampleProviderURL,
 					OAuthState: ptr.String("a-new-state"),
@@ -2454,9 +2763,17 @@ func TestResetVCSProviderOAuthToken(t *testing.T) {
 				models.GitHubProviderType: &mockProviders,
 			}
 
+			mockTransactions := db.MockTransactions{}
+			mockTransactions.Test(t)
+			mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+
 			dbClient := &db.Client{
 				VCSProviders: &mockVCSProviders,
+				Transactions: &mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			oAuthStateGenerator := func() (uuid.UUID, error) {
 				return sampleOAuthState, nil
@@ -2468,10 +2785,18 @@ func TestResetVCSProviderOAuthToken(t *testing.T) {
 			response, err := service.ResetVCSProviderOAuthToken(ctx, test.input)
 			if test.expectedErrorCode != "" {
 				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 			} else if err != nil {
 				t.Fatal(err)
 			} else {
 				assert.Equal(t, test.expectedResponse, response)
+
+				require.Equal(t, []audit.Action{audit.ActionVCSProviderOAuthTokenReset}, rec.Actions())
+				event := rec.Event(audit.ActionVCSProviderOAuthTokenReset)
+				assert.Equal(t, []audit.Target{{
+					Type: trn.TypeVCSProvider, ID: resourceUUID, Name: "some-provider", GroupPath: groupPath,
+				}}, event.Targets)
+				assert.JSONEq(t, `{}`, string(event.Details))
 			}
 		})
 	}
@@ -2628,6 +2953,12 @@ func TestProcessOAuth(t *testing.T) {
 		},
 	}
 
+	// The provider as stored, which the audit event names.
+	updatedProvider := &models.VCSProvider{
+		Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000c1", TRN: trn.TypeVCSProvider.Build("acme/gitlab")},
+		Name:     "gitlab",
+	}
+
 	for _, test := range testCases {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := auth.WithCaller(context.Background(), test.caller)
@@ -2655,11 +2986,18 @@ func TestProcessOAuth(t *testing.T) {
 			mockProviders.On("TestConnection", mock.Anything, testConnectionInput).Return(nil)
 
 			mockVCSProviders.On("GetProviderByOAuthState", mock.Anything, test.input.State).Return(test.existingProvider, nil)
-			mockVCSProviders.On("UpdateProvider", mock.Anything, test.toUpdateInput).Return(&models.VCSProvider{}, nil)
+			mockVCSProviders.On("UpdateProvider", mock.Anything, test.toUpdateInput).Return(updatedProvider, nil)
+
+			mockTransactions := db.NewMockTransactions(t)
+			mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil).Maybe()
+			mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
+			mockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
 
 			dbClient := &db.Client{
 				VCSProviders: &mockVCSProviders,
+				Transactions: mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			providerMap := map[models.VCSProviderType]Provider{
 				models.GitLabProviderType: &mockProviders,
@@ -2672,9 +3010,19 @@ func TestProcessOAuth(t *testing.T) {
 			err := service.ProcessOAuth(ctx, test.input)
 			if test.expectedErrorCode != "" {
 				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
-			} else if err != nil {
-				t.Fatal(err)
+				assert.Empty(t, rec.Actions())
+				return
 			}
+
+			require.NoError(t, err)
+			require.Equal(t, []audit.Action{audit.ActionVCSProviderOAuthAuthorize}, rec.Actions())
+			assert.Equal(t, []audit.Target{{
+				Type:      trn.TypeVCSProvider,
+				ID:        updatedProvider.Metadata.ID,
+				Name:      "gitlab",
+				GroupPath: "acme",
+			}}, rec.Event(audit.ActionVCSProviderOAuthAuthorize).Targets)
+			assert.Empty(t, rec.ActivityEvents())
 		})
 	}
 }
@@ -3365,7 +3713,10 @@ func TestResetWorkspaceVCSProviderLinkWebhookToken(t *testing.T) {
 
 	newLink := func() *models.WorkspaceVCSProviderLink {
 		return &models.WorkspaceVCSProviderLink{
-			Metadata:       models.ResourceMetadata{ID: resourceUUID},
+			Metadata: models.ResourceMetadata{
+				ID:  resourceUUID,
+				TRN: trn.TypeWorkspaceVCSProviderLink.Build("full/path/to/workspace", "link-gid"),
+			},
 			WorkspaceID:    "workspace-id",
 			ProviderID:     "provider-id",
 			RepositoryPath: "owner/repository",
@@ -3383,6 +3734,11 @@ func TestResetWorkspaceVCSProviderLinkWebhookToken(t *testing.T) {
 			OAuthAccessToken:   &sampleOAuthAccessToken,
 			AutoCreateWebhooks: autoCreateWebhooks,
 		}
+	}
+
+	// The update returns the link it was given so the audit event sees exactly what the reset changed.
+	updatedLink := func(_ context.Context, link *models.WorkspaceVCSProviderLink) *models.WorkspaceVCSProviderLink {
+		return link
 	}
 
 	isTokenLink := func(link *models.WorkspaceVCSProviderLink, webhookID string) bool {
@@ -3476,49 +3832,45 @@ func TestResetWorkspaceVCSProviderLinkWebhookToken(t *testing.T) {
 			setup: func(m *mocks) {
 				allowed(m)
 				m.providers.On("GetProviderByID", mock.Anything, "provider-id").Return(newProvider(models.GitHubProviderType, true), nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(t.Context(), nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(t.Context(), vcsTestUserCaller()), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 				m.links.On("UpdateLink", mock.Anything, mock.MatchedBy(func(link *models.WorkspaceVCSProviderLink) bool {
 					return isTokenLink(link, "old-webhook-id")
-				})).Return(&models.WorkspaceVCSProviderLink{Metadata: models.ResourceMetadata{ID: resourceUUID}}, nil)
+				})).Return(updatedLink, nil)
 				m.provider.On("UpdateWebhook", mock.Anything, updateWebhookMatcher).Return(nil)
 			},
 			expectNoWebhookDetails: true,
 		},
 		{
-			name:       "webhook update failure rolls back without committing",
+			// The webhook is updated before the transaction, so a failure leaves the link unchanged.
+			name:       "webhook update failure doesn't update the link",
 			withCaller: true,
 			setup: func(m *mocks) {
 				allowed(m)
 				m.providers.On("GetProviderByID", mock.Anything, "provider-id").Return(newProvider(models.GitHubProviderType, true), nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(t.Context(), nil)
-				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
-				m.links.On("UpdateLink", mock.Anything, mock.Anything).Return(&models.WorkspaceVCSProviderLink{Metadata: models.ResourceMetadata{ID: resourceUUID}}, nil)
 				m.provider.On("UpdateWebhook", mock.Anything, updateWebhookMatcher).Return(errWebhook)
 			},
 			expectErrorCode: errors.EInternal,
 		},
 		{
-			name:       "webhook deleted at the provider returns not found and rolls back",
+			name:       "webhook deleted at the provider returns not found without updating the link",
 			withCaller: true,
 			setup: func(m *mocks) {
 				allowed(m)
 				m.providers.On("GetProviderByID", mock.Anything, "provider-id").Return(newProvider(models.GitHubProviderType, true), nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(t.Context(), nil)
-				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
-				m.links.On("UpdateLink", mock.Anything, mock.Anything).Return(&models.WorkspaceVCSProviderLink{Metadata: models.ResourceMetadata{ID: resourceUUID}}, nil)
 				m.provider.On("UpdateWebhook", mock.Anything, updateWebhookMatcher).Return(errors.New("gone", errors.WithErrorCode(errors.ENotFound)))
 			},
 			expectErrorCode: errors.ENotFound,
 		},
 		{
-			name:       "link update failure does not touch the webhook",
+			name:       "link update failure after the webhook update returns an error",
 			withCaller: true,
 			setup: func(m *mocks) {
 				allowed(m)
 				m.providers.On("GetProviderByID", mock.Anything, "provider-id").Return(newProvider(models.GitHubProviderType, true), nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(t.Context(), nil)
+				m.provider.On("UpdateWebhook", mock.Anything, updateWebhookMatcher).Return(nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(t.Context(), vcsTestUserCaller()), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.links.On("UpdateLink", mock.Anything, mock.Anything).Return(nil, errors.New("db error"))
 			},
@@ -3530,10 +3882,10 @@ func TestResetWorkspaceVCSProviderLinkWebhookToken(t *testing.T) {
 			setup: func(m *mocks) {
 				allowed(m)
 				m.providers.On("GetProviderByID", mock.Anything, "provider-id").Return(newProvider(models.GitHubProviderType, true), nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(t.Context(), nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(t.Context(), vcsTestUserCaller()), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(errors.New("commit failed"))
-				m.links.On("UpdateLink", mock.Anything, mock.Anything).Return(&models.WorkspaceVCSProviderLink{Metadata: models.ResourceMetadata{ID: resourceUUID}}, nil)
+				m.links.On("UpdateLink", mock.Anything, mock.Anything).Return(updatedLink, nil)
 				m.provider.On("UpdateWebhook", mock.Anything, updateWebhookMatcher).Return(nil)
 			},
 			expectErrorCode: errors.EInternal,
@@ -3544,12 +3896,12 @@ func TestResetWorkspaceVCSProviderLinkWebhookToken(t *testing.T) {
 			setup: func(m *mocks) {
 				allowed(m)
 				m.providers.On("GetProviderByID", mock.Anything, "provider-id").Return(newProvider(models.GitHubProviderType, false), nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(t.Context(), nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(t.Context(), vcsTestUserCaller()), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 				m.links.On("UpdateLink", mock.Anything, mock.MatchedBy(func(link *models.WorkspaceVCSProviderLink) bool {
 					return isTokenLink(link, "old-webhook-id")
-				})).Return(&models.WorkspaceVCSProviderLink{Metadata: models.ResourceMetadata{ID: resourceUUID}}, nil)
+				})).Return(updatedLink, nil)
 			},
 			expectWebhookURL: "token=tsv_",
 		},
@@ -3559,10 +3911,10 @@ func TestResetWorkspaceVCSProviderLinkWebhookToken(t *testing.T) {
 			setup: func(m *mocks) {
 				allowed(m)
 				m.providers.On("GetProviderByID", mock.Anything, "provider-id").Return(newProvider(models.GitLabProviderType, false), nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(t.Context(), nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(t.Context(), vcsTestUserCaller()), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
-				m.links.On("UpdateLink", mock.Anything, mock.Anything).Return(&models.WorkspaceVCSProviderLink{Metadata: models.ResourceMetadata{ID: resourceUUID}}, nil)
+				m.links.On("UpdateLink", mock.Anything, mock.Anything).Return(updatedLink, nil)
 			},
 			expectGitLabToken: true,
 		},
@@ -3579,10 +3931,13 @@ func TestResetWorkspaceVCSProviderLinkWebhookToken(t *testing.T) {
 			}
 			test.setup(m)
 
+			dbClient := &db.Client{VCSProviders: m.providers, WorkspaceVCSProviderLinks: m.links, Transactions: m.transactions}
+			rec := audittest.Stub(t, dbClient)
+
 			testLogger, _ := logger.NewForTest()
 			service := newService(
 				testLogger,
-				&db.Client{VCSProviders: m.providers, WorkspaceVCSProviderLinks: m.links, Transactions: m.transactions},
+				dbClient,
 				nil,
 				map[models.VCSProviderType]Provider{models.GitHubProviderType: m.provider, models.GitLabProviderType: m.provider},
 				nil, nil, nil, nil, "https://tharsis.domain", 0,
@@ -3601,6 +3956,10 @@ func TestResetWorkspaceVCSProviderLinkWebhookToken(t *testing.T) {
 
 			require.NoError(t, err)
 			require.NotNil(t, response.Link)
+
+			assert.Equal(t, []audit.Action{audit.ActionWorkspaceVCSProviderLinkUpdate}, rec.Actions())
+			assert.JSONEq(t, fmt.Sprintf(`{"changed_fields":["webhook_token"],"repository_path":%q,"branch":%q}`,
+				response.Link.RepositoryPath, response.Link.Branch), string(rec.Event(audit.ActionWorkspaceVCSProviderLinkUpdate).Details))
 
 			if test.expectNoWebhookDetails {
 				assert.Nil(t, response.WebhookURL)
@@ -3793,4 +4152,32 @@ func TestBuildRunAnnotations(t *testing.T) {
 			assert.Nil(t, (&models.Run{Annotations: annotations}).Validate())
 		})
 	}
+}
+
+// vcsTestUserCaller returns a concrete user caller, which the audit write records and writes activity events for.
+func vcsTestUserCaller() *auth.UserCaller {
+	return auth.NewUserCaller(&models.User{
+		Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000ff"},
+		Username: "user1",
+	}, nil, nil, nil, nil)
+}
+
+// vcsTestAssertActivity asserts that one activity event was written, with these fields, and returns it.
+func vcsTestAssertActivity(
+	t *testing.T,
+	rec *audittest.Recorder,
+	action models.ActivityEventAction,
+	targetType models.ActivityEventTargetType,
+	targetID string,
+	namespacePath string,
+) []*models.ActivityEvent {
+	t.Helper()
+
+	activityEvents := rec.ActivityEvents()
+	require.Len(t, activityEvents, 1)
+	assert.Equal(t, action, activityEvents[0].Action)
+	assert.Equal(t, targetType, activityEvents[0].TargetType)
+	assert.Equal(t, targetID, activityEvents[0].TargetID)
+	assert.Equal(t, &namespacePath, activityEvents[0].NamespacePath)
+	return activityEvents
 }

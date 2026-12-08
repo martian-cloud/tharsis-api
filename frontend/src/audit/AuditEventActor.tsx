@@ -2,8 +2,10 @@ import { RobotOutline as RobotIcon } from 'mdi-material-ui';
 import { Avatar, Box, Tooltip } from '@mui/material';
 import graphql from 'babel-plugin-relay/macro';
 import { useFragment } from 'react-relay/hooks';
-import { ActorAvatar, ActorDescription, describeActor } from '../common/ActorDisplay';
+import { ActorAvatar, ActorDescription, describeActor, trnPath } from '../common/ActorDisplay';
+import { SettingsIcon as SystemIcon } from '../common/Icons';
 import Link from '../routes/Link';
+import { shortID } from './AuditEventField';
 import { AuditEventActorFragment_actor$key } from './__generated__/AuditEventActorFragment_actor.graphql';
 
 interface Props {
@@ -16,6 +18,9 @@ interface Props {
     // recordedEmail is a user actor's email as recorded with the event, once a system admin in admin mode has
     // decrypted it. It names a user who no longer exists.
     recordedEmail?: string | null
+    // eventNamespacePaths are the event's namespace paths, as recorded and as it is now, which are shown beside the
+    // actor. A job in that workspace is then named by its ID alone.
+    eventNamespacePaths?: readonly (string | null | undefined)[]
 }
 
 export interface AuditEventActorDescription {
@@ -29,7 +34,11 @@ export interface AuditEventActorDescription {
 // batched loaders and described by its current identity. A service account, VCS provider or job that no longer
 // exists or can't be viewed is described by the TRN recorded with the event, without a link; events written
 // before TRNs were recorded, and other actors, are described by their type and global ID.
-export function useAuditEventActorDescription(fragmentRef: AuditEventActorFragment_actor$key, recordedEmail?: string | null): AuditEventActorDescription {
+export function useAuditEventActorDescription(
+    fragmentRef: AuditEventActorFragment_actor$key,
+    recordedEmail?: string | null,
+    eventNamespacePaths?: readonly (string | null | undefined)[],
+): AuditEventActorDescription {
     const data = useFragment<AuditEventActorFragment_actor$key>(graphql`
         fragment AuditEventActorFragment_actor on Actor {
             type
@@ -73,31 +82,41 @@ export function useAuditEventActorDescription(fragmentRef: AuditEventActorFragme
     // A deleted user is named by the email recorded with the event, when the caller can read it, and any other
     // principal by its recorded TRN. Neither links anywhere, since the principal can't be shown.
     let recorded: ActorDescription | null = null;
-    if (!resolved && data.type === 'USER' && recordedEmail) {
-        recorded = { text: `${recordedEmail} (deleted)`, avatar: 'gravatar', email: recordedEmail };
+    if (!resolved && data.type === 'USER') {
+        recorded = { text: recordedEmail ? `${recordedEmail} (deleted)` : 'Deleted user', avatar: 'deletedUser' };
     } else if (!resolved && data.trnSnapshot) {
         recorded = describeActor({ type: data.type, trn: data.trnSnapshot });
     }
 
-    const description: ActorDescription = (resolved
+    let description: ActorDescription = (resolved
         ? describeActor({ type: data.type, id: data.principalId, trn, userEmail: data.user?.email })
         : recorded) ?? { text: `${data.type.toLowerCase().replace(/_/g, ' ')}${data.principalId ? ` ${data.principalId}` : ''}`, avatar: 'unknown' };
+
+    // A job's TRN path is its workspace path followed by its ID.
+    const jobTRN = data.type === 'JOB' ? (resolved ? trn : data.trnSnapshot) : null;
+    if (jobTRN && eventNamespacePaths) {
+        const segments = trnPath(jobTRN).split('/');
+        if (eventNamespacePaths.includes(segments.slice(0, -1).join('/'))) {
+            description = { ...description, text: `Job ${shortID(segments[segments.length - 1])}` };
+        }
+    }
 
     return { description, resolved, type: data.type };
 }
 
 // AuditEventActor renders an audit event's actor, as useAuditEventActorDescription describes it.
-function AuditEventActor({ fragmentRef, size = 18, variant, recordedEmail }: Props) {
-    const { description, resolved, type } = useAuditEventActorDescription(fragmentRef, recordedEmail);
+function AuditEventActor({ fragmentRef, size = 18, variant, recordedEmail, eventNamespacePaths }: Props) {
+    const { description, resolved, type } = useAuditEventActorDescription(fragmentRef, recordedEmail, eventNamespacePaths);
 
-    // Every actor that isn't a person, from a service account to the system, has the same robot avatar, so people
-    // stand out in the audit trail; the name says which kind of actor it is. The robot has no background, so a
-    // person's avatar is drawn smaller to match it, and both take the same space so names line up.
+    // Every machine actor, from a service account to a job, has the same robot avatar, so people stand out in the
+    // audit trail; the name says which kind of actor it is. The system, which acts on its own, has a gear. Neither
+    // has a background, so a person's avatar is drawn smaller to match, and all take the same space so names line up.
     const avatarSize = Math.round(size * 0.8);
+    const MachineIcon = type === 'SYSTEM' ? SystemIcon : RobotIcon;
     const avatar = type === 'USER'
         ? <ActorAvatar description={description} size={avatarSize} />
         : <Avatar variant="rounded" sx={{ width: avatarSize, height: avatarSize, bgcolor: 'transparent', color: 'text.secondary' }}>
-            <RobotIcon sx={{ fontSize: avatarSize }} />
+            <MachineIcon sx={{ fontSize: avatarSize }} />
         </Avatar>;
 
     if (variant === 'avatar') {

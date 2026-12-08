@@ -78,9 +78,10 @@ type jwtKeyManager struct {
 	keyDecommissioningPeriod time.Duration
 	providerPluginType       string
 	lifecycle                *keyLifecycle
+	recordStatusChange       KeyStatusChangeRecorder
 }
 
-// NewJWTKeyManager initializes the JWTKeyManager type
+// NewJWTKeyManager initializes the JWTKeyManager type. recordStatusChange records every key status change.
 func NewJWTKeyManager(
 	ctx context.Context,
 	logger logger.Logger,
@@ -89,8 +90,9 @@ func NewJWTKeyManager(
 	eventManager *events.EventManager,
 	cfg *config.Config,
 	emailEnqueuer email.Enqueuer,
+	recordStatusChange KeyStatusChangeRecorder,
 ) (JWTKeyManager, error) {
-	return newJWTKeyManager(ctx, logger, provider, dbClient, eventManager, cfg, emailEnqueuer, true)
+	return newJWTKeyManager(ctx, logger, provider, dbClient, eventManager, cfg, emailEnqueuer, recordStatusChange, true)
 }
 
 func newJWTKeyManager(
@@ -101,6 +103,7 @@ func newJWTKeyManager(
 	eventManager *events.EventManager,
 	cfg *config.Config,
 	emailEnqueuer email.Enqueuer,
+	recordStatusChange KeyStatusChangeRecorder,
 	startBackgroundTasks bool,
 ) (JWTKeyManager, error) {
 	jwtKeyManager := &jwtKeyManager{
@@ -114,6 +117,7 @@ func newJWTKeyManager(
 		keyRotationPeriod:        time.Duration(cfg.JWTSigningKeyRotationPeriodDays) * 24 * time.Hour,
 		keyDecommissioningPeriod: time.Duration(cfg.JWTSigningKeyDecommissionPeriodDays) * 24 * time.Hour,
 		providerPluginType:       cfg.SigningKeyProviderPluginType,
+		recordStatusChange:       recordStatusChange,
 	}
 	jwtKeyManager.lifecycle = jwtKeyManager.newLifecycle()
 
@@ -252,6 +256,7 @@ func (s *jwtKeyManager) newLifecycle() *keyLifecycle {
 		create:             s.createJWSKey,
 		onDecommissioning:  s.sendKeyDecommissionAlert,
 		onTick:             s.resyncKeySet,
+		recordStatusChange: s.recordStatusChange,
 		description:        "signing key",
 		usage:              models.AsymSigningKeyUsageJWS,
 		pluginType:         s.providerPluginType,

@@ -2,47 +2,62 @@ import CheckIcon from '@mui/icons-material/Check';
 import ClearIcon from '@mui/icons-material/Clear';
 import CloseIcon from '@mui/icons-material/Close';
 import SearchIcon from '@mui/icons-material/Search';
-import { Box, ButtonBase, IconButton, InputBase, Paper, Tooltip, Typography } from '@mui/material';
+import { Box, ButtonBase, IconButton, InputBase, Paper, SxProps, Theme, Tooltip, Typography } from '@mui/material';
 import graphql from 'babel-plugin-relay/macro';
-import { KeyboardEvent, useContext, useEffect, useId, useMemo, useReducer, useRef, useState } from 'react';
+import { Fragment, KeyboardEvent, MouseEvent, ReactNode, useEffect, useId, useMemo, useReducer, useRef, useState } from 'react';
 import { useRelayEnvironment } from 'react-relay/hooks';
 import { fetchQuery, Subscription } from 'relay-runtime';
 import { AuditEventFilterState } from './AuditEventFilters';
 import { parseAuditEventQuery } from './auditEventQuery';
+import { canHideCommonEvents, commonEventsHidden, setCommonEventsHidden } from './commonEvents';
 import { INITIAL_SEARCH_BAR_STATE, searchBarReducer } from './auditEventSearchBarState';
 import {
-    availableFields, chipText, fieldByKey, matchingActions, matchingOptions, SearchContext, SearchField, SearchOption,
+    applyTerm, availableFields, chipText, fieldByKey, isExcluded, matchingActions, matchingOptions, operatorText, SearchContext,
+    SearchField, SearchOption, setExcluded,
 } from './auditEventSearchFields';
-import { useAuditEventActions } from './useAuditEventActions';
-import { UserContext } from '../../UserContext';
 import { AuditEventSearchBarActorsQuery } from './__generated__/AuditEventSearchBarActorsQuery.graphql';
+import { AuditEventSearchBarNamespacesQuery } from './__generated__/AuditEventSearchBarNamespacesQuery.graphql';
+
+const HIDE_COMMON_LABEL = 'Hide common events';
+
+// sectionOf is the heading an item is listed under: quick filters have their own, at the top, and the rest go under
+// the list's heading.
+const sectionOf = (item: Item, heading: string) => item.kind === 'hideCommon' ? 'Quick filters' : heading;
 
 // The number of actions offered while typing before a field is chosen.
 const ACTIONS_SUGGESTED = 5;
-// How long the actor search waits after typing stops.
-const ACTOR_SEARCH_DELAY_MS = 300;
+// How long the actor and namespace searches wait after typing stops.
+const SEARCH_DELAY_MS = 300;
 
 interface Props {
     value: AuditEventFilterState
     onChange: (value: AuditEventFilterState) => void
     // actorGroupPath is the group whose service accounts the actor search finds; null searches users only.
     actorGroupPath: string | null
-    // descendantsLabel, when set, offers to leave out the namespace's descendants.
-    descendantsLabel?: string
+    // context is what the bar offers: the fields, and the values of its list fields.
+    context: SearchContext
+    // linkErrors say why filters in the URL weren't used. They show unless typed text has errors of its own.
+    linkErrors: string[]
 }
 
-// Item is one row of the suggestions: a field to filter by, a value of the field being set, the text as typed
-// for a free-form field, every action matching the text, or one action to filter by straight away.
+// Item is one row of the suggestions: a field to filter by, a quick filter, an operator or a value of the field being
+// set, the text as typed for a free-form field, every action matching the text, or one action to filter by straight
+// away. Text typed with a leading - offers the fields and actions to exclude.
 type Item =
-    | { kind: 'field', field: SearchField }
+    | { kind: 'field', field: SearchField, excluded: boolean }
+    // The quick filter hides common events; it is checked while they're hidden, and toggles them.
+    | { kind: 'hideCommon', checked: boolean }
+    | { kind: 'operator', field: SearchField, excluded: boolean, checked: boolean }
     | { kind: 'value', field: SearchField, option: SearchOption, checked: boolean }
     | { kind: 'freeForm', field: SearchField, text: string }
-    | { kind: 'allActions', text: string, options: SearchOption[] }
-    | { kind: 'action', option: SearchOption };
+    | { kind: 'allActions', text: string, options: SearchOption[], excluded: boolean }
+    | { kind: 'action', option: SearchOption, excluded: boolean };
 
 const itemKey = (item: Item) => {
     switch (item.kind) {
         case 'field': return `field:${item.field.key}`;
+        case 'hideCommon': return 'hideCommon';
+        case 'operator': return `operator:${item.excluded}`;
         case 'value': return `value:${item.option.value}`;
         case 'freeForm': return 'freeForm';
         case 'allActions': return 'allActions';
@@ -52,10 +67,13 @@ const itemKey = (item: Item) => {
 
 const itemLabel = (item: Item) => {
     switch (item.kind) {
-        case 'field': return item.field.title;
+        case 'field': return item.excluded ? `${item.field.title} is not` : item.field.title;
+        case 'hideCommon': return HIDE_COMMON_LABEL;
+        case 'operator': return operatorText(item.excluded, false);
         case 'freeForm': return `Use “${item.text}”`;
-        case 'allActions': return `All actions matching “${item.text}”`;
-        default: return item.option.label;
+        case 'allActions': return `${item.excluded ? 'Exclude all' : 'All'} actions matching “${item.text}”`;
+        case 'action': return item.excluded ? `Exclude ${item.option.label}` : item.option.label;
+        case 'value': return item.option.label;
     }
 };
 
@@ -113,7 +131,7 @@ function useActorSearch(text: string | null, groupPath: string | null) {
                     },
                     error: () => setResult({ search, options: [] }),
                 });
-        }, ACTOR_SEARCH_DELAY_MS);
+        }, SEARCH_DELAY_MS);
 
         // Unsubscribing aborts a search the text has moved on from.
         return () => {
@@ -127,8 +145,56 @@ function useActorSearch(text: string | null, groupPath: string | null) {
     return { options: current ? result.options : [], loading: !!search && !current };
 }
 
+// useNamespaceSearch searches groups and workspaces whose paths match text, once typing stops. Empty text lists the
+// first ones, so the field offers some as soon as it's chosen; null text searches nothing.
+function useNamespaceSearch(text: string | null) {
+    const environment = useRelayEnvironment();
+    const [result, setResult] = useState<{ search: string | null, options: SearchOption[] }>({ search: null, options: [] });
+    const search = text === null ? null : text.trim();
+
+    useEffect(() => {
+        if (search === null) {
+            return;
+        }
+
+        let subscription: Subscription | undefined;
+        const timer = setTimeout(() => {
+            subscription = fetchQuery<AuditEventSearchBarNamespacesQuery>(environment, graphql`
+                query AuditEventSearchBarNamespacesQuery($search: String!) {
+                    namespaces(first: 50, search: $search, sort: FULL_PATH_ASC) {
+                        edges {
+                            node {
+                                __typename
+                                id
+                                fullPath
+                            }
+                        }
+                    }
+                }
+            `, { search }, { fetchPolicy: 'network-only' })
+                .subscribe({
+                    next: response => setResult({
+                        search,
+                        options: response.namespaces.edges?.flatMap(edge => edge?.node
+                            ? [{ value: edge.node.fullPath, label: edge.node.fullPath, description: edge.node.__typename === 'Workspace' ? 'workspace' : 'group' }]
+                            : []) ?? [],
+                    }),
+                    error: () => setResult({ search, options: [] }),
+                });
+        }, SEARCH_DELAY_MS);
+
+        return () => {
+            clearTimeout(timer);
+            subscription?.unsubscribe();
+        };
+    }, [search, environment]);
+
+    const current = result.search === search;
+    return { options: current ? result.options : [], loading: search !== null && !current };
+}
+
 // emptyMessage says why there are no suggestions, and what to type instead.
-function emptyMessage(pending: SearchField | null, text: string, actorSearchLoading: boolean): string {
+function emptyMessage(pending: SearchField | null, text: string, searchLoading: boolean): string {
     const typed = text.trim();
     if (!pending) {
         return typed.includes(':') ? 'Press Enter to apply' : 'No fields or actions match';
@@ -138,7 +204,9 @@ function emptyMessage(pending: SearchField | null, text: string, actorSearchLoad
             if (!typed) {
                 return 'Type to search users and service accounts, or paste a global ID or TRN';
             }
-            return pending.noMatchReason?.(typed) ?? (actorSearchLoading ? 'Searching…' : 'No users or service accounts match');
+            return pending.noMatchReason?.(typed) ?? (searchLoading ? 'Searching…' : 'No users or service accounts match');
+        case 'namespaceSearch':
+            return searchLoading ? 'Searching…' : 'No groups or workspaces match';
         case 'freeForm':
             return (typed && pending.validate?.(typed)) || `Type ${pending.freeFormHint} and press Enter`;
         default:
@@ -146,60 +214,92 @@ function emptyMessage(pending: SearchField | null, text: string, actorSearchLoad
     }
 }
 
-function Chip({ field, selected, active, onEdit, onRemove }: {
+type ChipPart = 'field' | 'operator' | 'values';
+
+// Segment is one part of a chip, a button when it can be clicked to edit that part.
+function Segment({ label, onClick, sx, children }: {
+    label?: string
+    onClick?: (event: MouseEvent<HTMLElement>) => void
+    sx?: SxProps<Theme>
+    children: ReactNode
+}) {
+    const styles: SxProps<Theme> = [
+        { display: 'inline-flex', alignItems: 'center', px: 1, py: 0.5, minWidth: 0, fontSize: 'inherit', whiteSpace: 'nowrap' },
+        ...(Array.isArray(sx) ? sx : [sx]),
+    ];
+    return onClick
+        ? <ButtonBase onClick={onClick} aria-label={label} sx={styles}>{children}</ButtonBase>
+        : <Box component="span" sx={styles}>{children}</Box>;
+}
+
+// Chip shows a field's filter as separate segments: its field, its operator and its values, each of which can be
+// clicked to edit it. Without values it is the field being set, with its operator once chosen.
+function Chip({ field, selected, excluded, showOperator = true, active, onEdit, onRemove }: {
     field: SearchField
     selected: SearchOption[]
+    excluded: boolean
+    showOperator?: boolean
     active: boolean
-    onEdit: () => void
-    onRemove: () => void
+    onEdit?: (part: ChipPart) => void
+    onRemove?: () => void
 }) {
-    const text = chipText(field, selected);
+    const text = chipText(field, selected, excluded);
+    const edit = (part: ChipPart) => onEdit && ((event: MouseEvent<HTMLElement>) => {
+        event.stopPropagation();
+        onEdit(part);
+    });
     return (
         <Box
             component="span"
             sx={{
                 display: 'inline-flex',
-                alignItems: 'center',
+                alignItems: 'stretch',
                 maxWidth: '100%',
+                gap: '1px',
                 borderRadius: 1,
-                border: 1,
-                borderColor: active ? 'primary.main' : 'divider',
-                bgcolor: 'action.hover',
+                overflow: 'hidden',
                 fontSize: 13,
+                outline: theme => active ? `1px solid ${theme.palette.primary.main}` : 'none',
             }}
         >
-            <ButtonBase
-                onClick={event => {
-                    event.stopPropagation();
-                    onEdit();
-                }}
-                aria-label={`Edit filter ${text.title} ${text.operator} ${text.values}`}
-                sx={{ px: 1, py: 0.25, gap: 0.5, minWidth: 0, borderRadius: 1, fontSize: 'inherit', justifyContent: 'flex-start' }}
+            <Segment label={`Edit filter ${text.title}`} onClick={edit('field')} sx={{ bgcolor: 'action.selected', fontWeight: 500 }}>
+                {text.title}
+            </Segment>
+            {showOperator && <Segment
+                label={field.excludable ? `Change operator ${text.operator}` : `Edit filter ${text.title}`}
+                onClick={edit(field.excludable ? 'operator' : 'values')}
+                // "is not" reads stronger, so a chip that leaves events out stands apart.
+                sx={{ bgcolor: 'action.selected', color: excluded ? 'text.primary' : 'text.secondary', fontWeight: excluded ? 600 : 400 }}
             >
-                <Box component="span" sx={{ fontWeight: 500 }}>{text.title}</Box>
-                <Box component="span" color="text.secondary">{text.operator}</Box>
-                <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'primary.light' }}>{text.values}</Box>
-            </ButtonBase>
-            <IconButton
-                size="small"
-                aria-label={`Remove filter ${text.title}`}
-                onClick={event => {
-                    // Removing a filter from a closed bar shouldn't open it.
-                    event.stopPropagation();
-                    onRemove();
-                }}
-                sx={{ p: 0.25, mr: 0.25 }}
-            >
-                <CloseIcon sx={{ fontSize: 14 }} />
-            </IconButton>
+                {text.operator}
+            </Segment>}
+            {selected.length > 0 && <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', minWidth: 0, bgcolor: 'action.hover' }}>
+                <Segment label={`Edit values ${text.values}`} onClick={edit('values')} sx={{ pr: 0.5, color: 'primary.light' }}>
+                    <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{text.values}</Box>
+                </Segment>
+                {onRemove && <IconButton
+                    size="small"
+                    aria-label={`Remove filter ${text.title}`}
+                    onClick={event => {
+                        // Removing a filter from a closed bar shouldn't open it.
+                        event.stopPropagation();
+                        onRemove();
+                    }}
+                    sx={{ p: 0.25, mr: 0.25 }}
+                >
+                    <CloseIcon sx={{ fontSize: 14 }} />
+                </IconButton>}
+            </Box>}
         </Box>
     );
 }
 
-function SuggestionList({ items, active, pending, listboxId, optionId, empty, onHover, onActivate }: {
+function SuggestionList({ items, active, pending, heading, multiselect, listboxId, optionId, empty, onHover, onActivate }: {
     items: Item[]
     active: number
     pending: SearchField | null
+    heading: string
+    multiselect: boolean
     listboxId: string
     optionId: (index: number) => string
     empty: string
@@ -211,91 +311,121 @@ function SuggestionList({ items, active, pending, listboxId, optionId, empty, on
             elevation={8}
             sx={{ position: 'absolute', top: '100%', left: 0, right: 0, mt: 0.5, zIndex: theme => theme.zIndex.modal, maxHeight: 340, overflowY: 'auto' }}
         >
-            <Typography variant="overline" color="textSecondary" component="div" sx={{ px: 1.5, pt: 1, lineHeight: 1.5 }}>
-                {pending ? `${pending.title} is${pending.multiple ? ' one of' : ''}` : 'Filter by'}
-            </Typography>
-            <Box component="ul" role="listbox" id={listboxId} aria-multiselectable={pending?.multiple} sx={{ listStyle: 'none', m: 0, p: 0.5 }}>
+            {items.length === 0 && <Typography variant="overline" color="textSecondary" component="div" sx={{ px: 1.5, pt: 1, lineHeight: 1.5 }}>
+                {heading}
+            </Typography>}
+            <Box component="ul" role="listbox" id={listboxId} aria-multiselectable={multiselect} sx={{ listStyle: 'none', m: 0, p: 0.5 }}>
                 {items.map((item, index) => {
                     const description = itemDescription(item);
+                    const section = sectionOf(item, heading);
+                    const startsSection = index === 0 || sectionOf(items[index - 1], heading) !== section;
                     return (
-                        <Box
-                            component="li"
-                            key={itemKey(item)}
-                            id={optionId(index)}
-                            role="option"
-                            aria-selected={item.kind === 'value' ? item.checked : index === active}
-                            onMouseEnter={() => onHover(index)}
-                            onClick={() => onActivate(item)}
-                            sx={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 1,
-                                px: 1,
-                                py: 0.75,
-                                borderRadius: 1,
-                                cursor: 'pointer',
-                                bgcolor: index === active ? 'action.hover' : 'transparent',
-                            }}
-                        >
-                            {item.kind === 'value' && <CheckIcon sx={{ fontSize: 16, visibility: item.checked ? 'visible' : 'hidden', color: 'primary.main' }} />}
-                            <Typography variant="body2" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {itemLabel(item)}
-                            </Typography>
-                            {description && <Typography variant="caption" color="textSecondary" sx={{ ml: 'auto', flexShrink: 0, fontFamily: pending?.key === 'action' ? 'monospace' : undefined }}>{description}</Typography>}
-                        </Box>
+                        <Fragment key={itemKey(item)}>
+                            {startsSection && <Typography
+                                component="li"
+                                role="presentation"
+                                variant="overline"
+                                color="textSecondary"
+                                sx={{ px: 1, pt: index === 0 ? 0.5 : 1, mt: index === 0 ? 0 : 0.5, lineHeight: 1.5, borderTop: index === 0 ? 0 : 1, borderColor: 'divider' }}
+                            >
+                                {section}
+                            </Typography>}
+                            <Box
+                                component="li"
+                                id={optionId(index)}
+                                role="option"
+                                aria-selected={'checked' in item ? item.checked : index === active}
+                                onMouseEnter={() => onHover(index)}
+                                onClick={() => onActivate(item)}
+                                sx={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 1,
+                                    px: 1,
+                                    py: 0.75,
+                                    borderRadius: 1,
+                                    cursor: 'pointer',
+                                    bgcolor: index === active ? 'action.hover' : 'transparent',
+                                }}
+                            >
+                                {/* Values and operators keep a column for the check; the quick filter shows it on the right,
+                                    so its label lines up with the fields below it. */}
+                                {'checked' in item && item.kind !== 'hideCommon' && <CheckIcon sx={{ fontSize: 16, visibility: item.checked ? 'visible' : 'hidden', color: 'primary.main' }} />}
+                                <Typography variant="body2" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {itemLabel(item)}
+                                </Typography>
+                                {description && <Typography variant="caption" color="textSecondary" sx={{ ml: 'auto', flexShrink: 0, fontFamily: pending?.key === 'action' ? 'monospace' : undefined }}>{description}</Typography>}
+                                {item.kind === 'hideCommon' && item.checked && <CheckIcon sx={{ ml: 'auto', fontSize: 16, color: 'primary.main' }} />}
+                            </Box>
+                        </Fragment>
                     );
                 })}
             </Box>
             {items.length === 0 && <Typography variant="body2" color="textSecondary" sx={{ px: 1.5, pb: 1.25 }}>{empty}</Typography>}
             {!pending && <Typography variant="caption" color="textSecondary" component="div" sx={{ px: 1.5, py: 1, borderTop: 1, borderColor: 'divider' }}>
-                Or type key:value terms such as result:denied and press Enter.
+                Or type key:value terms such as result:denied, or -type:job to exclude, and press Enter.
             </Typography>}
-            {pending?.multiple && <Typography variant="caption" color="textSecondary" component="div" sx={{ px: 1.5, py: 1, borderTop: 1, borderColor: 'divider' }}>
+            {multiselect && <Typography variant="caption" color="textSecondary" component="div" sx={{ px: 1.5, py: 1, borderTop: 1, borderColor: 'divider' }}>
                 Choose any number of values. Press Backspace or Escape when done.
             </Typography>}
         </Paper>
     );
 }
 
-// AuditEventSearchBar filters audit events from one input, as tokens: choose a field, then its values, and each
-// field becomes a chip such as "Result is one of failure, denied". Values within a field are ORed and the fields
-// are ANDed. It is the view's only filter control besides the time range and, in the admin feed, the group. Typed
-// key:value text such as "result:denied" is applied on Enter.
-function AuditEventSearchBar({ value, onChange, actorGroupPath, descendantsLabel }: Props) {
-    const catalogActions = useAuditEventActions();
-    const user = useContext(UserContext);
-    // The API lets only system admins in admin mode search by IP.
-    const ipSearch = !!user.admin && !!user.adminModeEnabled;
-    const context: SearchContext = useMemo(() => ({ catalogActions, descendantsLabel, ipSearch }), [catalogActions, descendantsLabel, ipSearch]);
+// AuditEventSearchBar filters audit events from one input, as tokens: choose a field, its operator ("is" or "is
+// not") where it can exclude, then its values, and each field becomes a chip such as "Result is one of failure,
+// denied". Values within a field are ORed and the fields are ANDed. It is the view's only filter control besides the
+// time range. Typed key:value text such as "result:denied" or "-type:job" is applied on Enter.
+function AuditEventSearchBar({ value, onChange, actorGroupPath, context, linkErrors }: Props) {
+    const { catalogActions } = context;
     const fields = useMemo(() => availableFields(context), [context]);
 
     const [state, dispatch] = useReducer(searchBarReducer, INITIAL_SEARCH_BAR_STATE);
-    const { open, pendingKey, text, errors } = state;
+    const { open, pendingKey, choosingOperator, text } = state;
+    const errors = state.errors.length > 0 ? state.errors : linkErrors;
     const inputRef = useRef<HTMLInputElement>(null);
+    // Set by the arrow keys, so only keyboard moves scroll the list; scrolling on hover would move it under the
+    // pointer.
+    const scrollToActive = useRef(false);
     const id = useId();
 
     const pending = pendingKey ? fieldByKey(pendingKey) : null;
     // Text the actor search can't match, such as a UUID, isn't sent to it.
     const actorSearchable = pending?.suggestions === 'actorSearch' && !pending.noMatchReason?.(text.trim());
     const actorSearch = useActorSearch(actorSearchable ? text : null, actorGroupPath);
+    const namespaceSearch = useNamespaceSearch(pending?.suggestions === 'namespaceSearch' ? text : null);
 
     const chips = fields
-        .map(field => ({ field, selected: field.selected(value, context) }))
+        .map(field => ({ field, selected: field.selected(value, context), excluded: isExcluded(value, field) }))
         .filter(chip => chip.selected.length > 0);
+    const pendingChip = chips.find(chip => chip.field.key === pendingKey);
+    // The field being set takes its operator from its chip, or from the bar until it has a value.
+    const pendingExcluded = pendingChip ? pendingChip.excluded : state.pendingExcluded;
 
     const items: Item[] = useMemo(() => {
         const typed = text.trim();
         if (!pending) {
-            const needle = typed.toLowerCase();
+            const excluded = typed.startsWith('-');
+            const search = excluded ? typed.slice(1) : typed;
+            const needle = search.toLowerCase();
             const matchingFields: Item[] = fields
-                .filter(field => field.title.toLowerCase().includes(needle))
-                .map(field => ({ kind: 'field', field }));
+                .filter(field => (field.excludable || !excluded) && field.title.toLowerCase().includes(needle))
+                .map(field => ({ kind: 'field', field, excluded }));
+            // The quick filter is offered while the action filter can take it, or to show the events it hid.
+            const hidden = commonEventsHidden(value, context);
+            const quickFilters: Item[] = !excluded && (hidden || canHideCommonEvents(value, context)) && HIDE_COMMON_LABEL.toLowerCase().includes(needle)
+                ? [{ kind: 'hideCommon', checked: hidden }]
+                : [];
             if (needle.length < 2 || needle.includes(':')) {
-                return matchingFields;
+                return [...quickFilters, ...matchingFields];
             }
             const actions = matchingActions(catalogActions, needle);
-            const allActions: Item[] = actions.length > 1 ? [{ kind: 'allActions', text: typed, options: actions }] : [];
-            return [...matchingFields, ...allActions, ...actions.slice(0, ACTIONS_SUGGESTED).map(option => ({ kind: 'action' as const, option }))];
+            const allActions: Item[] = actions.length > 1 ? [{ kind: 'allActions', text: search, options: actions, excluded }] : [];
+            return [...quickFilters, ...matchingFields, ...allActions, ...actions.slice(0, ACTIONS_SUGGESTED).map(option => ({ kind: 'action' as const, option, excluded }))];
+        }
+
+        if (choosingOperator) {
+            return [false, true].map(excluded => ({ kind: 'operator', field: pending, excluded, checked: excluded === pendingExcluded }));
         }
 
         const selected = pending.selected(value, context).map(option => option.value);
@@ -307,13 +437,22 @@ function AuditEventSearchBar({ value, onChange, actorGroupPath, descendantsLabel
                 return matchingOptions(pending.options?.(context) ?? [], text).map(valueItem);
             case 'actorSearch':
                 return [...typedItems, ...actorSearch.options.map(valueItem)];
+            case 'namespaceSearch':
+                return namespaceSearch.options.map(valueItem);
             default:
                 return typedItems;
         }
-    }, [pending, text, fields, catalogActions, value, context, actorSearch.options]);
+    }, [pending, choosingOperator, pendingExcluded, text, fields, catalogActions, value, context, actorSearch.options, namespaceSearch.options]);
 
     // Search results can arrive after the highlight moved, so it is clamped to what the list now holds.
     const active = Math.max(Math.min(state.highlight, items.length - 1), 0);
+
+    useEffect(() => {
+        if (scrollToActive.current) {
+            scrollToActive.current = false;
+            document.getElementById(`${id}-option-${active}`)?.scrollIntoView({ block: 'nearest' });
+        }
+    }, [active, id]);
 
     const focus = () => inputRef.current?.focus();
 
@@ -322,9 +461,34 @@ function AuditEventSearchBar({ value, onChange, actorGroupPath, descendantsLabel
         focus();
     };
 
-    const startField = (field: SearchField) => {
-        dispatch({ type: 'startField', key: field.key });
+    // startField sets a field: from its operator where it can exclude, unless only its values are being edited.
+    const startField = (field: SearchField, fromValues = false) => {
+        dispatch({ type: 'startField', key: field.key, excluded: isExcluded(value, field), chooseOperator: field.excludable && !fromValues });
         focus();
+    };
+
+    // chooseOperator sets the operator of the field being set, which changes its chip's straight away.
+    const chooseOperator = (excluded: boolean, typed = '') => {
+        if (pending) {
+            onChange(setExcluded(value, pending, excluded, context));
+        }
+        dispatch({ type: 'chooseOperator', excluded, text: typed });
+    };
+
+    // addActions applies actions picked from the suggestions as typed terms are.
+    const addActions = (options: SearchOption[], excluded: boolean) => {
+        const action = fieldByKey('action');
+        const errors: string[] = [];
+        const next = options.reduce((filters, option) => {
+            const applied = applyTerm(filters, action, option, excluded, context);
+            if ('error' in applied) {
+                errors.push(applied.error);
+                return filters;
+            }
+            return applied.filters;
+        }, value);
+        onChange(next);
+        dispatch(errors.length > 0 ? { type: 'submitted', errors } : { type: 'clearText' });
     };
 
     const clearField = (field: SearchField) => {
@@ -341,26 +505,38 @@ function AuditEventSearchBar({ value, onChange, actorGroupPath, descendantsLabel
         focus();
         switch (item.kind) {
             case 'field':
-                dispatch({ type: 'startField', key: item.field.key });
+                if (item.excluded) {
+                    // Typed with a leading -, so the operator is already chosen.
+                    onChange(setExcluded(value, item.field, true, context));
+                    dispatch({ type: 'startField', key: item.field.key, excluded: true, chooseOperator: false });
+                } else {
+                    startField(item.field);
+                }
+                return;
+            case 'operator':
+                chooseOperator(item.excluded);
+                return;
+            case 'hideCommon':
+                onChange(setCommonEventsHidden(value, !item.checked, context));
+                dispatch({ type: 'clearText' });
                 return;
             case 'action':
-                onChange(fieldByKey('action').add(value, item.option));
-                dispatch({ type: 'clearText' });
+                addActions([item.option], item.excluded);
                 return;
-            case 'allActions': {
-                const action = fieldByKey('action');
-                onChange(item.options.reduce((filters, option) => action.add(filters, option), value));
-                dispatch({ type: 'clearText' });
+            case 'allActions':
+                addActions(item.options, item.excluded);
                 return;
-            }
             case 'freeForm':
-                onChange(item.field.add(value, { value: item.text, label: item.text }));
-                dispatch({ type: 'finishField' });
+                // Free-form fields take one value, so the menu closes once it's set.
+                onChange(setExcluded(item.field.add(value, { value: item.text, label: item.text }), item.field, pendingExcluded, context));
+                dispatch({ type: 'close' });
                 return;
-            case 'value':
-                onChange(item.checked && item.field.multiple ? item.field.remove(value, item.option) : item.field.add(value, item.option));
-                // A field with several values stays open for the next; one with a single value is done.
-                dispatch({ type: item.field.multiple ? 'clearText' : 'finishField' });
+            case 'value': {
+                const next = item.checked && item.field.multiple ? item.field.remove(value, item.option) : item.field.add(value, item.option);
+                onChange(setExcluded(next, item.field, pendingExcluded, context));
+                // A field with several values stays open for the next; one with a single value closes the menu.
+                dispatch({ type: item.field.multiple ? 'clearText' : 'close' });
+            }
         }
     };
 
@@ -375,10 +551,12 @@ function AuditEventSearchBar({ value, onChange, actorGroupPath, descendantsLabel
         switch (event.key) {
             case 'ArrowDown':
                 event.preventDefault();
+                scrollToActive.current = true;
                 dispatch({ type: 'highlight', index: open ? Math.min(active + 1, Math.max(items.length - 1, 0)) : active });
                 return;
             case 'ArrowUp':
                 event.preventDefault();
+                scrollToActive.current = true;
                 dispatch({ type: 'highlight', index: Math.max(active - 1, 0) });
                 return;
             case 'Enter':
@@ -398,11 +576,14 @@ function AuditEventSearchBar({ value, onChange, actorGroupPath, descendantsLabel
                 if (text) {
                     return;
                 }
-                // An empty input steps back: out of the field being set, then into the last chip to edit it.
-                if (pending) {
+                // An empty input steps back a segment at a time: from the values to the operator, out of the field
+                // being set, then into the last chip's values.
+                if (pending && !choosingOperator && pending.excludable) {
+                    dispatch({ type: 'backToOperator' });
+                } else if (pending) {
                     dispatch({ type: 'finishField' });
                 } else if (chips.length > 0) {
-                    startField(chips[chips.length - 1].field);
+                    startField(chips[chips.length - 1].field, true);
                 }
         }
     };
@@ -448,25 +629,36 @@ function AuditEventSearchBar({ value, onChange, actorGroupPath, descendantsLabel
                         key={chip.field.key}
                         field={chip.field}
                         selected={chip.selected}
+                        excluded={chip.excluded}
                         active={pendingKey === chip.field.key}
-                        onEdit={() => startField(chip.field)}
+                        onEdit={part => startField(chip.field, part === 'values')}
                         onRemove={() => clearField(chip.field)}
                     />
                 ))}
-                {pending && !chips.some(chip => chip.field.key === pending.key) && <Box
-                    component="span"
-                    sx={{ px: 1, py: 0.25, borderRadius: 1, border: 1, borderColor: 'primary.main', fontSize: 13, display: 'inline-flex', gap: 0.5 }}
-                >
-                    <Box component="span" sx={{ fontWeight: 500 }}>{pending.title}</Box>
-                    <Box component="span" color="text.secondary">is</Box>
-                </Box>}
+                {pending && !pendingChip && <Chip
+                    field={pending}
+                    selected={[]}
+                    excluded={pendingExcluded}
+                    showOperator={!choosingOperator}
+                    active
+                />}
                 <InputBase
                     inputRef={inputRef}
                     value={text}
-                    onChange={event => dispatch({ type: 'type', text: event.target.value })}
+                    onChange={event => {
+                        const typed = event.target.value;
+                        if (!choosingOperator) {
+                            dispatch({ type: 'type', text: typed });
+                        } else if (typed === '-' || typed === '!') {
+                            chooseOperator(true);
+                        } else {
+                            // Typing a value takes the highlighted operator.
+                            chooseOperator(active === 1, typed);
+                        }
+                    }}
                     onFocus={() => dispatch({ type: 'open' })}
                     onKeyDown={onKeyDown}
-                    placeholder={pending ? `${pending.title}…` : chips.length > 0 ? '' : 'Search or filter events…'}
+                    placeholder={pending ? (choosingOperator ? 'Operator…' : 'Value…') : chips.length > 0 ? '' : 'Search or filter events…'}
                     sx={{ flex: 1, minWidth: 120, fontSize: 14 }}
                     inputProps={{
                         role: 'combobox',
@@ -499,10 +691,15 @@ function AuditEventSearchBar({ value, onChange, actorGroupPath, descendantsLabel
                 items={items}
                 active={active}
                 pending={pending}
+                heading={!pending ? 'Filter by' : choosingOperator ? pending.title : `${pending.title} ${operatorText(pendingExcluded, pending.multiple)}`}
+                multiselect={!!pending?.multiple && !choosingOperator}
                 listboxId={listboxId}
                 optionId={optionId}
-                empty={emptyMessage(pending, text, actorSearch.loading)}
-                onHover={index => dispatch({ type: 'highlight', index })}
+                empty={emptyMessage(pending, text, actorSearch.loading || namespaceSearch.loading)}
+                onHover={index => {
+                    scrollToActive.current = false;
+                    dispatch({ type: 'highlight', index });
+                }}
                 onActivate={activate}
             />}
         </Box>

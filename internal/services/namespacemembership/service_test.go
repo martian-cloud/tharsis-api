@@ -10,11 +10,14 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/email"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/email/builder"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/namespace"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
@@ -32,7 +35,7 @@ func TestGetNamespaceMembershipByTRN(t *testing.T) {
 			GroupID: ptr.String("group-1"),
 		},
 		RoleID: models.OwnerRoleID.String(),
-		UserID: ptr.String("user-1"),
+		UserID: ptr.String("0193a1b2-0000-7000-8000-00000000e002"),
 	}
 
 	type testCase struct {
@@ -107,15 +110,16 @@ func TestCreateNamespaceMembership(t *testing.T) {
 			input: CreateNamespaceMembershipInput{
 				NamespacePath: "ns1",
 				RoleID:        models.OwnerRoleID.String(),
-				User:          &models.User{Metadata: models.ResourceMetadata{ID: "user1"}},
+				User:          &models.User{Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-00000000e001"}},
 			},
 			expectNamespaceMembership: &models.NamespaceMembership{
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000101"},
 				Namespace: models.MembershipNamespace{
 					Path:    "ns1",
-					GroupID: ptr.String("group1"),
+					GroupID: ptr.String("0193a1b2-0000-7000-8000-000000000201"),
 				},
 				RoleID: models.OwnerRoleID.String(),
-				UserID: ptr.String("user1"),
+				UserID: ptr.String("0193a1b2-0000-7000-8000-00000000e001"),
 			},
 			hasOwnerRole: true,
 		},
@@ -126,18 +130,19 @@ func TestCreateNamespaceMembership(t *testing.T) {
 				RoleID:        models.OwnerRoleID.String(),
 				ServiceAccount: &models.ServiceAccount{
 					Metadata: models.ResourceMetadata{
-						ID:  "serviceAccount1",
+						ID:  "0193a1b2-0000-7000-8000-00000000e003",
 						TRN: trn.TypeServiceAccount.Build("ns1/ns11/serviceAccount"),
 					},
 				},
 			},
 			expectNamespaceMembership: &models.NamespaceMembership{
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000101"},
 				Namespace: models.MembershipNamespace{
 					Path:    "ns1/ns11/ns111",
-					GroupID: ptr.String("group1"),
+					GroupID: ptr.String("0193a1b2-0000-7000-8000-000000000201"),
 				},
 				RoleID:           models.OwnerRoleID.String(),
-				ServiceAccountID: ptr.String("serviceAccount1"),
+				ServiceAccountID: ptr.String("0193a1b2-0000-7000-8000-00000000e003"),
 			},
 			hasOwnerRole: true,
 		},
@@ -148,18 +153,19 @@ func TestCreateNamespaceMembership(t *testing.T) {
 				RoleID:        models.OwnerRoleID.String(),
 				ServiceAccount: &models.ServiceAccount{
 					Metadata: models.ResourceMetadata{
-						ID:  "serviceAccount1",
+						ID:  "0193a1b2-0000-7000-8000-00000000e003",
 						TRN: trn.TypeServiceAccount.Build("ns1/serviceAccount"),
 					},
 				},
 			},
 			expectNamespaceMembership: &models.NamespaceMembership{
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000101"},
 				Namespace: models.MembershipNamespace{
 					Path:    "ns1",
-					GroupID: ptr.String("group1"),
+					GroupID: ptr.String("0193a1b2-0000-7000-8000-000000000201"),
 				},
 				RoleID:           models.OwnerRoleID.String(),
-				ServiceAccountID: ptr.String("serviceAccount1"),
+				ServiceAccountID: ptr.String("0193a1b2-0000-7000-8000-00000000e003"),
 			},
 			hasOwnerRole: true,
 		},
@@ -168,7 +174,7 @@ func TestCreateNamespaceMembership(t *testing.T) {
 			input: CreateNamespaceMembershipInput{
 				NamespacePath: "ns1",
 				RoleID:        models.OwnerRoleID.String(),
-				User:          &models.User{Metadata: models.ResourceMetadata{ID: "user1"}},
+				User:          &models.User{Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-00000000e001"}},
 			},
 			hasOwnerRole:    false,
 			expectErrorCode: errors.EForbidden,
@@ -187,8 +193,8 @@ func TestCreateNamespaceMembership(t *testing.T) {
 			input: CreateNamespaceMembershipInput{
 				NamespacePath:  "ns1",
 				RoleID:         models.OwnerRoleID.String(),
-				User:           &models.User{Metadata: models.ResourceMetadata{ID: "user1"}},
-				ServiceAccount: &models.ServiceAccount{Metadata: models.ResourceMetadata{ID: "serviceAccount1"}},
+				User:           &models.User{Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-00000000e001"}},
+				ServiceAccount: &models.ServiceAccount{Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-00000000e003"}},
 			},
 			hasOwnerRole:    true,
 			expectErrorCode: errors.EInvalid,
@@ -200,7 +206,7 @@ func TestCreateNamespaceMembership(t *testing.T) {
 				RoleID:        models.OwnerRoleID.String(),
 				ServiceAccount: &models.ServiceAccount{
 					Metadata: models.ResourceMetadata{
-						ID:  "serviceAccount1",
+						ID:  "0193a1b2-0000-7000-8000-00000000e003",
 						TRN: trn.TypeServiceAccount.Build("ns2/serviceAccount"),
 					},
 				},
@@ -215,7 +221,7 @@ func TestCreateNamespaceMembership(t *testing.T) {
 				RoleID:        models.OwnerRoleID.String(),
 				ServiceAccount: &models.ServiceAccount{
 					Metadata: models.ResourceMetadata{
-						ID:  "serviceAccount1",
+						ID:  "0193a1b2-0000-7000-8000-00000000e003",
 						TRN: trn.TypeServiceAccount.Build("ns1/ns11/serviceAccount"),
 					},
 				},
@@ -276,10 +282,12 @@ func TestCreateNamespaceMembership(t *testing.T) {
 				ServiceAccounts:      &mockServiceAccounts,
 				Roles:                &mockRoles,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			mockRoles.On("GetRoleByID", mock.Anything, test.input.RoleID).Return(&models.Role{Name: "role-1"}, nil)
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+			// A concrete caller the audit log can record; a system caller writes no activity event.
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -311,11 +319,14 @@ func TestCreateNamespaceMembership(t *testing.T) {
 			namespaceMembership, err := service.CreateNamespaceMembership(auth.WithCaller(ctx, &mockCaller), &test.input)
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
+				return
 			} else if err != nil {
 				t.Fatal(err)
 			}
 
 			assert.Equal(t, test.expectNamespaceMembership, namespaceMembership)
+			assert.Equal(t, []audit.Action{audit.ActionNamespaceMembershipCreate}, rec.Actions())
 		})
 	}
 }
@@ -338,7 +349,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 					Path: "ns1",
 				},
 				RoleID: models.DeployerRoleID.String(),
-				UserID: ptr.String("user1"),
+				UserID: ptr.String("0193a1b2-0000-7000-8000-00000000e001"),
 			},
 			current: &models.NamespaceMembership{
 				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"},
@@ -346,7 +357,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 					Path: "ns1",
 				},
 				RoleID: models.OwnerRoleID.String(),
-				UserID: ptr.String("user1"),
+				UserID: ptr.String("0193a1b2-0000-7000-8000-00000000e001"),
 			},
 			namespaceMemberships: []models.NamespaceMembership{
 				{Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"}, RoleID: models.OwnerRoleID.String()},
@@ -362,7 +373,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 					Path: "ns1/ns11",
 				},
 				RoleID: models.DeployerRoleID.String(),
-				UserID: ptr.String("user1"),
+				UserID: ptr.String("0193a1b2-0000-7000-8000-00000000e001"),
 			},
 			current: &models.NamespaceMembership{
 				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"},
@@ -370,7 +381,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 					Path: "ns1/ns11",
 				},
 				RoleID: models.OwnerRoleID.String(),
-				UserID: ptr.String("user1"),
+				UserID: ptr.String("0193a1b2-0000-7000-8000-00000000e001"),
 			},
 			hasOwnerRole: true,
 		},
@@ -382,7 +393,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 					Path: "ns1",
 				},
 				RoleID: models.DeployerRoleID.String(),
-				UserID: ptr.String("user1"),
+				UserID: ptr.String("0193a1b2-0000-7000-8000-00000000e001"),
 			},
 			current: &models.NamespaceMembership{
 				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"},
@@ -390,7 +401,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 					Path: "ns1",
 				},
 				RoleID: models.OwnerRoleID.String(),
-				UserID: ptr.String("user1"),
+				UserID: ptr.String("0193a1b2-0000-7000-8000-00000000e001"),
 			},
 			namespaceMemberships: []models.NamespaceMembership{
 				{Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"}, RoleID: models.OwnerRoleID.String()},
@@ -406,7 +417,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 					Path: "ns1",
 				},
 				RoleID: models.DeployerRoleID.String(),
-				UserID: ptr.String("user1"),
+				UserID: ptr.String("0193a1b2-0000-7000-8000-00000000e001"),
 			},
 			hasOwnerRole:    true,
 			expectErrorCode: errors.ENotFound,
@@ -419,7 +430,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 					Path: "ns1",
 				},
 				RoleID: models.DeployerRoleID.String(),
-				UserID: ptr.String("user1"),
+				UserID: ptr.String("0193a1b2-0000-7000-8000-00000000e001"),
 			},
 			hasOwnerRole:    false,
 			expectErrorCode: errors.EForbidden,
@@ -499,7 +510,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 				mockAuditOutbox.On("CreateOutboxEvent", mock.Anything, mock.MatchedBy(func(event *db.AuditOutboxEvent) bool {
 					return strings.Contains(string(event.Payload), `"action":"namespace_membership.update"`) &&
 						event.RootGroupID != nil && *event.RootGroupID == "0193a1b2-0000-7000-8000-000000000001" &&
-						strings.Contains(string(event.Payload), `"previous_role_id":"`+test.current.RoleID+`"`) &&
+						strings.Contains(string(event.Payload), `"previous":{"role_id":"`+test.current.RoleID+`"}`) &&
 						strings.Contains(string(event.Payload), `"role_id":"`+test.input.RoleID+`"`)
 				})).Return(&db.AuditOutboxEvent{}, nil)
 			}
@@ -537,7 +548,7 @@ func TestUpdateNamespaceMembership(t *testing.T) {
 func TestSendMembershipChangeEmail(t *testing.T) {
 	const (
 		namespacePath = "parent/child"
-		userID        = "user-1"
+		userID        = "0193a1b2-0000-7000-8000-00000000e002"
 		teamID        = "team-1"
 		saID          = "sa-1"
 		ownerUserID   = "owner-1"
@@ -775,7 +786,7 @@ func TestCreateNamespaceMembership_SkipNotification(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	const userID = "user1"
+	const userID = "0193a1b2-0000-7000-8000-00000000e001"
 
 	mockNamespaceMemberships := db.MockNamespaceMemberships{}
 	mockNamespaceMemberships.Test(t)
@@ -793,7 +804,8 @@ func TestCreateNamespaceMembership_SkipNotification(t *testing.T) {
 	mockCaller.On("RequirePermission", mock.Anything, models.CreateNamespaceMembershipPermission, mock.Anything).Return(nil)
 
 	expectedMembership := &models.NamespaceMembership{
-		Namespace: models.MembershipNamespace{Path: "ns1", GroupID: ptr.String("group1")},
+		Metadata:  models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000101"},
+		Namespace: models.MembershipNamespace{Path: "ns1", GroupID: ptr.String("0193a1b2-0000-7000-8000-000000000201")},
 		RoleID:    models.DeployerRoleID.String(),
 		UserID:    ptr.String(userID),
 	}
@@ -802,7 +814,7 @@ func TestCreateNamespaceMembership_SkipNotification(t *testing.T) {
 	mockNamespaceMemberships.On("GetNamespaceMemberships", mock.Anything, mock.Anything).
 		Return(&db.NamespaceMembershipResult{}, nil).Maybe()
 	mockRoles.On("GetRoleByID", mock.Anything, models.DeployerRoleID.String()).Return(&models.Role{Name: "deployer"}, nil)
-	mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+	mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 	mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 	mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 	mockUsers.On("GetUserByID", mock.Anything, mock.Anything).Return(&models.User{Username: "u", Email: "u@example.invalid"}, nil)
@@ -813,14 +825,17 @@ func TestCreateNamespaceMembership_SkipNotification(t *testing.T) {
 	mockNotifMgr := namespace.MockNotificationManager{}
 	mockNotifMgr.Test(t)
 
-	testLogger, _ := logger.NewForTest()
-	svc := NewService(testLogger, &db.Client{
+	dbClient := db.Client{
 		NamespaceMemberships: &mockNamespaceMemberships,
 		Transactions:         &mockTransactions,
 		Roles:                &mockRoles,
 		Users:                &mockUsers,
 		ServiceAccounts:      &mockServiceAccounts,
-	}, mockEmailClient, &mockNotifMgr)
+	}
+	rec := audittest.Stub(t, &dbClient)
+
+	testLogger, _ := logger.NewForTest()
+	svc := NewService(testLogger, &dbClient, mockEmailClient, &mockNotifMgr)
 
 	_, err := svc.CreateNamespaceMembership(auth.WithCaller(ctx, &mockCaller), &CreateNamespaceMembershipInput{
 		NamespacePath:    "ns1",
@@ -829,6 +844,7 @@ func TestCreateNamespaceMembership_SkipNotification(t *testing.T) {
 		SkipNotification: true,
 	})
 	require.NoError(t, err)
+	assert.Equal(t, []audit.Action{audit.ActionNamespaceMembershipCreate}, rec.Actions())
 }
 
 func TestCreateNamespaceMembership_CallerIsSubject(t *testing.T) {
@@ -836,7 +852,7 @@ func TestCreateNamespaceMembership_CallerIsSubject(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	const userID = "user1"
+	const userID = "0193a1b2-0000-7000-8000-000000000401"
 
 	mockNamespaceMemberships := db.MockNamespaceMemberships{}
 	mockNamespaceMemberships.Test(t)
@@ -850,7 +866,8 @@ func TestCreateNamespaceMembership_CallerIsSubject(t *testing.T) {
 	mockServiceAccounts.Test(t)
 
 	expectedMembership := &models.NamespaceMembership{
-		Namespace: models.MembershipNamespace{Path: "ns1", GroupID: ptr.String("group1")},
+		Metadata:  models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000101"},
+		Namespace: models.MembershipNamespace{Path: "ns1", GroupID: ptr.String("0193a1b2-0000-7000-8000-000000000201")},
 		RoleID:    models.DeployerRoleID.String(),
 		UserID:    ptr.String(userID),
 	}
@@ -864,10 +881,6 @@ func TestCreateNamespaceMembership_CallerIsSubject(t *testing.T) {
 	mockUsers.On("GetUserByID", mock.Anything, mock.Anything).Return(&models.User{Username: "u", Email: "u@example.invalid"}, nil)
 	mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, mock.Anything).
 		Return(&models.ServiceAccount{Metadata: models.ResourceMetadata{TRN: trn.TypeServiceAccount.Build("ns1/sa")}}, nil)
-
-	mockActivityEvents := db.NewMockActivityEvents(t)
-	mockActivityEvents.On("CreateActivityEvent", mock.Anything, mock.Anything).
-		Return(&models.ActivityEvent{}, nil)
 
 	mockAuthorizer := auth.NewMockAuthorizer(t)
 	mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(nil)
@@ -890,15 +903,17 @@ func TestCreateNamespaceMembership_CallerIsSubject(t *testing.T) {
 	mockNotifMgr := namespace.MockNotificationManager{}
 	mockNotifMgr.Test(t)
 
-	testLogger, _ := logger.NewForTest()
-	svc := NewService(testLogger, &db.Client{
+	dbClient := db.Client{
 		NamespaceMemberships: &mockNamespaceMemberships,
 		Transactions:         &mockTransactions,
 		Roles:                &mockRoles,
 		Users:                &mockUsers,
 		ServiceAccounts:      &mockServiceAccounts,
-		ActivityEvents:       mockActivityEvents,
-	}, mockEmailClient, &mockNotifMgr)
+	}
+	rec := audittest.Stub(t, &dbClient)
+
+	testLogger, _ := logger.NewForTest()
+	svc := NewService(testLogger, &dbClient, mockEmailClient, &mockNotifMgr)
 
 	_, err := svc.CreateNamespaceMembership(callerCtx, &CreateNamespaceMembershipInput{
 		NamespacePath: "ns1",
@@ -906,6 +921,16 @@ func TestCreateNamespaceMembership_CallerIsSubject(t *testing.T) {
 		User:          &models.User{Metadata: models.ResourceMetadata{ID: userID}},
 	})
 	require.NoError(t, err)
+	assert.Equal(t, []audit.Action{audit.ActionNamespaceMembershipCreate}, rec.Actions())
+
+	// A user caller still gets the membership's activity event on the group.
+	activityEvents := rec.ActivityEvents()
+	require.Len(t, activityEvents, 1)
+	assert.Equal(t, models.ActionCreateMembership, activityEvents[0].Action)
+	assert.Equal(t, models.TargetGroup, activityEvents[0].TargetType)
+	assert.Equal(t, "0193a1b2-0000-7000-8000-000000000201", activityEvents[0].TargetID)
+	assert.Equal(t, "ns1", *activityEvents[0].NamespacePath)
+	assert.JSONEq(t, `{"userId":"0193a1b2-0000-7000-8000-000000000401","serviceAccountId":null,"teamId":null,"role":"deployer"}`, string(activityEvents[0].Payload))
 }
 
 func TestDeleteNamespaceMembership(t *testing.T) {
@@ -920,16 +945,16 @@ func TestDeleteNamespaceMembership(t *testing.T) {
 		{
 			name: "delete namespace membership",
 			input: &models.NamespaceMembership{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000101"},
 				Namespace: models.MembershipNamespace{
 					Path:    "ns1",
-					GroupID: ptr.String("group1"),
+					GroupID: ptr.String("0193a1b2-0000-7000-8000-000000000201"),
 				},
 				RoleID: models.OwnerRoleID.String(),
-				UserID: ptr.String("user1"),
+				UserID: ptr.String("0193a1b2-0000-7000-8000-00000000e001"),
 			},
 			namespaceMemberships: []models.NamespaceMembership{
-				{Metadata: models.ResourceMetadata{ID: "1"}, RoleID: models.OwnerRoleID.String()},
+				{Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000101"}, RoleID: models.OwnerRoleID.String()},
 				{Metadata: models.ResourceMetadata{ID: "2"}, RoleID: models.OwnerRoleID.String()},
 			},
 			hasOwnerRole: true,
@@ -937,29 +962,29 @@ func TestDeleteNamespaceMembership(t *testing.T) {
 		{
 			name: "delete namespace membership in nested group",
 			input: &models.NamespaceMembership{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000101"},
 				Namespace: models.MembershipNamespace{
 					Path:    "ns1/ns11",
-					GroupID: ptr.String("group1"),
+					GroupID: ptr.String("0193a1b2-0000-7000-8000-000000000201"),
 				},
 				RoleID: models.OwnerRoleID.String(),
-				UserID: ptr.String("user1"),
+				UserID: ptr.String("0193a1b2-0000-7000-8000-00000000e001"),
 			},
 			hasOwnerRole: true,
 		},
 		{
 			name: "should not be able to delete namespace membership because only one owner exists",
 			input: &models.NamespaceMembership{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000101"},
 				Namespace: models.MembershipNamespace{
 					Path:        "ns1",
-					WorkspaceID: ptr.String("ws1"),
+					WorkspaceID: ptr.String("0193a1b2-0000-7000-8000-000000000301"),
 				},
 				RoleID: models.OwnerRoleID.String(),
-				UserID: ptr.String("user1"),
+				UserID: ptr.String("0193a1b2-0000-7000-8000-00000000e001"),
 			},
 			namespaceMemberships: []models.NamespaceMembership{
-				{Metadata: models.ResourceMetadata{ID: "1"}, RoleID: models.OwnerRoleID.String()},
+				{Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000101"}, RoleID: models.OwnerRoleID.String()},
 			},
 			hasOwnerRole:    true,
 			expectErrorCode: errors.EInvalid,
@@ -967,13 +992,13 @@ func TestDeleteNamespaceMembership(t *testing.T) {
 		{
 			name: "should not be able to delete namespace membership because caller doesn't have owner role",
 			input: &models.NamespaceMembership{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000101"},
 				Namespace: models.MembershipNamespace{
 					Path:        "ns1",
-					WorkspaceID: ptr.String("ws1"),
+					WorkspaceID: ptr.String("0193a1b2-0000-7000-8000-000000000301"),
 				},
 				RoleID: models.DeployerRoleID.String(),
-				UserID: ptr.String("user1"),
+				UserID: ptr.String("0193a1b2-0000-7000-8000-00000000e001"),
 			},
 			hasOwnerRole:    false,
 			expectErrorCode: errors.EForbidden,
@@ -1018,6 +1043,7 @@ func TestDeleteNamespaceMembership(t *testing.T) {
 				NamespaceMemberships: &mockNamespaceMemberships,
 				Transactions:         &mockTransactions,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			mockEmailClient := email.NewMockEnqueuer(t)
 
@@ -1030,70 +1056,43 @@ func TestDeleteNamespaceMembership(t *testing.T) {
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, &dbClient, mockEmailClient, &mockNotifMgr)
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
 			err := service.DeleteNamespaceMembership(auth.WithCaller(ctx, &mockCaller), test.input)
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
+				return
 			} else if err != nil {
 				t.Fatal(err)
 			}
+
+			assert.Equal(t, []audit.Action{audit.ActionNamespaceMembershipDelete}, rec.Actions())
 		})
 	}
 }
 
-func TestGetTargetTypeID(t *testing.T) {
-	testCases := []struct {
-		name            string
-		namespace       models.MembershipNamespace
-		expectType      models.ActivityEventTargetType
-		expectID        string
-		expectErrorCode errors.CodeType
-	}{
-		{
-			name:       "group namespace",
-			namespace:  models.MembershipNamespace{GroupID: ptr.String("group-1")},
-			expectType: models.TargetGroup,
-			expectID:   "group-1",
-		},
-		{
-			name:       "workspace namespace",
-			namespace:  models.MembershipNamespace{WorkspaceID: ptr.String("workspace-1")},
-			expectType: models.TargetWorkspace,
-			expectID:   "workspace-1",
-		},
-		{
-			name:       "empty group ID falls back to the workspace",
-			namespace:  models.MembershipNamespace{GroupID: ptr.String(""), WorkspaceID: ptr.String("workspace-1")},
-			expectType: models.TargetWorkspace,
-			expectID:   "workspace-1",
-		},
-		{
-			name:            "neither group nor workspace",
-			namespace:       models.MembershipNamespace{},
-			expectErrorCode: errors.EInternal,
-		},
-		{
-			name:            "empty group ID and no workspace",
-			namespace:       models.MembershipNamespace{GroupID: ptr.String("")},
-			expectErrorCode: errors.EInternal,
-		},
-	}
+func TestGetNamespaceMembershipsByIDs(t *testing.T) {
+	forbidden := errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden))
 
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			targetType, targetID, err := getTargetTypeID(&models.NamespaceMembership{Namespace: test.namespace})
+	mockCaller := auth.NewMockCaller(t)
+	// The check covering both fails, then each membership is checked on its own: one is viewable.
+	mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.NamespaceMembershipModelType, mock.Anything).Return(forbidden).Once()
+	mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.NamespaceMembershipModelType, mock.Anything).Return(nil).Once()
+	mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.NamespaceMembershipModelType, mock.Anything).Return(forbidden).Once()
 
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
+	mockMemberships := db.NewMockNamespaceMemberships(t)
+	mockMemberships.On("GetNamespaceMemberships", mock.Anything, mock.Anything).Return(&db.NamespaceMembershipResult{NamespaceMemberships: []models.NamespaceMembership{
+		{Metadata: models.ResourceMetadata{ID: "membership-1"}, Namespace: models.MembershipNamespace{Path: "group-a"}},
+		{Metadata: models.ResourceMetadata{ID: "membership-2"}, Namespace: models.MembershipNamespace{Path: "group-b"}},
+	}}, nil)
 
-			require.NoError(t, err)
-			assert.Equal(t, test.expectType, targetType)
-			assert.Equal(t, test.expectID, targetID)
-		})
-	}
+	svc := &service{dbClient: &db.Client{NamespaceMemberships: mockMemberships}}
+
+	memberships, err := svc.GetNamespaceMembershipsByIDs(auth.WithCaller(t.Context(), mockCaller), []string{"membership-1", "membership-2"})
+	require.NoError(t, err)
+	require.Len(t, memberships, 1, "the membership the caller can't view is left out")
+	assert.Equal(t, "membership-1", memberships[0].Metadata.ID)
 }

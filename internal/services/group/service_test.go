@@ -2,6 +2,7 @@ package group
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -11,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/asynctask"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/email"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
@@ -27,6 +30,14 @@ import (
 // testGroupCreatorUserID is the ID of the user the mock caller reports as the
 // creator in tests that exercise a create path.
 const testGroupCreatorUserID = "8a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d"
+
+// Group IDs recorded as audit event targets, which must be UUIDs.
+const (
+	testGroupUUID       = "0193a1b2-0000-7000-8000-000000000001"
+	testParentGroupUUID = "0193a1b2-0000-7000-8000-000000000002"
+	testNewParentUUID   = "0193a1b2-0000-7000-8000-000000000003"
+	testAuditLogUUID    = "0193a1b2-0000-7000-8000-000000000004"
+)
 
 type mockDBClient struct {
 	*db.Client
@@ -279,10 +290,11 @@ func TestCreateTopLevelGroup(t *testing.T) {
 			name: "create group",
 			input: models.Group{
 				Name:       "group1",
-				Metadata:   models.ResourceMetadata{ID: "group1"},
+				FullPath:   "group1",
+				Metadata:   models.ResourceMetadata{ID: testGroupUUID},
 				RunnerTags: []string{"tag1"},
 			},
-			user: &models.User{Metadata: models.ResourceMetadata{ID: "user1"}, Admin: true, AdminModeExpiration: func() *time.Time { t := time.Now().Add(time.Hour); return &t }()},
+			user: &models.User{Metadata: models.ResourceMetadata{ID: testGroupCreatorUserID}, Admin: true, AdminModeExpiration: func() *time.Time { t := time.Now().Add(time.Hour); return &t }()},
 		},
 		{
 			name: "cannot create top-level group because caller is not an admin",
@@ -290,7 +302,7 @@ func TestCreateTopLevelGroup(t *testing.T) {
 				Name:     "group1",
 				Metadata: models.ResourceMetadata{ID: "group1"},
 			},
-			user:            &models.User{Metadata: models.ResourceMetadata{ID: "user1"}, Admin: false},
+			user:            &models.User{Metadata: models.ResourceMetadata{ID: testGroupCreatorUserID}, Admin: false},
 			expectErrorCode: errors.EForbidden,
 		},
 	}
@@ -303,7 +315,6 @@ func TestCreateTopLevelGroup(t *testing.T) {
 			mockNamespaceMemberships := namespacemembership.NewMockService(t)
 			mockGroups := db.NewMockGroups(t)
 			mockTransactions := db.NewMockTransactions(t)
-			mockActivityEventsDB := db.NewMockActivityEvents(t)
 			mockUsers := db.NewMockUsers(t)
 			mockAuditLogs := db.NewMockAuditLogs(t)
 
@@ -311,12 +322,12 @@ func TestCreateTopLevelGroup(t *testing.T) {
 			mockUsers.On("GetUserByID", mock.Anything, test.user.Metadata.ID).Return(test.user, nil).Maybe()
 
 			dbClient := &db.Client{
-				Groups:         mockGroups,
-				Transactions:   mockTransactions,
-				ActivityEvents: mockActivityEventsDB,
-				Users:          mockUsers,
-				AuditLogs:      mockAuditLogs,
+				Groups:       mockGroups,
+				Transactions: mockTransactions,
+				Users:        mockUsers,
+				AuditLogs:    mockAuditLogs,
 			}
+			recorder := audittest.Stub(t, dbClient)
 
 			caller := auth.NewUserCaller(test.user, nil, dbClient, nil, nil)
 
@@ -338,8 +349,6 @@ func TestCreateTopLevelGroup(t *testing.T) {
 				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, caller), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
-
-				mockActivityEventsDB.On("CreateActivityEvent", mock.Anything, mock.Anything).Return(&models.ActivityEvent{}, nil)
 			}
 
 			limiter := limits.NewLimitChecker(dbClient)
@@ -356,6 +365,14 @@ func TestCreateTopLevelGroup(t *testing.T) {
 				assert.Equal(t, &test.input, group)
 				// Verify namespace membership is created
 				mockNamespaceMemberships.AssertCalled(t, "CreateNamespaceMembership", mock.Anything, createNamespaceMembershipInput)
+
+				assert.Equal(t, []audit.Action{audit.ActionGroupCreate}, recorder.Actions())
+				activityEvents := recorder.ActivityEvents()
+				require.Len(t, activityEvents, 1)
+				assert.Equal(t, models.ActionCreate, activityEvents[0].Action)
+				assert.Equal(t, models.TargetGroup, activityEvents[0].TargetType)
+				assert.Equal(t, testGroupUUID, activityEvents[0].TargetID)
+				assert.Equal(t, "group1", *activityEvents[0].NamespacePath)
 			}
 		})
 	}
@@ -376,7 +393,7 @@ func TestCreateNestedGroup(t *testing.T) {
 			name: "create group",
 			input: models.Group{
 				Name:       "group1",
-				Metadata:   models.ResourceMetadata{ID: "group1"},
+				Metadata:   models.ResourceMetadata{ID: testGroupUUID},
 				ParentID:   "group0",
 				FullPath:   "a/b/c/group0/group1",
 				RunnerTags: []string{"tag2", "tag3"},
@@ -438,6 +455,7 @@ func TestCreateNestedGroup(t *testing.T) {
 				Transactions:   mockTransactions,
 				ResourceLimits: mockResourceLimits,
 			}
+			recorder := audittest.Stub(t, &dbClient)
 
 			limiter := limits.NewLimitChecker(&dbClient)
 
@@ -450,7 +468,8 @@ func TestCreateNestedGroup(t *testing.T) {
 
 				mockGroups.On("CreateGroup", mock.Anything, &test.input).Return(&test.input, nil)
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				// A mock caller can't be recorded as an audit actor.
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 
 				if test.expectErrorCode == "" {
@@ -487,6 +506,7 @@ func TestCreateNestedGroup(t *testing.T) {
 				// The creator is recorded as the caller's typed actor, carrying the
 				// caller's subject for the legacy created_by column.
 				assert.Equal(t, models.NewUserActor(testGroupCreatorUserID).WithSubject("testsubject"), group.CreatedBy)
+				assert.Equal(t, []audit.Action{audit.ActionGroupCreate}, recorder.Actions())
 			}
 		})
 	}
@@ -1035,9 +1055,10 @@ func TestUpdateGroup(t *testing.T) {
 
 	originalGroup := &models.Group{
 		Metadata: models.ResourceMetadata{
-			ID: "group-id",
+			ID: testGroupUUID,
 		},
 		Name:        "group-name",
+		ParentID:    testParentGroupUUID,
 		FullPath:    "root-group/group-name",
 		Description: "This is the old description",
 		RunnerTags:  []string{"tag1"},
@@ -1045,9 +1066,10 @@ func TestUpdateGroup(t *testing.T) {
 
 	updatedGroup := &models.Group{
 		Metadata: models.ResourceMetadata{
-			ID: "group-id",
+			ID: testGroupUUID,
 		},
 		Name:        "group-name",
+		ParentID:    testParentGroupUUID,
 		FullPath:    "root-group/group-name",
 		Description: "This is the new description",
 		RunnerTags:  []string{"tag2", "tag3"},
@@ -1070,8 +1092,13 @@ func TestUpdateGroup(t *testing.T) {
 		},
 		{
 			name:            "group does not exist",
-			updateError:     errors.New("group not found", errors.WithErrorCode(errors.ENotFound)),
 			expectErrorCode: errors.ENotFound,
+		},
+		{
+			name:            "update fails",
+			foundGroup:      originalGroup,
+			updateError:     errors.New("resource version does not match", errors.WithErrorCode(errors.EOptimisticLock)),
+			expectErrorCode: errors.EOptimisticLock,
 		},
 		{
 			name:            "caller does not have permission",
@@ -1095,12 +1122,16 @@ func TestUpdateGroup(t *testing.T) {
 
 			mockCaller.On("GetSubject").Return("testsubject").Maybe()
 
+			// A mock caller can't be recorded as an audit actor.
 			mockTransactions.On("BeginTx", mock.Anything).
-				Return(auth.WithCaller(ctx, mockCaller), nil).Maybe()
+				Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil).Maybe()
 			mockTransactions.On("RollbackTx", mock.Anything).
 				Return(nil).Maybe()
 			mockTransactions.On("CommitTx", mock.Anything).
 				Return(nil).Maybe()
+
+			mockGroups.On("GetGroupByID", mock.Anything, testGroupUUID).
+				Return(test.foundGroup, nil).Maybe()
 
 			mockGroups.On("UpdateGroup", mock.Anything, updatedGroup).
 				Return(updatedGroup, test.updateError).Maybe()
@@ -1109,6 +1140,7 @@ func TestUpdateGroup(t *testing.T) {
 				Groups:       mockGroups,
 				Transactions: mockTransactions,
 			}
+			recorder := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := &service{
@@ -1127,14 +1159,19 @@ func TestUpdateGroup(t *testing.T) {
 			}
 
 			assert.Equal(t, updatedGroup, actualUpdated)
+
+			event := recorder.Event(audit.ActionGroupUpdate)
+			require.NotNil(t, event)
+			assert.JSONEq(t, `{"changed_fields":["description","runner_tags"],"runner_tags":["tag2","tag3"],`+
+				`"drift_detection_enabled":null,"provider_mirror_enabled":null,"output_visibility":null}`, string(event.Details))
 		})
 	}
 }
 
 func TestMigrateGroup(t *testing.T) {
-	testGroupID := "test-group-id"
+	testGroupID := testGroupUUID
 	testGroupName := "test-group-name"
-	oldParentID := "old-parent-id"
+	oldParentID := testParentGroupUUID
 	testGroupOldPath := "old-parent-path/" + testGroupName
 
 	testGroup := models.Group{
@@ -1151,14 +1188,24 @@ func TestMigrateGroup(t *testing.T) {
 		FullPath: testGroupName,
 	}
 
-	newParentID := "new-parent-id"
+	newParentID := testNewParentUUID
 	newParentName := "new-parent-name"
 	newParentPath := "new-grandparent-name/" + newParentName
 
+	// The new parent is in another tenant than the group's old parent.
 	testNewParent := models.Group{
 		Metadata: models.ResourceMetadata{ID: newParentID},
 		Name:     newParentName,
+		ParentID: "new-grandparent-id",
 		FullPath: newParentPath,
+	}
+
+	sameTenantParentID := "0193a1b2-0000-7000-8000-000000000005"
+	sameTenantParent := models.Group{
+		Metadata: models.ResourceMetadata{ID: sameTenantParentID},
+		Name:     "sibling",
+		ParentID: "old-grandparent-id",
+		FullPath: "old-parent-path/sibling",
 	}
 
 	loopParentID := "loop-parent-id"
@@ -1193,6 +1240,8 @@ func TestMigrateGroup(t *testing.T) {
 		expectAuditLogChange auditLogChange
 		// auditLogErr fails the audit log change, which must fail the move.
 		auditLogErr error
+		// expectActions are the audit events a successful move records, in order.
+		expectActions []audit.Action
 	}{
 		{
 			name:                 "successful move to root",
@@ -1208,9 +1257,28 @@ func TestMigrateGroup(t *testing.T) {
 				ParentID: "",
 				FullPath: testGroupName,
 			},
+			expectActions: []audit.Action{audit.ActionGroupMigratedOut, audit.ActionGroupMigratedIn},
 		},
 		{
-			name:                     "successful move to non-root",
+			name:                     "successful move within the tenant",
+			inputGroup:               testGroup,
+			newParentID:              &sameTenantParentID,
+			isGroupOwner:             true,
+			isCallerDeployerOfParent: true,
+			isCallerOwnerOfParent:    true,
+			limit:                    5,
+			newParentChildren:        5,
+			injectChildDepth:         2,
+			expectGroup: &models.Group{
+				Metadata: models.ResourceMetadata{ID: testGroupID},
+				Name:     testGroupName,
+				ParentID: sameTenantParentID,
+				FullPath: sameTenantParent.FullPath + "/" + testGroupName,
+			},
+			expectActions: []audit.Action{audit.ActionGroupMigrate},
+		},
+		{
+			name:                     "successful move to another tenant",
 			inputGroup:               testGroup,
 			newParentID:              &newParentID,
 			isGroupOwner:             true,
@@ -1226,6 +1294,7 @@ func TestMigrateGroup(t *testing.T) {
 				ParentID: newParentID,
 				FullPath: newParentPath + "/" + testGroupName,
 			},
+			expectActions: []audit.Action{audit.ActionGroupMigratedOut, audit.ActionGroupMigratedIn},
 		},
 		{
 			name:                     "successful move of a root under a group",
@@ -1244,9 +1313,11 @@ func TestMigrateGroup(t *testing.T) {
 				ParentID: newParentID,
 				FullPath: newParentPath + "/" + testGroupName,
 			},
+			// The root's log ends with its migrated_out and audit_log.closed, written before the move.
+			expectActions: []audit.Action{audit.ActionGroupMigratedOut, audit.ActionAuditLogClosed, audit.ActionGroupMigratedIn},
 		},
 		{
-			// The log is closed before the limit checks, so the move stops before they run.
+			// The log is closed before the move, so the move stops before it runs.
 			name:                     "a failure to close the root's audit log fails the move",
 			inputGroup:               testRootGroup,
 			newParentID:              &newParentID,
@@ -1438,9 +1509,16 @@ func TestMigrateGroup(t *testing.T) {
 			mockGroups := db.MockGroups{}
 			mockGroups.Test(t)
 
+			parents := map[string]*models.Group{
+				newParentID:        &testNewParent,
+				sameTenantParentID: &sameTenantParent,
+				loopParentID:       &loopParent,
+			}
+
 			mockGroups.On("GetGroupByID", mock.Anything, test.inputGroup.Metadata.ID).Return(&test.inputGroup, nil)
-			mockGroups.On("GetGroupByID", mock.Anything, newParentID).Return(&testNewParent, nil)
-			mockGroups.On("GetGroupByID", mock.Anything, loopParentID).Return(&loopParent, nil)
+			for id, parent := range parents {
+				mockGroups.On("GetGroupByID", mock.Anything, id).Return(parent, nil)
+			}
 
 			if test.injectChildDepth >= 0 {
 				mockGroups.On("GetChildDepth", mock.Anything, mock.Anything).Return(test.injectChildDepth, nil)
@@ -1448,13 +1526,7 @@ func TestMigrateGroup(t *testing.T) {
 
 			var newParent *models.Group
 			if test.newParentID != nil {
-				newParent = &models.Group{
-					Metadata: models.ResourceMetadata{
-						ID: *test.newParentID,
-					},
-					FullPath: newParentPath,
-					Name:     newParentName,
-				}
+				newParent = parents[*test.newParentID]
 
 				// called from inside checkParentSubgroupLimit
 				mockGroups.On("GetGroups", mock.Anything, mock.Anything).Return(
@@ -1485,10 +1557,6 @@ func TestMigrateGroup(t *testing.T) {
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
-			mockActivityEventsDB := db.NewMockActivityEvents(t)
-
-			mockActivityEventsDB.On("CreateActivityEvent", mock.Anything, mock.Anything).Return(&models.ActivityEvent{}, nil).Maybe()
-
 			mockMaintenanceMonitor := maintenance.NewMockMonitor(t)
 
 			mockMaintenanceMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
@@ -1497,7 +1565,7 @@ func TestMigrateGroup(t *testing.T) {
 
 			callerUser := &models.User{
 				Metadata: models.ResourceMetadata{
-					ID: "123",
+					ID: testGroupCreatorUserID,
 				},
 				Admin: test.isUserAdmin,
 				AdminModeExpiration: func() *time.Time {
@@ -1523,6 +1591,8 @@ func TestMigrateGroup(t *testing.T) {
 				}
 				mockAuditLogs.On("CreateAuditLog", mock.Anything, test.inputGroup.Metadata.ID).Return(created, test.auditLogErr).Once()
 			case auditLogClosed:
+				mockAuditLogs.On("GetAuditLogForRoot", mock.Anything, &test.inputGroup.Metadata.ID).
+					Return(&models.AuditLog{Metadata: models.ResourceMetadata{ID: testAuditLogUUID}}, nil).Once()
 				mockAuditLogs.On("CloseAuditLog", mock.Anything, test.inputGroup.Metadata.ID).Return(test.auditLogErr).Once()
 			}
 
@@ -1531,9 +1601,9 @@ func TestMigrateGroup(t *testing.T) {
 				Transactions:   &mockTransactions,
 				ResourceLimits: mockResourceLimits,
 				Users:          mockUsers,
-				ActivityEvents: mockActivityEventsDB,
 				AuditLogs:      mockAuditLogs,
 			}
+			recorder := audittest.Stub(t, &dbClient)
 
 			limiter := limits.NewLimitChecker(&dbClient)
 
@@ -1561,6 +1631,36 @@ func TestMigrateGroup(t *testing.T) {
 				t.Fatal(err)
 			} else {
 				assert.Equal(t, test.expectGroup, migrated)
+				assert.Equal(t, test.expectActions, recorder.Actions())
+
+				// Every move writes the one MIGRATE activity event it wrote before, in the group's new namespace.
+				activityEvents := recorder.ActivityEvents()
+				require.Len(t, activityEvents, 1)
+				assert.Equal(t, models.ActionMigrate, activityEvents[0].Action)
+				assert.Equal(t, test.expectGroup.FullPath, *activityEvents[0].NamespacePath)
+				assert.JSONEq(t, `{"previousGroupPath":"`+test.inputGroup.FullPath+`"}`, string(activityEvents[0].Payload))
+
+				if out := recorder.Event(audit.ActionGroupMigratedOut); out != nil {
+					assert.Equal(t, test.inputGroup.FullPath, out.NamespacePathSnapshot)
+					in := recorder.Event(audit.ActionGroupMigratedIn)
+					require.NotNil(t, in)
+					assert.Equal(t, test.expectGroup.FullPath, in.NamespacePathSnapshot)
+
+					var outDetails, inDetails audit.MoveDetails
+					require.NoError(t, json.Unmarshal(out.Details, &outDetails))
+					require.NoError(t, json.Unmarshal(in.Details, &inDetails))
+					assert.NotEmpty(t, outDetails.MigrationID)
+					assert.Equal(t, outDetails.MigrationID, inDetails.MigrationID)
+					assert.Equal(t, test.inputGroup.GetParentPath(), inDetails.Previous.ParentPath)
+					assert.Equal(t, test.expectGroup.ParentID, inDetails.ParentID)
+
+					if closed := recorder.Event(audit.ActionAuditLogClosed); closed != nil {
+						var closedDetails audit.LogClosedDetails
+						require.NoError(t, json.Unmarshal(closed.Details, &closedDetails))
+						assert.Equal(t, audit.LogClosedReasonRootDemoted, closedDetails.Reason)
+						assert.Equal(t, outDetails.MigrationID, closedDetails.MigrationID)
+					}
+				}
 			}
 		})
 	}
@@ -1680,20 +1780,45 @@ func TestGetProviderMirrorEnabledSetting(t *testing.T) {
 }
 
 func TestDeleteGroup(t *testing.T) {
-	type testCase struct {
-		authError       error
-		name            string
-		expectErrorCode errors.CodeType
+	rootGroup := &models.Group{
+		Metadata: models.ResourceMetadata{ID: testGroupUUID},
+		Name:     "group-1",
+		FullPath: "group-1",
 	}
 
+	subgroup := &models.Group{
+		Metadata: models.ResourceMetadata{ID: testGroupUUID},
+		Name:     "group-2",
+		ParentID: testParentGroupUUID,
+		FullPath: "group-1/group-2",
+	}
+
+	type testCase struct {
+		authError       error
+		group           *models.Group
+		name            string
+		expectErrorCode errors.CodeType
+		expectActions   []audit.Action
+	}
+
+	// Both groups are deleted with force so the subgroup/workspace checks are skipped.
 	testCases := []testCase{
 		{
 			name:            "subject is not authorized",
+			group:           rootGroup,
 			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
 			expectErrorCode: errors.EForbidden,
 		},
 		{
-			name: "subject is authorized",
+			// The root's log is closed with audit_log.closed, and its delete goes to the system log.
+			name:          "delete a root group",
+			group:         rootGroup,
+			expectActions: []audit.Action{audit.ActionAuditLogClosed, audit.ActionGroupDelete},
+		},
+		{
+			name:          "delete a subgroup",
+			group:         subgroup,
+			expectActions: []audit.Action{audit.ActionGroupDelete},
 		},
 	}
 
@@ -1702,13 +1827,6 @@ func TestDeleteGroup(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			// Root-level group (no ParentID) deleted with force so the subgroup/workspace
-			// checks are skipped and no activity event is created for a parent.
-			group := &models.Group{
-				Metadata: models.ResourceMetadata{ID: "group-1"},
-				FullPath: "group-1",
-			}
-
 			mockCaller := auth.NewMockCaller(t)
 			mockCaller.On("RequirePermission", mock.Anything, models.DeleteGroupPermission, mock.Anything).Return(test.authError)
 
@@ -1716,36 +1834,72 @@ func TestDeleteGroup(t *testing.T) {
 			mockGroups := db.NewMockGroups(t)
 			mockAuditLogs := db.NewMockAuditLogs(t)
 
+			dbClient := &db.Client{
+				Transactions: mockTransactions,
+				Groups:       mockGroups,
+				AuditLogs:    mockAuditLogs,
+			}
+			recorder := audittest.Stub(t, dbClient)
+
 			if test.authError == nil {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				// A user in the transaction, so the activity event is written.
+				userCaller := auth.NewUserCaller(&models.User{Metadata: models.ResourceMetadata{ID: testGroupCreatorUserID}}, nil, nil, nil, nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, userCaller), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
-				mockGroups.On("DeleteGroup", mock.Anything, group).Return(nil)
-				// Deleting a root closes its audit log in the same transaction.
-				mockAuditLogs.On("CloseAuditLog", mock.Anything, group.Metadata.ID).Return(nil)
+
+				// The events are written while the group still exists.
+				mockGroups.On("DeleteGroup", mock.Anything, test.group).Return(nil).Run(func(mock.Arguments) {
+					assert.Equal(t, test.expectActions, recorder.Actions())
+				})
+
+				if test.group.ParentID == "" {
+					// Deleting a root closes its audit log in the same transaction.
+					mockAuditLogs.On("GetAuditLogForRoot", mock.Anything, &test.group.Metadata.ID).
+						Return(&models.AuditLog{Metadata: models.ResourceMetadata{ID: testAuditLogUUID}}, nil)
+					mockAuditLogs.On("CloseAuditLog", mock.Anything, test.group.Metadata.ID).Return(nil)
+				}
 			}
 
 			logger, _ := logger.NewForTest()
 			service := &service{
-				dbClient: &db.Client{
-					Transactions: mockTransactions,
-					Groups:       mockGroups,
-					AuditLogs:    mockAuditLogs,
-				},
-				logger: logger,
+				dbClient: dbClient,
+				logger:   logger,
 			}
 
 			err := service.DeleteGroup(auth.WithCaller(ctx, mockCaller), &DeleteGroupInput{
-				Group: group,
+				Group: test.group,
 				Force: true,
 			})
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, recorder.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+			assert.Equal(t, test.expectActions, recorder.Actions())
+
+			deleteEvent := recorder.Event(audit.ActionGroupDelete)
+			require.NotNil(t, deleteEvent)
+			activityEvents := recorder.ActivityEvents()
+
+			if test.group.ParentID == "" {
+				assert.Empty(t, deleteEvent.NamespacePathSnapshot, "a root's delete goes to the system log")
+				assert.JSONEq(t, `{"force":true,"closed_log_id":"`+testAuditLogUUID+`"}`, string(deleteEvent.Details))
+				assert.Empty(t, activityEvents)
+				return
+			}
+
+			assert.Equal(t, "group-1", deleteEvent.NamespacePathSnapshot)
+			assert.JSONEq(t, `{"force":true}`, string(deleteEvent.Details))
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionDeleteChildResource, activityEvents[0].Action)
+			assert.Equal(t, models.TargetGroup, activityEvents[0].TargetType)
+			assert.Equal(t, testParentGroupUUID, activityEvents[0].TargetID)
+			assert.Equal(t, "group-1", *activityEvents[0].NamespacePath)
+			assert.JSONEq(t, `{"name":"group-2","id":"`+testGroupUUID+`","type":"GROUP"}`, string(activityEvents[0].Payload))
 		})
 	}
 }

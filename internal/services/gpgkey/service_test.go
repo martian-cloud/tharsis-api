@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
@@ -73,7 +75,7 @@ func TestCreateGPGKey(t *testing.T) {
 	group1Name := "group-1-name"
 	group1 := &models.Group{
 		Metadata: models.ResourceMetadata{
-			ID: "group-1-id", // okay that this is not a valid UUID
+			ID: "0193a1b2-0000-7000-8000-000000000001",
 		},
 		Name:        group1Name,
 		Description: "group 1 description",
@@ -129,9 +131,9 @@ lNBLBcAMCdEMd4qgt0YvzKzE3GbQoiAkBKJ2qoqun2MXM60324j01B/x/r3E+p15
 
 	positiveGPGKey := models.GPGKey{
 		Metadata: models.ResourceMetadata{
-			ID: "gpg-key-id-1", // okay that this is not a valid UUID
+			ID: "0193a1b2-0000-7000-8000-000000000002",
 		},
-		GroupID:     "group-id-1",
+		GroupID:     "0193a1b2-0000-7000-8000-000000000001",
 		ASCIIArmor:  armor,
 		Fingerprint: fingerprint,
 		GPGKeyID:    gpgKeyID,
@@ -217,6 +219,7 @@ lNBLBcAMCdEMd4qgt0YvzKzE3GbQoiAkBKJ2qoqun2MXM60324j01B/x/r3E+p15
 			defer cancel()
 
 			dbClient := buildDBClientWithMocks(t)
+			rec := audittest.Stub(t, dbClient.Client)
 			limiter := limits.NewLimitChecker(dbClient.Client)
 
 			dbClient.MockTransactions.On("BeginTx", mock.Anything).Return(
@@ -269,14 +272,10 @@ lNBLBcAMCdEMd4qgt0YvzKzE3GbQoiAkBKJ2qoqun2MXM60324j01B/x/r3E+p15
 					Value: test.limit,
 				}, nil)
 
-			if test.expectErrorCode == "" {
-				dbClient.MockActivityEvents.On("CreateActivityEvent", mock.Anything, mock.Anything).Return(&models.ActivityEvent{}, nil)
-			}
-
 			testCaller := auth.NewUserCaller(
 				&models.User{
 					Metadata: models.ResourceMetadata{
-						ID: "user-caller-id",
+						ID: "0193a1b2-0000-7000-8000-000000000003",
 					},
 					Admin:    false,
 					Username: "user1",
@@ -300,6 +299,27 @@ lNBLBcAMCdEMd4qgt0YvzKzE3GbQoiAkBKJ2qoqun2MXM60324j01B/x/r3E+p15
 
 			assert.Equal(t, test.expectErrorCode, errors.ErrorCode(actualError))
 			assert.Equal(t, test.expectOutput, actualOutput)
+
+			if test.expectErrorCode == "" {
+				require.Equal(t, []audit.Action{audit.ActionGPGKeyCreate}, rec.Actions())
+				event := rec.Event(audit.ActionGPGKeyCreate)
+				assert.Equal(t, []audit.Target{{
+					Type:      trn.TypeGPGKey,
+					ID:        positiveGPGKey.Metadata.ID,
+					Name:      "41F57AB6741F92F1",
+					GroupPath: group1.FullPath,
+				}}, event.Targets)
+				assert.JSONEq(t, `{"fingerprint":"`+fingerprint+`","gpg_key_id":"41F57AB6741F92F1"}`, string(event.Details))
+
+				activityEvents := rec.ActivityEvents()
+				require.Len(t, activityEvents, 1)
+				assert.Equal(t, models.ActionCreate, activityEvents[0].Action)
+				assert.Equal(t, models.TargetGPGKey, activityEvents[0].TargetType)
+				assert.Equal(t, positiveGPGKey.Metadata.ID, activityEvents[0].TargetID)
+				assert.Equal(t, &group1.FullPath, activityEvents[0].NamespacePath)
+			} else {
+				assert.Empty(t, rec.Actions())
+			}
 
 			if stored != nil {
 				// Only the parsed key is stored, re-armored, never content the decoder ignored.
@@ -405,9 +425,17 @@ func TestDeleteGPGKey(t *testing.T) {
 			defer cancel()
 
 			gpgKey := &models.GPGKey{
-				Metadata: models.ResourceMetadata{ID: "gpgkey-1"},
-				GroupID:  "group-1",
+				Metadata:    models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000002"},
+				GroupID:     "0193a1b2-0000-7000-8000-000000000001",
+				Fingerprint: "C48F7F19B14E59433DF9402341F57AB6741F92F1",
+				GPGKeyID:    uint64(0x41F57AB6741F92F1),
 			}
+
+			// The audit write runs on the transaction's context, so it carries a caller it can record.
+			userCaller := auth.NewUserCaller(&models.User{
+				Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000003"},
+				Username: "user1",
+			}, nil, nil, nil, nil)
 
 			mockCaller := auth.NewMockCaller(t)
 			mockCaller.On("RequirePermission", mock.Anything, models.DeleteGPGKeyPermission, mock.Anything).Return(test.authError)
@@ -417,7 +445,7 @@ func TestDeleteGPGKey(t *testing.T) {
 			mockGroups := db.NewMockGroups(t)
 
 			if test.authError == nil {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, userCaller), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockGPGKeys.On("DeleteGPGKey", mock.Anything, gpgKey).Return(nil)
@@ -427,24 +455,39 @@ func TestDeleteGPGKey(t *testing.T) {
 				}, nil)
 			}
 
+			dbClient := &db.Client{
+				Transactions: mockTransactions,
+				GPGKeys:      mockGPGKeys,
+				Groups:       mockGroups,
+			}
+			rec := audittest.Stub(t, dbClient)
+
 			logger, _ := logger.NewForTest()
 			service := &service{
-				dbClient: &db.Client{
-					Transactions: mockTransactions,
-					GPGKeys:      mockGPGKeys,
-					Groups:       mockGroups,
-				},
-				logger: logger,
+				dbClient: dbClient,
+				logger:   logger,
 			}
 
 			err := service.DeleteGPGKey(auth.WithCaller(ctx, mockCaller), gpgKey)
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+			require.Equal(t, []audit.Action{audit.ActionGPGKeyDelete}, rec.Actions())
+			assert.JSONEq(t, `{"fingerprint":"C48F7F19B14E59433DF9402341F57AB6741F92F1","gpg_key_id":"41F57AB6741F92F1"}`,
+				string(rec.Event(audit.ActionGPGKeyDelete).Details))
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionDeleteChildResource, activityEvents[0].Action)
+			assert.Equal(t, models.TargetGroup, activityEvents[0].TargetType)
+			assert.Equal(t, gpgKey.GroupID, activityEvents[0].TargetID)
+			assert.JSONEq(t, `{"name":"41F57AB6741F92F1","id":"`+gpgKey.Metadata.ID+`","type":"GPG_KEY"}`,
+				string(activityEvents[0].Payload))
 		})
 	}
 }

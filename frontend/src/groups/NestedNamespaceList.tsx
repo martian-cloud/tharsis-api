@@ -10,9 +10,11 @@ const INITIAL_ITEM_COUNT = 25;
 
 interface Props {
     parentId: string
+    // dense rows, as the list they're expanded in has
+    dense?: boolean
 }
 
-function NestedNamespaceList({ parentId }: Props) {
+function NestedNamespaceList({ parentId, dense }: Props) {
     const queryData = useLazyLoadQuery<NestedNamespaceListQuery>(graphql`
         query NestedNamespaceListQuery($first: Int, $last: Int, $after: String, $before: String, $parentId: String!) {
             ...NestedNamespaceListFragment_namespaces
@@ -45,7 +47,7 @@ function NestedNamespaceList({ parentId }: Props) {
     return (
         <List disablePadding>
             {edges.map((edge: any, index: number) => (
-                <NamespaceListItem key={edge.node.id} namespaceKey={edge.node} last={!hasNext && index === edges.length - 1} />
+                <NamespaceListItem key={edge.node.id} namespaceKey={edge.node} last={!hasNext && index === edges.length - 1} dense={dense} />
             ))}
             {hasNext && (
                 <Box sx={{ py: 1 }}>

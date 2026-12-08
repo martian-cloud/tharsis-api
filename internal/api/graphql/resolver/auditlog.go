@@ -90,38 +90,45 @@ func RegisterAuditLogLoader(collection *loader.Collection) {
 	collection.Register(auditLogLoaderKey, auditLogBatchFunc)
 }
 
-func loadAuditLog(ctx context.Context, id string) (*models.AuditLog, error) {
+// queueAuditLog adds an audit log to the data loader's next batch and returns a function that waits for it, so
+// several can be queued before waiting and go in one batch.
+func queueAuditLog(ctx context.Context, id string) func() (*models.AuditLog, error) {
 	ldr, err := loader.Extract(ctx, auditLogLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.AuditLog, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.AuditLog, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
+
+		log, ok := data.(models.AuditLog)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
+
+		return &log, nil
+	}
+}
+
+func loadAuditLog(ctx context.Context, id string) (*models.AuditLog, error) {
+	return queueAuditLog(ctx, id)()
+}
+
+// auditLogBatchFunc loads the batch's logs in one query. A log the caller can't view is left out, so it loads as
+// not found.
+func auditLogBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {
+	logs, err := getServiceCatalog(ctx).AuditEventService.GetAuditLogsByIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
 
-	log, ok := data.(models.AuditLog)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
-
-	return &log, nil
-}
-
-// auditLogBatchFunc loads each log through the service, which checks access per log. A log the caller can't view
-// is left out of the batch, so it loads as not found.
-func auditLogBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {
 	batch := loader.DataBatch{}
-	for _, id := range ids {
-		log, err := getServiceCatalog(ctx).AuditEventService.GetAuditLogByID(ctx, id)
-		if err != nil {
-			if code := errors.ErrorCode(err); code == errors.EForbidden || code == errors.ENotFound {
-				continue
-			}
-			return nil, err
-		}
-		batch[id] = *log
+	for _, log := range logs {
+		batch[log.Metadata.ID] = log
 	}
 
 	return batch, nil

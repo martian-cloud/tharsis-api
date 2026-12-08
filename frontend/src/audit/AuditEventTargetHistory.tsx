@@ -3,11 +3,9 @@ import graphql from 'babel-plugin-relay/macro';
 import { Suspense, useMemo } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useFragment, useLazyLoadQuery } from 'react-relay/hooks';
-import AuditEventActor from './AuditEventActor';
-import { useAuditEventDetails } from './AuditEventDetails';
-import { parseCanonicalJson, SectionLabel, targetLabel } from './AuditEventField';
+import { SectionLabel } from './AuditEventField';
 import { DAY, TargetFilter, useAuditEventView } from './search/AuditEventFilters';
-import { genericSummary, summaryVerb } from './auditEventSummary';
+import { eventTitle } from './auditEventSummary';
 import { useAuditEventTime } from './auditEventTime';
 import { AuditEventTargetHistoryEntryFragment_event$key } from './__generated__/AuditEventTargetHistoryEntryFragment_event.graphql';
 import { AuditEventTargetHistoryQuery } from './__generated__/AuditEventTargetHistoryQuery.graphql';
@@ -22,33 +20,19 @@ interface Props {
     occurredAt: string
 }
 
+// HistoryEntry is one earlier event on the target: when, and what happened, as its row's title says.
 function HistoryEntry({ fragmentRef }: { fragmentRef: AuditEventTargetHistoryEntryFragment_event$key }) {
     const data = useFragment<AuditEventTargetHistoryEntryFragment_event$key>(graphql`
         fragment AuditEventTargetHistoryEntryFragment_event on AuditEvent {
             occurredAt
             action
-            canonicalJson
             outcome {
                 result
-            }
-            targets {
-                name
-                groupPath
-            }
-            actor {
-                ...AuditEventActorFragment_actor
-            }
-            details {
-                ...AuditEventDetailsFragment_details
             }
         }
     `, fragmentRef);
     const { at, clock } = useAuditEventTime();
-
-    const recorded = useMemo(() => parseCanonicalJson(data.canonicalJson), [data.canonicalJson]);
-
-    const details = useAuditEventDetails(data.details, recorded?.details);
-    const summary = details.summary ?? genericSummary(data.action, data.targets[0] ? targetLabel(data.targets[0]) : null);
+    const result = data.outcome.result;
 
     return (
         <Box sx={{ display: 'grid', gridTemplateColumns: '14px minmax(0, 1fr)', gap: 1.25 }}>
@@ -59,9 +43,8 @@ function HistoryEntry({ fragmentRef }: { fragmentRef: AuditEventTargetHistoryEnt
             <Typography variant="body2" sx={{ pb: 1.25 }}>
                 <Box component="span" color="text.secondary">{at(data.occurredAt).format(`MMM D · ${clock()}`)}</Box>
                 {' · '}
-                <Box component="span" sx={{ fontWeight: 500 }}><AuditEventActor fragmentRef={data.actor} variant="name" /></Box>
-                {' '}
-                <Box component="span" color="text.secondary">{summaryVerb(summary, data.outcome.result)} {summary.object}{summary.rest}</Box>
+                {eventTitle(data.action, result)}
+                {result !== 'SUCCESS' && <Box component="span" color="error.main">{` · ${result === 'DENIED' ? 'denied' : 'failed'}`}</Box>}
             </Typography>
         </Box>
     );
@@ -72,16 +55,18 @@ function History({ target, occurredAt, namespacePath, maxDays }: Props & { names
         const end = new Date(occurredAt).getTime();
         return {
             namespacePath,
-            targetId: target.resourceId,
             first: HISTORY_SIZE,
-            timeRangeEnd: new Date(end).toISOString(),
-            timeRangeStart: new Date(end - maxDays * DAY).toISOString(),
+            filter: {
+                targetId: target.resourceId,
+                timeRangeEnd: new Date(end).toISOString(),
+                timeRangeStart: new Date(end - maxDays * DAY).toISOString(),
+            },
         };
     }, [namespacePath, target.resourceId, occurredAt, maxDays]);
 
     const data = useLazyLoadQuery<AuditEventTargetHistoryQuery>(graphql`
-        query AuditEventTargetHistoryQuery($namespacePath: String, $targetId: ID, $first: Int, $timeRangeStart: Time, $timeRangeEnd: Time) {
-            auditEvents(namespacePath: $namespacePath, targetId: $targetId, first: $first, timeRangeStart: $timeRangeStart, timeRangeEnd: $timeRangeEnd) {
+        query AuditEventTargetHistoryQuery($namespacePath: String, $first: Int, $filter: AuditEventFilter) {
+            auditEvents(namespacePath: $namespacePath, first: $first, filter: $filter) {
                 edges {
                     node {
                         id

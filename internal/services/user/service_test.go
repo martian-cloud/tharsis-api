@@ -2,6 +2,7 @@ package user
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -603,7 +606,7 @@ func TestSetNotificationPreference(t *testing.T) {
 }
 
 func TestUpdateAdminStatusForUser(t *testing.T) {
-	userID := "user-1"
+	userID := userTestTargetUserID
 
 	type testCase struct {
 		name            string
@@ -713,14 +716,21 @@ func TestUpdateAdminStatusForUser(t *testing.T) {
 			logger, _ := logger.NewForTest()
 
 			dbClient := &db.Client{
-				Users: mockUsers,
+				Users:        mockUsers,
+				Transactions: userTestTransactions(t),
+			}
+			rec := audittest.Stub(t, dbClient)
+
+			callerUserID := tc.callerUserID
+			if callerUserID == "" {
+				callerUserID = userTestCallerUserID
 			}
 
 			var mockCaller auth.Caller
 			if tc.callerType == "user" {
 				callerUser := &models.User{
 					Metadata: models.ResourceMetadata{
-						ID: tc.callerUserID,
+						ID: callerUserID,
 					},
 					Username: "calling user",
 					Admin:    tc.callerIsAdmin,
@@ -751,6 +761,7 @@ func TestUpdateAdminStatusForUser(t *testing.T) {
 
 			if tc.expectErrorCode != "" {
 				assert.Equal(t, tc.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -760,6 +771,11 @@ func TestUpdateAdminStatusForUser(t *testing.T) {
 			if !tc.newAdminStatus {
 				assert.Nil(t, actualUser.AdminModeExpiration)
 			}
+
+			assert.Equal(t, []audit.Action{audit.ActionUserAdminStatusUpdate}, rec.Actions())
+			event := rec.Event(audit.ActionUserAdminStatusUpdate)
+			assert.Equal(t, []audit.Target{{Type: trn.TypeUser, ID: userID}}, event.Targets)
+			assert.JSONEq(t, fmt.Sprintf(`{"admin":%t,"previous":{"admin":%t}}`, tc.expectAdmin, !tc.expectAdmin), string(event.Details))
 		})
 	}
 }
@@ -1121,10 +1137,10 @@ func TestGetUserSessionByTRN(t *testing.T) {
 }
 
 func TestRevokeUserSession(t *testing.T) {
-	userID := "user-id"
-	adminUserID := "admin-user-id"
-	otherUserID := "other-user-id"
-	userSessionID := "user-session-id"
+	userID := userTestTargetUserID
+	adminUserID := userTestCallerUserID
+	otherUserID := "0193a1b2-0000-7000-8000-000000000304"
+	userSessionID := userTestUserSessionID
 
 	testCases := []struct {
 		name            string
@@ -1207,7 +1223,9 @@ func TestRevokeUserSession(t *testing.T) {
 
 			dbClient := &db.Client{
 				UserSessions: mockUserSessions,
+				Transactions: userTestTransactions(t),
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			if tc.name == "session not found" {
 				mockUserSessions.On("GetUserSessionByID", mock.Anything, tc.input.UserSessionID).Return(nil, nil)
@@ -1250,17 +1268,23 @@ func TestRevokeUserSession(t *testing.T) {
 				if tc.expectErrorCode != "" {
 					assert.Equal(t, tc.expectErrorCode, errors.ErrorCode(err))
 				}
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+			assert.Equal(t, []audit.Action{audit.ActionUserSessionRevoke}, rec.Actions())
+			assert.Equal(t, []audit.Target{
+				{Type: trn.TypeUserSession, ID: userSessionID},
+				{Type: trn.TypeUser, ID: userID},
+			}, rec.Event(audit.ActionUserSessionRevoke).Targets)
 		})
 	}
 }
 
 func TestService_CreateUser(t *testing.T) {
 	userID := "user-id-1"
-	adminUserID := "admin-user-id"
+	adminUserID := userTestCallerUserID
 
 	type testCase struct {
 		name            string
@@ -1406,18 +1430,19 @@ func TestService_CreateUser(t *testing.T) {
 			if !tc.expectError {
 				mockUsers.On("CreateUser", mock.Anything, mock.MatchedBy(func(user *models.User) bool {
 					return user.Username == tc.input.Username && user.Email == tc.input.Email && user.Admin == tc.input.Admin
-				})).Return(&models.User{
-					Metadata: models.ResourceMetadata{ID: "new-user-id"},
-					Username: tc.input.Username,
-					Email:    tc.input.Email,
-					Admin:    tc.input.Admin,
-					Active:   true,
-				}, nil)
+				})).Return(func(_ context.Context, user *models.User) (*models.User, error) {
+					// The database returns the stored user, password hash included.
+					created := *user
+					created.Metadata.ID = userTestTargetUserID
+					return &created, nil
+				})
 			}
 
 			dbClient := &db.Client{
-				Users: mockUsers,
+				Users:        mockUsers,
+				Transactions: userTestTransactions(t),
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			testService := NewService(logger, dbClient, nil)
@@ -1429,10 +1454,17 @@ func TestService_CreateUser(t *testing.T) {
 				if tc.expectErrorCode != "" {
 					assert.Equal(t, tc.expectErrorCode, errors.ErrorCode(err))
 				}
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+			assert.Equal(t, []audit.Action{audit.ActionUserCreate}, rec.Actions())
+			expectDetails := fmt.Sprintf(`{"source":"admin","admin":%t}`, tc.input.Admin)
+			if tc.input.Password != nil {
+				expectDetails = fmt.Sprintf(`{"source":"admin","admin":%t,"password_set":true}`, tc.input.Admin)
+			}
+			assert.JSONEq(t, expectDetails, string(rec.Event(audit.ActionUserCreate).Details))
 			assert.Equal(t, tc.input.Username, result.Username)
 			assert.Equal(t, tc.input.Email, result.Email)
 			assert.Equal(t, tc.input.Admin, result.Admin)
@@ -1443,8 +1475,8 @@ func TestService_CreateUser(t *testing.T) {
 
 func TestService_DeleteUser(t *testing.T) {
 	userID := "user-id-1"
-	adminUserID := "admin-user-id"
-	targetUserID := "target-user-id"
+	adminUserID := userTestCallerUserID
+	targetUserID := userTestTargetUserID
 
 	type testCase struct {
 		name            string
@@ -1543,8 +1575,10 @@ func TestService_DeleteUser(t *testing.T) {
 			}
 
 			dbClient := &db.Client{
-				Users: mockUsers,
+				Users:        mockUsers,
+				Transactions: userTestTransactions(t),
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			testService := NewService(logger, dbClient, nil)
@@ -1556,18 +1590,21 @@ func TestService_DeleteUser(t *testing.T) {
 				if tc.expectErrorCode != "" {
 					assert.Equal(t, tc.expectErrorCode, errors.ErrorCode(err))
 				}
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+			assert.Equal(t, []audit.Action{audit.ActionUserDelete}, rec.Actions())
+			assert.Equal(t, []audit.Target{{Type: trn.TypeUser, ID: targetUserID}}, rec.Event(audit.ActionUserDelete).Targets)
 		})
 	}
 }
 
 func TestService_SetUserPassword(t *testing.T) {
-	userID := "user-id-1"
-	adminUserID := "admin-user-id"
-	targetUserID := "target-user-id"
+	userID := userTestTargetUserID
+	adminUserID := userTestCallerUserID
+	targetUserID := "0193a1b2-0000-7000-8000-000000000304"
 
 	type testCase struct {
 		name            string
@@ -1682,8 +1719,10 @@ func TestService_SetUserPassword(t *testing.T) {
 			}
 
 			dbClient := &db.Client{
-				Users: mockUsers,
+				Users:        mockUsers,
+				Transactions: userTestTransactions(t),
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			testService := NewService(logger, dbClient, nil)
@@ -1695,11 +1734,14 @@ func TestService_SetUserPassword(t *testing.T) {
 				if tc.expectErrorCode != "" {
 					assert.Equal(t, tc.expectErrorCode, errors.ErrorCode(err))
 				}
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.input.UserID, result.Metadata.ID)
+			assert.Equal(t, []audit.Action{audit.ActionUserPasswordSet}, rec.Actions())
+			assert.JSONEq(t, `{}`, string(rec.Event(audit.ActionUserPasswordSet).Details))
 		})
 	}
 }
@@ -2599,7 +2641,7 @@ func TestActivateAdminMode(t *testing.T) {
 					payload := string(event.Payload)
 					return strings.Contains(string(event.Payload), `"action":"user.admin_mode_activate"`) &&
 						event.RootGroupID == nil &&
-						strings.Contains(payload, `"details_schema":"admin_mode"`) &&
+						strings.Contains(payload, `"details_schema":"expiry"`) &&
 						strings.Contains(payload, `"expires_at":"`) &&
 						strings.Contains(payload, `"targets":[{"id":"`+adminUserID+`","type":"user"}]`) &&
 						!strings.Contains(payload, `"admin_mode":true`)
@@ -2770,4 +2812,20 @@ func TestSetNotificationPreferenceInputValidate(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+// Record IDs the audit writer accepts as targets and actors.
+const (
+	userTestTargetUserID  = "0193a1b2-0000-7000-8000-000000000301"
+	userTestCallerUserID  = "0193a1b2-0000-7000-8000-000000000302"
+	userTestUserSessionID = "0193a1b2-0000-7000-8000-000000000303"
+)
+
+// userTestTransactions returns transactions that run on the caller's context, for tests that may not reach them.
+func userTestTransactions(t *testing.T) *db.MockTransactions {
+	mockTransactions := db.NewMockTransactions(t)
+	mockTransactions.On("BeginTx", mock.Anything).Return(func(ctx context.Context) (context.Context, error) { return ctx, nil }).Maybe()
+	mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
+	mockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
+	return mockTransactions
 }

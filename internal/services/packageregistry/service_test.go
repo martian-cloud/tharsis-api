@@ -2,6 +2,9 @@ package packageregistry
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +14,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	corepkg "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/packageregistry"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
@@ -23,7 +28,7 @@ import (
 
 func TestCreatePackage(t *testing.T) {
 	groupID := "group-id"
-	packageID := "package-id"
+	packageID := testPackageID
 	packageName := "my-package"
 
 	tests := []struct {
@@ -73,13 +78,17 @@ func TestCreatePackage(t *testing.T) {
 
 			if test.authError == nil {
 				mockGroups.On("GetGroupByID", mock.Anything, groupID).
-					Return(&models.Group{Metadata: models.ResourceMetadata{ID: groupID}}, nil)
+					Return(&models.Group{Metadata: models.ResourceMetadata{ID: groupID}, FullPath: "test-group"}, nil)
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 
 				mockPackages.On("CreatePackage", mock.Anything, mock.Anything).
-					Return(&models.Package{Metadata: models.ResourceMetadata{ID: packageID}, Name: packageName, GroupID: groupID}, nil)
+					Return(func(_ context.Context, pkg *models.Package) (*models.Package, error) {
+						created := *pkg
+						created.Metadata.ID = packageID
+						return &created, nil
+					})
 
 				// Called inside the transaction to check the resource limit.
 				mockPackages.On("GetPackages", mock.Anything, mock.Anything).
@@ -101,6 +110,7 @@ func TestCreatePackage(t *testing.T) {
 				Transactions:   mockTransactions,
 				ResourceLimits: mockResourceLimits,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 			service := NewService(testLogger, &dbClient, limits.NewLimitChecker(&dbClient), nil)
@@ -113,14 +123,18 @@ func TestCreatePackage(t *testing.T) {
 
 			assert.NoError(t, err)
 			assert.Equal(t, packageID, pkg.Metadata.ID)
+
+			require.Equal(t, []audit.Action{audit.ActionPackageCreate}, rec.Actions())
+			assert.JSONEq(t, `{"private":true}`, string(rec.Event(audit.ActionPackageCreate).Details))
+			testRequireActivity(t, rec, models.ActionCreate, models.TargetPackage, packageID, "test-group")
 		})
 	}
 }
 
 func TestCreatePackageVersion(t *testing.T) {
 	groupID := "group-id"
-	packageID := "package-id"
-	packageVersionID := "package-version-id"
+	packageID := testPackageID
+	packageVersionID := testPackageVersionID
 
 	tests := []struct {
 		name                   string
@@ -174,11 +188,15 @@ func TestCreatePackageVersion(t *testing.T) {
 				mockPackageVersions.On("GetPackageVersions", mock.Anything, mock.Anything).
 					Return(&db.PackageVersionsResult{PageInfo: &pagination.PageInfo{TotalCount: pagination.StaticCount(test.injectVersionsInPeriod)}}, nil).Once()
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 
 				mockPackageVersions.On("CreatePackageVersion", mock.Anything, mock.Anything).
-					Return(&models.PackageVersion{Metadata: models.ResourceMetadata{ID: packageVersionID, CreationTimestamp: ptr.Time(time.Now())}, PackageID: packageID}, nil)
+					Return(&models.PackageVersion{
+						Metadata:        models.ResourceMetadata{ID: packageVersionID, CreationTimestamp: ptr.Time(time.Now())},
+						PackageID:       packageID,
+						SemanticVersion: "1.0.0",
+					}, nil)
 
 				mockResourceLimits.On("GetResourceLimit", mock.Anything, mock.Anything).
 					Return(&models.ResourceLimit{Value: test.limit}, nil)
@@ -194,6 +212,7 @@ func TestCreatePackageVersion(t *testing.T) {
 				Transactions:    mockTransactions,
 				ResourceLimits:  mockResourceLimits,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 			service := NewService(testLogger, &dbClient, limits.NewLimitChecker(&dbClient), nil)
@@ -209,6 +228,12 @@ func TestCreatePackageVersion(t *testing.T) {
 
 			assert.NoError(t, err)
 			assert.Equal(t, packageVersionID, pv.Metadata.ID)
+
+			require.Equal(t, []audit.Action{audit.ActionPackageVersionCreate}, rec.Actions())
+			event := rec.Event(audit.ActionPackageVersionCreate)
+			assert.Equal(t, []string{packageVersionID, packageID}, testTargetIDs(event))
+			assert.JSONEq(t, `{"version":"1.0.0"}`, string(event.Details))
+			testRequireActivity(t, rec, models.ActionCreate, models.TargetPackageVersion, packageVersionID, "test-group")
 		})
 	}
 }
@@ -282,6 +307,142 @@ func TestUploadPackageVersion(t *testing.T) {
 			assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
 		})
 	}
+}
+
+// TestUploadPackageVersionReupload covers re-uploading a mutable version: only a content change is recorded,
+// as package_version.update.
+func TestUploadPackageVersionReupload(t *testing.T) {
+	oldContent := "old bundle"
+	oldSHASum := sha256.Sum256([]byte(oldContent))
+
+	tests := []struct {
+		name          string
+		content       string
+		expectChanged string
+	}{
+		{
+			name:    "re-upload with the same content records nothing",
+			content: oldContent,
+		},
+		{
+			name:    "re-upload with new content records an update",
+			content: "new bundle!",
+			expectChanged: fmt.Sprintf(`{"sha256":"%x","size_bytes":11,"previous":{"sha256":"%x","size_bytes":10}}`,
+				sha256.Sum256([]byte("new bundle!")), oldSHASum),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := context.Background()
+
+			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("RequirePermission", mock.Anything, models.UpdatePackagePermission, mock.Anything).Return(nil)
+			mockCaller.On("GetSubject").Return("mockSubject").Maybe()
+
+			pkg := globalPackage()
+			pkg.Metadata.ID = testPackageID
+			pkg.AllowMutableVersions = true
+
+			mockPackages := db.NewMockPackages(t)
+			mockPackages.On("GetPackageByID", mock.Anything, "pkg-1").Return(pkg, nil)
+
+			mockStore := corepkg.NewMockPackageStore(t)
+			mockStore.On("UploadPackageVersion", mock.Anything, mock.Anything, mock.Anything).
+				Return(func(_ context.Context, _ *models.PackageVersion, body io.Reader) (db.RetainObjectRefFunc, string, error) {
+					if _, err := io.ReadAll(body); err != nil {
+						return nil, "", err
+					}
+					return func(_ context.Context, _ string) error { return nil }, "package-key", nil
+				})
+
+			mockTransactions := db.NewMockTransactions(t)
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
+			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+
+			mockPackageVersions := db.NewMockPackageVersions(t)
+			mockPackageVersions.On("UpdatePackageVersion", mock.Anything, mock.Anything).
+				Return(func(_ context.Context, pv *models.PackageVersion) (*models.PackageVersion, error) { return pv, nil })
+
+			dbClient := &db.Client{
+				Packages:        mockPackages,
+				PackageVersions: mockPackageVersions,
+				Transactions:    mockTransactions,
+			}
+			rec := audittest.Stub(t, dbClient)
+
+			err := newTestPackageService(dbClient, mockStore).UploadPackageVersion(auth.WithCaller(ctx, mockCaller), &models.PackageVersion{
+				Metadata:        models.ResourceMetadata{ID: testPackageVersionID},
+				PackageID:       "pkg-1",
+				SemanticVersion: "1.0.0",
+				Status:          models.PackageVersionStatusUploaded,
+				SHASum:          oldSHASum[:],
+				Size:            len(oldContent),
+			}, strings.NewReader(test.content))
+			require.NoError(t, err)
+
+			if test.expectChanged == "" {
+				assert.Empty(t, rec.Actions())
+				assert.Empty(t, rec.ActivityEvents())
+				return
+			}
+
+			require.Equal(t, []audit.Action{audit.ActionPackageVersionUpdate}, rec.Actions())
+			event := rec.Event(audit.ActionPackageVersionUpdate)
+			assert.Equal(t, []string{testPackageVersionID, testPackageID}, testTargetIDs(event))
+			assert.JSONEq(t, test.expectChanged, string(event.Details))
+			testRequireActivity(t, rec, models.ActionUpdate, models.TargetPackageVersion, testPackageVersionID, "root/team")
+		})
+	}
+}
+
+// IDs that end up as audit event targets, which must be UUIDs.
+const (
+	testPackageID         = "0193a1b2-0000-7000-8000-000000000301"
+	testPackageVersionID  = "0193a1b2-0000-7000-8000-000000000302"
+	testPackageVersionID2 = "0193a1b2-0000-7000-8000-000000000303"
+	testPackageVersionID3 = "0193a1b2-0000-7000-8000-000000000304"
+	testUserID            = "0193a1b2-0000-7000-8000-000000000305"
+)
+
+// testUserCaller is a user caller for transactions, so audit events also write their activity events.
+func testUserCaller() *auth.UserCaller {
+	return auth.NewUserCaller(&models.User{Metadata: models.ResourceMetadata{ID: testUserID}, Username: "test-user"},
+		nil, nil, nil, nil)
+}
+
+// testRequireActivity requires that one activity event, attributed to testUserCaller, was written with the given
+// fields, and returns it.
+func testRequireActivity(
+	t *testing.T,
+	rec *audittest.Recorder,
+	action models.ActivityEventAction,
+	targetType models.ActivityEventTargetType,
+	targetID string,
+	namespacePath string,
+) *models.ActivityEvent {
+	t.Helper()
+	activityEvents := rec.ActivityEvents()
+	require.Len(t, activityEvents, 1)
+	activity := activityEvents[0]
+	assert.Equal(t, action, activity.Action)
+	assert.Equal(t, targetType, activity.TargetType)
+	assert.Equal(t, targetID, activity.TargetID)
+	require.NotNil(t, activity.NamespacePath)
+	assert.Equal(t, namespacePath, *activity.NamespacePath)
+	require.NotNil(t, activity.UserID)
+	assert.Equal(t, testUserID, *activity.UserID)
+	return activity
+}
+
+// testTargetIDs returns the IDs of an audit event's targets, in order.
+func testTargetIDs(event *audit.Event) []string {
+	ids := []string{}
+	for _, target := range event.Targets {
+		ids = append(ids, target.ID)
+	}
+	return ids
 }
 
 func newTestPackageService(dbClient *db.Client, store corepkg.PackageStore) Service {
@@ -597,13 +758,17 @@ func TestUpdatePackage(t *testing.T) {
 			setupMocks: func(mockCaller *auth.MockCaller, mockPackages *db.MockPackages, mockTransactions *db.MockTransactions) {
 				mockPackages.On("GetPackageByID", mock.Anything, "pkg-1").Return(globalPackage(), nil)
 				mockCaller.On("RequirePermission", mock.Anything, mock.Anything, mock.Anything).Return(nil)
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(context.Background(), mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(context.Background(), testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockPackages.On("UpdatePackage", mock.Anything, mock.Anything).
-					Return(&models.Package{Metadata: models.ResourceMetadata{ID: "pkg-1"}}, nil)
+					Return(func(_ context.Context, pkg *models.Package) (*models.Package, error) {
+						updated := *pkg
+						updated.Metadata.ID = testPackageID
+						return &updated, nil
+					})
 			},
-			wantID: "pkg-1",
+			wantID: testPackageID,
 		},
 		{
 			name: "returns not found when the package does not exist",
@@ -624,6 +789,7 @@ func TestUpdatePackage(t *testing.T) {
 			tt.setupMocks(mockCaller, mockPackages, mockTransactions)
 
 			dbClient := &db.Client{Packages: mockPackages, Transactions: mockTransactions}
+			rec := audittest.Stub(t, dbClient)
 			got, err := newTestPackageService(dbClient, nil).UpdatePackage(
 				auth.WithCaller(ctx, mockCaller),
 				&UpdatePackageInput{ID: "pkg-1", Description: ptr.String("updated")},
@@ -637,6 +803,11 @@ func TestUpdatePackage(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			assert.Equal(t, tt.wantID, got.Metadata.ID)
+
+			require.Equal(t, []audit.Action{audit.ActionPackageUpdate}, rec.Actions())
+			assert.JSONEq(t, `{"changed_fields":["description"],"private":false,"allow_mutable_versions":false}`,
+				string(rec.Event(audit.ActionPackageUpdate).Details))
+			testRequireActivity(t, rec, models.ActionUpdate, models.TargetPackage, testPackageID, "root/team")
 		})
 	}
 }
@@ -650,14 +821,21 @@ func TestDeletePackage(t *testing.T) {
 
 		mockPackages := db.NewMockPackages(t)
 		mockTransactions := db.NewMockTransactions(t)
-		mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(context.Background(), mockCaller), nil)
+		mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(context.Background(), testUserCaller()), nil)
 		mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 		mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 		mockPackages.On("DeletePackage", mock.Anything, mock.Anything).Return(nil)
 
 		dbClient := &db.Client{Packages: mockPackages, Transactions: mockTransactions}
-		err := newTestPackageService(dbClient, nil).DeletePackage(auth.WithCaller(ctx, mockCaller), globalPackage())
+		rec := audittest.Stub(t, dbClient)
+		pkg := globalPackage()
+		pkg.Metadata.ID = testPackageID
+		err := newTestPackageService(dbClient, nil).DeletePackage(auth.WithCaller(ctx, mockCaller), pkg)
 		require.NoError(t, err)
+
+		require.Equal(t, []audit.Action{audit.ActionPackageDelete}, rec.Actions())
+		activity := testRequireActivity(t, rec, models.ActionDeleteChildResource, models.TargetGroup, "group-1", "root/team")
+		assert.JSONEq(t, `{"name":"my-package","id":"`+testPackageID+`","type":"PACKAGE"}`, string(activity.Payload))
 	})
 }
 
@@ -688,26 +866,26 @@ func TestDeletePackageVersion(t *testing.T) {
 	}{
 		{
 			name:     "deleting a non-latest version promotes nothing",
-			toDelete: packageVersion("pv-1", "1.0.0", false),
+			toDelete: packageVersion(testPackageVersionID, "1.0.0", false),
 		},
 		{
 			name:     "deleting the latest version promotes the highest remaining version",
-			toDelete: packageVersion("pv-3", "2.0.0", true),
+			toDelete: packageVersion(testPackageVersionID3, "2.0.0", true),
 			remaining: []models.PackageVersion{
-				*packageVersion("pv-1", "1.0.0", false),
-				*packageVersion("pv-3", "2.0.0", true),
-				*packageVersion("pv-2", "1.10.0", false),
+				*packageVersion(testPackageVersionID, "1.0.0", false),
+				*packageVersion(testPackageVersionID3, "2.0.0", true),
+				*packageVersion(testPackageVersionID2, "1.10.0", false),
 			},
-			wantPromotedID: "pv-2",
+			wantPromotedID: testPackageVersionID2,
 		},
 		{
 			name:      "deleting the only version promotes nothing",
-			toDelete:  packageVersion("pv-1", "1.0.0", true),
-			remaining: []models.PackageVersion{*packageVersion("pv-1", "1.0.0", true)},
+			toDelete:  packageVersion(testPackageVersionID, "1.0.0", true),
+			remaining: []models.PackageVersion{*packageVersion(testPackageVersionID, "1.0.0", true)},
 		},
 		{
 			name:            "subject does not have permission",
-			toDelete:        packageVersion("pv-1", "1.0.0", false),
+			toDelete:        packageVersion(testPackageVersionID, "1.0.0", false),
 			authError:       errors.New("Unauthorized", errors.WithErrorCode(errors.EForbidden)),
 			expectErrorCode: errors.EForbidden,
 		},
@@ -721,8 +899,10 @@ func TestDeletePackageVersion(t *testing.T) {
 			mockCaller.On("GetSubject").Return("mockSubject").Maybe()
 			mockCaller.On("RequirePermission", mock.Anything, models.UpdatePackagePermission, mock.Anything).Return(test.authError)
 
+			pkg := globalPackage()
+			pkg.Metadata.ID = testPackageID
 			mockPackages := db.NewMockPackages(t)
-			mockPackages.On("GetPackageByID", mock.Anything, "pkg-1").Return(globalPackage(), nil)
+			mockPackages.On("GetPackageByID", mock.Anything, "pkg-1").Return(pkg, nil)
 
 			mockPackageVersions := db.NewMockPackageVersions(t)
 			mockTransactions := db.NewMockTransactions(t)
@@ -733,7 +913,7 @@ func TestDeletePackageVersion(t *testing.T) {
 						Return(&db.PackageVersionsResult{PackageVersions: test.remaining}, nil).Once()
 				}
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -752,6 +932,7 @@ func TestDeletePackageVersion(t *testing.T) {
 				PackageVersions: mockPackageVersions,
 				Transactions:    mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			err := newTestPackageService(dbClient, nil).DeletePackageVersion(auth.WithCaller(ctx, mockCaller), test.toDelete)
 
@@ -761,6 +942,14 @@ func TestDeletePackageVersion(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
+
+			require.Equal(t, []audit.Action{audit.ActionPackageVersionDelete}, rec.Actions())
+			event := rec.Event(audit.ActionPackageVersionDelete)
+			assert.Equal(t, []string{test.toDelete.Metadata.ID, testPackageID}, testTargetIDs(event))
+			assert.JSONEq(t, `{"version":"`+test.toDelete.SemanticVersion+`"}`, string(event.Details))
+			activity := testRequireActivity(t, rec, models.ActionDeleteChildResource, models.TargetGroup, "group-1", "root/team")
+			assert.JSONEq(t, `{"name":"`+test.toDelete.SemanticVersion+`","id":"`+test.toDelete.Metadata.ID+`","type":"PACKAGE_VERSION"}`,
+				string(activity.Payload))
 		})
 	}
 }

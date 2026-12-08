@@ -8,7 +8,7 @@ import { Link as LinkRouter } from 'react-router-dom';
 import Timestamp from '../common/Timestamp';
 import LabelList from './labels/LabelList';
 import { WorkspaceSearchListItemFragment_workspace$key } from './__generated__/WorkspaceSearchListItemFragment_workspace.graphql';
-import NamespaceAvatar from '../common/NamespaceAvatar';
+import NamespaceIcon from '../common/NamespaceIcon';
 
 interface Props {
     workspaceKey: WorkspaceSearchListItemFragment_workspace$key
@@ -53,7 +53,7 @@ function WorkspaceSearchListItem(props: Props) {
                     display: "flex",
                     alignItems: "center"
                 }}>
-                <NamespaceAvatar name={data.name} type="workspace" sx={{ marginRight: 2 }} />
+                <NamespaceIcon type="workspace" sx={{ mr: 1 }} />
                 <Box sx={{
                     display: 'flex',
                     flexDirection: 'column',

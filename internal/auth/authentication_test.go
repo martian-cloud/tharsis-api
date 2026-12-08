@@ -24,7 +24,7 @@ func TestAuthenticator_Authenticate(t *testing.T) {
 	tests := []struct {
 		name               string
 		tokenString        string
-		mockSetup          func(*mockTokenAuthenticator)
+		mockSetup          func(*MockTokenAuthenticator)
 		expectCaller       Caller
 		expectErrorMessage string
 	}{
@@ -41,7 +41,7 @@ func TestAuthenticator_Authenticate(t *testing.T) {
 		{
 			name:        "successful authentication",
 			tokenString: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJ0ZXN0LWlzc3VlciJ9.FVmNJJmSuLYbN5E-8qHFDRuBsJgbqbDF7zKhpUGdzA8",
-			mockSetup: func(m *mockTokenAuthenticator) {
+			mockSetup: func(m *MockTokenAuthenticator) {
 				m.On("Use", mock.Anything).Return(true)
 				m.On("Authenticate", mock.Anything, "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJ0ZXN0LWlzc3VlciJ9.FVmNJJmSuLYbN5E-8qHFDRuBsJgbqbDF7zKhpUGdzA8", true).Return(&UserCaller{}, nil)
 			},
@@ -50,7 +50,7 @@ func TestAuthenticator_Authenticate(t *testing.T) {
 		{
 			name:        "authenticator returns error",
 			tokenString: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJ0ZXN0LWlzc3VlciJ9.FVmNJJmSuLYbN5E-8qHFDRuBsJgbqbDF7zKhpUGdzA8",
-			mockSetup: func(m *mockTokenAuthenticator) {
+			mockSetup: func(m *MockTokenAuthenticator) {
 				m.On("Use", mock.Anything).Return(true)
 				m.On("Authenticate", mock.Anything, "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJ0ZXN0LWlzc3VlciJ9.FVmNJJmSuLYbN5E-8qHFDRuBsJgbqbDF7zKhpUGdzA8", true).Return(nil, errors.New("authentication failed"))
 			},
@@ -59,7 +59,7 @@ func TestAuthenticator_Authenticate(t *testing.T) {
 		{
 			name:        "no authenticator found for token",
 			tokenString: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJ0ZXN0LWlzc3VlciJ9.FVmNJJmSuLYbN5E-8qHFDRuBsJgbqbDF7zKhpUGdzA8",
-			mockSetup: func(m *mockTokenAuthenticator) {
+			mockSetup: func(m *MockTokenAuthenticator) {
 				m.On("Use", mock.Anything).Return(false)
 			},
 			expectErrorMessage: "token issuer test-issuer is not allowed",
@@ -68,13 +68,13 @@ func TestAuthenticator_Authenticate(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			mockTokenAuth := newMockTokenAuthenticator(t)
+			mockTokenAuth := NewMockTokenAuthenticator(t)
 
 			if test.mockSetup != nil {
 				test.mockSetup(mockTokenAuth)
 			}
 
-			authenticator := newAuthenticator(nil, []tokenAuthenticator{mockTokenAuth})
+			authenticator := newAuthenticator(nil, []TokenAuthenticator{mockTokenAuth})
 
 			caller, err := authenticator.Authenticate(context.Background(), test.tokenString, true)
 
@@ -92,7 +92,7 @@ func TestAuthenticator_Authenticate(t *testing.T) {
 
 func TestNewAuthenticator(t *testing.T) {
 	t.Run("creates authenticator with correct token authenticators", func(t *testing.T) {
-		mockUserAuth := &UserAuth{}
+		mockUserAuth := NewMockTokenAuthenticator(t)
 		mockFederatedRegistryAuth := &FederatedRegistryAuth{}
 		mockIDP := sign.NewMockJWTKeyManager(t)
 		mockDBClient := &db.Client{}
@@ -594,7 +594,7 @@ func TestErrorReason(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			result := errorReason(test.err)
+			result := ErrorReason(test.err)
 			assert.Equal(t, test.expected, result)
 		})
 	}

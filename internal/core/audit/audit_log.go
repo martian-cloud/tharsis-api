@@ -9,6 +9,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 // LogRecoveredDetails is the audit_log.recovered details schema.
@@ -65,7 +66,7 @@ func NewAuditLogRecoveredEvent(ctx context.Context, piiKeys *PIIKeyring, log *mo
 		Action:        ActionAuditLogRecovered,
 		DetailsSchema: catalog[ActionAuditLogRecovered].detailsSchema,
 		Actor:         actor,
-		Targets:       []Target{{Type: TargetTypeAuditLog, ID: log.Metadata.ID}},
+		Targets:       []Target{{Type: trn.TypeAuditLog, ID: log.Metadata.ID}},
 		Outcome:       Outcome{Result: OutcomeResultSuccess},
 		RequestID:     auth.GetRequestID(ctx),
 		Request:       resolveRequest(ctx, actor),

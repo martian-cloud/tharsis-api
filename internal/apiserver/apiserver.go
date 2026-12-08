@@ -26,6 +26,8 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/asynctask"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/idp"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/usersession"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	auditworker "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/worker"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/cleanup"
@@ -220,6 +222,7 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 		eventManager,
 		cfg,
 		emailEnqueuer,
+		audit.SigningKeyStatusRecorder(dbClient),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize identity provider: %w", err)
@@ -230,6 +233,7 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 		EventManager:       eventManager,
 		Plugin:             pluginCatalog.SigningKeyProvider,
 		PluginType:         cfg.SigningKeyProviderPluginType,
+		RecordStatusChange: audit.SigningKeyStatusRecorder(dbClient),
 		DecommissionPeriod: time.Duration(cfg.AuditCheckpointKeyDecommissionPeriodDays) * 24 * time.Hour,
 	})
 	if err != nil {
@@ -243,13 +247,13 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 	auditPIIKeyring := audit.NewPIIKeyring(dbClient, pluginCatalog.SecretManager, cfg.SecretManagerPluginType)
 	auditPIIKeyring.Start(ctx, logger)
 
-	userAuth := auth.NewUserAuth(ctx, cfg.OauthProviders, logger, dbClient, maintenanceMonitor, openIDConfigFetcher, cfg.AdminUserEmail)
+	userAuth := idp.NewAuthenticator(ctx, cfg.OauthProviders, logger, dbClient, maintenanceMonitor, openIDConfigFetcher, cfg.AdminUserEmail)
 	federatedRegistryAuth := auth.NewFederatedRegistryAuth(ctx, cfg.FederatedRegistryTrustPolicies, logger, openIDConfigFetcher, dbClient)
 
 	inheritedSettingsResolver := namespace.NewInheritedSettingResolver(dbClient)
 
 	authenticator := auth.NewAuthenticator(userAuth, federatedRegistryAuth, jwtKeyManager, dbClient, maintenanceMonitor, cfg.JWTIssuerURL)
-	userSessionManager, err := auth.NewUserSessionManager(
+	userSessionManager, err := usersession.NewManager(
 		dbClient,
 		jwtKeyManager,
 		authenticator,
@@ -334,7 +338,7 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 	// Start the audit log's partition maintenance and log workers. Tiles and checkpoints go to the object store
 	// plugin itself, never the tracked store: audit objects have no owner row, so the janitor would reclaim them.
 	auditworker.Start(ctx, logger, cfg.AuditEventLogging, dbClient, maintenanceMonitor, eventManager, pluginCatalog.ObjectStore, checkpointKeyManager,
-		auditPIIKeyring, time.Duration(cfg.AuditEventRetentionDays)*24*time.Hour)
+		auditPIIKeyring, cfg.AuditEventRetentionDays)
 
 	// Start namespace cleanup policy sweeper
 	cleanup.NewScheduler(

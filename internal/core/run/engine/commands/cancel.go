@@ -7,7 +7,7 @@ import (
 	"context"
 	"time"
 
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/statemachine"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
@@ -27,7 +27,7 @@ type CancelRunInput struct {
 }
 
 // CancelRun cancels a run (graceful or forced). It cancels the run's jobs,
-// transitions the run state machine, and records the cancel activity event in a
+// transitions the run state machine, and records the run.cancel audit event in a
 // single transaction.
 type CancelRun struct {
 	dbClient *db.Client
@@ -40,7 +40,7 @@ type CancelRun struct {
 	Updated *models.Run
 }
 
-// Prepare resolves the workspace namespace path used for the cancel activity
+// Prepare resolves the workspace namespace path used for the cancel audit
 // event. It runs before the transaction is opened.
 func (c *CancelRun) Prepare(ctx context.Context) error {
 	run, err := c.dbClient.Runs.GetRunByID(ctx, c.in.RunID)
@@ -69,6 +69,8 @@ func (c *CancelRun) Execute(ctx context.Context, input *types.ExecuteInput) erro
 	if err != nil {
 		return err
 	}
+
+	previousStatus := run.Status
 
 	// Verify run is in a valid state to be canceled
 	switch run.Status {
@@ -114,16 +116,8 @@ func (c *CancelRun) Execute(ctx context.Context, input *types.ExecuteInput) erro
 		return err
 	}
 
-	if _, err := activity.CreateActivityEvent(ctx, c.dbClient, &activity.CreateActivityEventInput{
-		NamespacePath: &c.namespacePath,
-		Action:        models.ActionUpdate,
-		TargetType:    models.TargetRun,
-		TargetID:      run.Metadata.ID,
-		Payload: &models.ActivityEventUpdateRunPayload{
-			Type: string(models.RunUpdateTypeCancel),
-		},
-	}); err != nil {
-		return errors.Wrap(err, "failed to create activity event")
+	if err := audit.CreateAuditEvent(ctx, c.dbClient, audit.RunCancel(run, c.namespacePath, c.in.Force, previousStatus)); err != nil {
+		return errors.Wrap(err, "failed to create audit event")
 	}
 
 	c.Updated = run

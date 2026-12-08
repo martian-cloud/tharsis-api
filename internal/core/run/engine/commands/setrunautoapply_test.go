@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/store"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/rules"
@@ -23,15 +25,15 @@ func TestSetRunAutoApply_Prepare(t *testing.T) {
 
 	t.Run("resolves the workspace namespace path", func(t *testing.T) {
 		mockRuns := db.NewMockRuns(t)
-		mockRuns.On("GetRunByID", ctx, "run-1").
-			Return(&models.Run{Metadata: models.ResourceMetadata{ID: "run-1"}, WorkspaceID: "ws-1"}, nil)
+		mockRuns.On("GetRunByID", ctx, auditTestRunID).
+			Return(&models.Run{Metadata: models.ResourceMetadata{ID: auditTestRunID}, WorkspaceID: "ws-1"}, nil)
 
 		mockWorkspaces := db.NewMockWorkspaces(t)
 		mockWorkspaces.On("GetWorkspaceByID", ctx, "ws-1").Return(&models.Workspace{FullPath: "groupA/ws"}, nil)
 
 		cmd := &SetRunAutoApply{
 			dbClient: &db.Client{Runs: mockRuns, Workspaces: mockWorkspaces},
-			in:       &SetRunAutoApplyInput{RunID: "run-1"},
+			in:       &SetRunAutoApplyInput{RunID: auditTestRunID},
 		}
 
 		require.NoError(t, cmd.Prepare(ctx))
@@ -40,8 +42,8 @@ func TestSetRunAutoApply_Prepare(t *testing.T) {
 
 	t.Run("enabling auto-apply enforces apply-stage rules", func(t *testing.T) {
 		mockRuns := db.NewMockRuns(t)
-		mockRuns.On("GetRunByID", ctx, "run-1").Return(&models.Run{
-			Metadata:    models.ResourceMetadata{ID: "run-1"},
+		mockRuns.On("GetRunByID", ctx, auditTestRunID).Return(&models.Run{
+			Metadata:    models.ResourceMetadata{ID: auditTestRunID},
 			WorkspaceID: "ws-1",
 			Apply:       &models.Apply{Status: models.ApplyCreated},
 		}, nil)
@@ -61,7 +63,7 @@ func TestSetRunAutoApply_Prepare(t *testing.T) {
 		cmd := &SetRunAutoApply{
 			dbClient:     &db.Client{Runs: mockRuns, Workspaces: mockWorkspaces, ManagedIdentities: mockManagedIdentities},
 			ruleEnforcer: mockRuleEnforcer,
-			in:           &SetRunAutoApplyInput{RunID: "run-1", AutoApply: true},
+			in:           &SetRunAutoApplyInput{RunID: auditTestRunID, AutoApply: true},
 		}
 
 		err := cmd.Prepare(ctx)
@@ -71,8 +73,8 @@ func TestSetRunAutoApply_Prepare(t *testing.T) {
 
 	t.Run("enabling auto-apply records the identities that passed the apply-stage rules", func(t *testing.T) {
 		mockRuns := db.NewMockRuns(t)
-		mockRuns.On("GetRunByID", ctx, "run-1").Return(&models.Run{
-			Metadata:    models.ResourceMetadata{ID: "run-1"},
+		mockRuns.On("GetRunByID", ctx, auditTestRunID).Return(&models.Run{
+			Metadata:    models.ResourceMetadata{ID: auditTestRunID},
 			WorkspaceID: "ws-1",
 			Apply:       &models.Apply{Status: models.ApplyCreated},
 		}, nil)
@@ -92,7 +94,7 @@ func TestSetRunAutoApply_Prepare(t *testing.T) {
 		cmd := &SetRunAutoApply{
 			dbClient:     &db.Client{Runs: mockRuns, Workspaces: mockWorkspaces, ManagedIdentities: mockManagedIdentities},
 			ruleEnforcer: mockRuleEnforcer,
-			in:           &SetRunAutoApplyInput{RunID: "run-1", AutoApply: true},
+			in:           &SetRunAutoApplyInput{RunID: auditTestRunID, AutoApply: true},
 		}
 
 		require.NoError(t, cmd.Prepare(ctx))
@@ -110,8 +112,8 @@ func TestSetRunAutoApply_Prepare(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				mockRuns := db.NewMockRuns(t)
-				mockRuns.On("GetRunByID", ctx, "run-1").Return(&models.Run{
-					Metadata:    models.ResourceMetadata{ID: "run-1"},
+				mockRuns.On("GetRunByID", ctx, auditTestRunID).Return(&models.Run{
+					Metadata:    models.ResourceMetadata{ID: auditTestRunID},
 					WorkspaceID: "ws-1",
 					AutoApply:   tc.current,
 					Apply:       &models.Apply{Status: models.ApplyCreated},
@@ -124,7 +126,7 @@ func TestSetRunAutoApply_Prepare(t *testing.T) {
 				cmd := &SetRunAutoApply{
 					dbClient:     &db.Client{Runs: mockRuns, Workspaces: mockWorkspaces},
 					ruleEnforcer: rules.NewMockRuleEnforcer(t),
-					in:           &SetRunAutoApplyInput{RunID: "run-1", AutoApply: tc.requested},
+					in:           &SetRunAutoApplyInput{RunID: auditTestRunID, AutoApply: tc.requested},
 				}
 
 				require.NoError(t, cmd.Prepare(ctx))
@@ -134,11 +136,11 @@ func TestSetRunAutoApply_Prepare(t *testing.T) {
 
 	t.Run("missing run yields not found", func(t *testing.T) {
 		mockRuns := db.NewMockRuns(t)
-		mockRuns.On("GetRunByID", ctx, "run-1").Return(nil, nil)
+		mockRuns.On("GetRunByID", ctx, auditTestRunID).Return(nil, nil)
 
 		cmd := &SetRunAutoApply{
 			dbClient: &db.Client{Runs: mockRuns},
-			in:       &SetRunAutoApplyInput{RunID: "run-1"},
+			in:       &SetRunAutoApplyInput{RunID: auditTestRunID},
 		}
 
 		err := cmd.Prepare(ctx)
@@ -148,15 +150,15 @@ func TestSetRunAutoApply_Prepare(t *testing.T) {
 
 	t.Run("missing workspace yields not found", func(t *testing.T) {
 		mockRuns := db.NewMockRuns(t)
-		mockRuns.On("GetRunByID", ctx, "run-1").
-			Return(&models.Run{Metadata: models.ResourceMetadata{ID: "run-1"}, WorkspaceID: "ws-1"}, nil)
+		mockRuns.On("GetRunByID", ctx, auditTestRunID).
+			Return(&models.Run{Metadata: models.ResourceMetadata{ID: auditTestRunID}, WorkspaceID: "ws-1"}, nil)
 
 		mockWorkspaces := db.NewMockWorkspaces(t)
 		mockWorkspaces.On("GetWorkspaceByID", ctx, "ws-1").Return(nil, nil)
 
 		cmd := &SetRunAutoApply{
 			dbClient: &db.Client{Runs: mockRuns, Workspaces: mockWorkspaces},
-			in:       &SetRunAutoApplyInput{RunID: "run-1"},
+			in:       &SetRunAutoApplyInput{RunID: auditTestRunID},
 		}
 
 		err := cmd.Prepare(ctx)
@@ -166,7 +168,7 @@ func TestSetRunAutoApply_Prepare(t *testing.T) {
 }
 
 func TestSetRunAutoApply_Execute(t *testing.T) {
-	ctx := auth.WithCaller(context.Background(), auth.NewServiceAccountCaller("sa-1", "sa/path", nil, nil, nil))
+	ctx := auth.WithCaller(context.Background(), auth.NewServiceAccountCaller(auditTestServiceAccountID, "sa/path", nil, nil, nil))
 
 	t.Run("enables auto-apply on a planning run and records an enable activity event", func(t *testing.T) {
 		mockActivityEvents := db.NewMockActivityEvents(t)
@@ -181,7 +183,7 @@ func TestSetRunAutoApply_Execute(t *testing.T) {
 		})).Return(&models.ActivityEvent{}, nil)
 
 		run := &models.Run{
-			Metadata:  models.ResourceMetadata{ID: "run-1"},
+			Metadata:  models.ResourceMetadata{ID: auditTestRunID},
 			Status:    models.RunPlanning,
 			AutoApply: false,
 			Plan:      models.Plan{ID: "plan-1", Status: models.PlanRunning},
@@ -190,9 +192,12 @@ func TestSetRunAutoApply_Execute(t *testing.T) {
 		runStore := store.NewRunStore(&db.Client{})
 		runStore.AddRun(run)
 
+		dbClient := &db.Client{ActivityEvents: mockActivityEvents}
+		rec := audittest.Stub(t, dbClient)
+
 		cmd := &SetRunAutoApply{
-			dbClient:      &db.Client{ActivityEvents: mockActivityEvents},
-			in:            &SetRunAutoApplyInput{RunID: "run-1", AutoApply: true, Actor: models.NewUserActor("user-1")},
+			dbClient:      dbClient,
+			in:            &SetRunAutoApplyInput{RunID: auditTestRunID, AutoApply: true, Actor: models.NewUserActor("user-1")},
 			namespacePath: "groupA/ws",
 			// As set by Prepare after the apply-stage rules passed.
 			managedIdentityIDs: []string{"mi-1"},
@@ -205,13 +210,16 @@ func TestSetRunAutoApply_Execute(t *testing.T) {
 		assert.Equal(t, []string{"mi-1"}, cmd.Updated.Apply.ManagedIdentityIDs)
 		// The rules were checked against the caller, so the caller authorized the apply.
 		assert.Equal(t, new(models.NewUserActor("user-1")), cmd.Updated.Apply.TriggeredBy)
+
+		require.Equal(t, []audit.Action{audit.ActionRunAutoApplySet}, rec.Actions())
+		assert.JSONEq(t, `{"enabled":true,"managed_identity_ids":["mi-1"],"previous":{"enabled":false}}`, string(rec.Event(audit.ActionRunAutoApplySet).Details))
 	})
 
 	t.Run("enabling auto-apply without a rule check from Prepare is refused", func(t *testing.T) {
 		// Prepare read auto-apply as already enabled and skipped the check, but it was disabled
 		// before Execute ran.
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunPlanning,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanRunning},
 			Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
@@ -221,7 +229,7 @@ func TestSetRunAutoApply_Execute(t *testing.T) {
 
 		cmd := &SetRunAutoApply{
 			dbClient: &db.Client{},
-			in:       &SetRunAutoApplyInput{RunID: "run-1", AutoApply: true},
+			in:       &SetRunAutoApplyInput{RunID: auditTestRunID, AutoApply: true},
 		}
 
 		err := cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore})
@@ -240,7 +248,7 @@ func TestSetRunAutoApply_Execute(t *testing.T) {
 		})).Return(&models.ActivityEvent{}, nil)
 
 		run := &models.Run{
-			Metadata:  models.ResourceMetadata{ID: "run-1"},
+			Metadata:  models.ResourceMetadata{ID: auditTestRunID},
 			Status:    models.RunPlanning,
 			AutoApply: true,
 			Plan:      models.Plan{ID: "plan-1", Status: models.PlanRunning},
@@ -254,12 +262,17 @@ func TestSetRunAutoApply_Execute(t *testing.T) {
 		runStore := store.NewRunStore(&db.Client{})
 		runStore.AddRun(run)
 
+		dbClient := &db.Client{ActivityEvents: mockActivityEvents}
+		rec := audittest.Stub(t, dbClient)
+
 		cmd := &SetRunAutoApply{
-			dbClient: &db.Client{ActivityEvents: mockActivityEvents},
-			in:       &SetRunAutoApplyInput{RunID: "run-1", AutoApply: false, Actor: models.NewUserActor("user-2")},
+			dbClient:      dbClient,
+			in:            &SetRunAutoApplyInput{RunID: auditTestRunID, AutoApply: false, Actor: models.NewUserActor("user-2")},
+			namespacePath: "groupA/ws",
 		}
 
 		require.NoError(t, cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore}))
+		assert.JSONEq(t, `{"enabled":false,"previous":{"enabled":true}}`, string(rec.Event(audit.ActionRunAutoApplySet).Details))
 		require.NotNil(t, cmd.Updated)
 		assert.False(t, cmd.Updated.AutoApply)
 		assert.Nil(t, cmd.Updated.Apply.ManagedIdentityIDs, "a manual apply is authorized when it is started")
@@ -271,7 +284,7 @@ func TestSetRunAutoApply_Execute(t *testing.T) {
 		mockActivityEvents := db.NewMockActivityEvents(t)
 
 		run := &models.Run{
-			Metadata:  models.ResourceMetadata{ID: "run-1"},
+			Metadata:  models.ResourceMetadata{ID: auditTestRunID},
 			Status:    models.RunPlanning,
 			AutoApply: true,
 			Plan:      models.Plan{ID: "plan-1", Status: models.PlanRunning},
@@ -281,8 +294,8 @@ func TestSetRunAutoApply_Execute(t *testing.T) {
 		runStore.AddRun(run)
 
 		cmd := &SetRunAutoApply{
-			dbClient: &db.Client{ActivityEvents: mockActivityEvents},
-			in:       &SetRunAutoApplyInput{RunID: "run-1", AutoApply: true, Actor: models.NewUserActor("user-2")},
+			dbClient: auditedDBClient(t, &db.Client{ActivityEvents: mockActivityEvents}),
+			in:       &SetRunAutoApplyInput{RunID: auditTestRunID, AutoApply: true, Actor: models.NewUserActor("user-2")},
 		}
 
 		require.NoError(t, cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore}))
@@ -296,7 +309,7 @@ func TestSetRunAutoApply_Execute(t *testing.T) {
 		mockActivityEvents := db.NewMockActivityEvents(t)
 
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunPlanning,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanRunning},
 		}
@@ -304,8 +317,8 @@ func TestSetRunAutoApply_Execute(t *testing.T) {
 		runStore.AddRun(run)
 
 		cmd := &SetRunAutoApply{
-			dbClient: &db.Client{ActivityEvents: mockActivityEvents},
-			in:       &SetRunAutoApplyInput{RunID: "run-1", AutoApply: true},
+			dbClient: auditedDBClient(t, &db.Client{ActivityEvents: mockActivityEvents}),
+			in:       &SetRunAutoApplyInput{RunID: auditTestRunID, AutoApply: true},
 		}
 
 		err := cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore})
@@ -318,7 +331,7 @@ func TestSetRunAutoApply_Execute(t *testing.T) {
 		mockActivityEvents := db.NewMockActivityEvents(t)
 
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunApplying,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
 			Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyRunning},
@@ -327,8 +340,8 @@ func TestSetRunAutoApply_Execute(t *testing.T) {
 		runStore.AddRun(run)
 
 		cmd := &SetRunAutoApply{
-			dbClient: &db.Client{ActivityEvents: mockActivityEvents},
-			in:       &SetRunAutoApplyInput{RunID: "run-1", AutoApply: true},
+			dbClient: auditedDBClient(t, &db.Client{ActivityEvents: mockActivityEvents}),
+			in:       &SetRunAutoApplyInput{RunID: auditTestRunID, AutoApply: true},
 		}
 
 		err := cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore})
@@ -341,7 +354,7 @@ func TestSetRunAutoApply_Execute(t *testing.T) {
 		mockActivityEvents := db.NewMockActivityEvents(t)
 
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   models.RunPlanned,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
 			Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
@@ -350,8 +363,8 @@ func TestSetRunAutoApply_Execute(t *testing.T) {
 		runStore.AddRun(run)
 
 		cmd := &SetRunAutoApply{
-			dbClient: &db.Client{ActivityEvents: mockActivityEvents},
-			in:       &SetRunAutoApplyInput{RunID: "run-1", AutoApply: true},
+			dbClient: auditedDBClient(t, &db.Client{ActivityEvents: mockActivityEvents}),
+			in:       &SetRunAutoApplyInput{RunID: auditTestRunID, AutoApply: true},
 		}
 
 		err := cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore})

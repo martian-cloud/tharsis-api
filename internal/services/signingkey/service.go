@@ -59,12 +59,11 @@ func (s *service) RotateSigningKey(ctx context.Context, input *RotateSigningKeyI
 		return nil, errors.New("invalid signing key usage %q", input.KeyUsage, errors.WithErrorCode(errors.EInvalid), errors.WithSpan(span))
 	}
 
+	// The key managers record the rotation's status changes in its transaction.
 	key, err := rotate(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to rotate %s signing key", input.KeyUsage, errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infof("%s rotated the %s signing key; the new key is %q", caller.GetSubject(), input.KeyUsage, key.Metadata.ID)
 
 	return key, nil
 }

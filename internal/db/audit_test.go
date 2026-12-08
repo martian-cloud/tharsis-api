@@ -187,101 +187,6 @@ func sequenceAll(ctx context.Context, t *testing.T, testClient *testClient, log 
 	return updated
 }
 
-func TestAuditPartitions(t *testing.T) {
-	ctx := t.Context()
-	testClient := newTestClient(ctx, t)
-	defer testClient.close(ctx)
-
-	partitions := testClient.client.AuditPartitions
-	now := time.Now().UTC()
-
-	require.NoError(t, partitions.EnsureAuditPartitions(ctx, now))
-	// Idempotent: a second run, as after a lease overlap, changes nothing.
-	require.NoError(t, partitions.EnsureAuditPartitions(ctx, now))
-
-	for i := 0; i <= auditPartitionsAhead; i++ {
-		has, err := partitions.HasAuditPartition(ctx, monthStart(now).AddDate(0, i, 0))
-		require.NoError(t, err)
-		assert.True(t, has, "month +%d", i)
-	}
-
-	has, err := partitions.HasAuditPartition(ctx, monthStart(now).AddDate(0, auditPartitionsAhead+1, 0))
-	require.NoError(t, err)
-	assert.False(t, has)
-
-	// Every partition's event_bytes uses lz4. LIKE copies compression only when asked, so a wrong setting is
-	// otherwise invisible.
-	rows, err := testClient.client.conn.Query(ctx, `
-		SELECT c.relname, a.attcompression
-		FROM pg_inherits i
-		JOIN pg_class c ON c.oid = i.inhrelid
-		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'event_bytes'
-		WHERE i.inhparent = 'audit_events'::regclass`)
-	require.NoError(t, err)
-	checked := 0
-	for rows.Next() {
-		var name string
-		var compression string
-		require.NoError(t, rows.Scan(&name, &compression))
-		assert.Equal(t, "l", compression, name)
-		checked++
-	}
-	rows.Close()
-	assert.GreaterOrEqual(t, checked, auditPartitionsAhead+1)
-
-	t.Run("expiry drops whole months oldest first, never a month that hasn't ended before the cutoff", func(t *testing.T) {
-		old := time.Date(2020, 1, 15, 0, 0, 0, 0, time.UTC)
-		require.NoError(t, partitions.EnsureAuditPartitions(ctx, old)) // 2020-01 .. 2020-03
-
-		dropped, err := partitions.ExpireAuditPartitions(ctx, time.Date(2020, 3, 1, 0, 0, 0, 0, time.UTC))
-		require.NoError(t, err)
-		assert.Equal(t, []time.Time{
-			time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC),
-			time.Date(2020, 2, 1, 0, 0, 0, 0, time.UTC),
-		}, dropped)
-
-		for month, want := range map[int]bool{1: false, 2: false, 3: true} {
-			has, err := partitions.HasAuditPartition(ctx, time.Date(2020, time.Month(month), 1, 0, 0, 0, 0, time.UTC))
-			require.NoError(t, err)
-			assert.Equal(t, want, has, "2020-%02d", month)
-		}
-
-		// Clean up the remaining old month.
-		_, err = partitions.ExpireAuditPartitions(ctx, time.Date(2020, 4, 1, 0, 0, 0, 0, time.UTC))
-		require.NoError(t, err)
-	})
-
-	require.NoError(t, partitions.AnalyzeAuditTables(ctx))
-}
-
-func TestAuditMaintenanceLease(t *testing.T) {
-	ctx := t.Context()
-	testClient := newTestClient(ctx, t)
-	defer testClient.close(ctx)
-
-	partitions := testClient.client.AuditPartitions
-
-	claimed, err := partitions.ClaimMaintenanceLease(ctx, "partitions", "a", time.Minute)
-	require.NoError(t, err)
-	assert.True(t, claimed, "the first claim creates the row")
-
-	claimed, err = partitions.ClaimMaintenanceLease(ctx, "partitions", "b", time.Minute)
-	require.NoError(t, err)
-	assert.False(t, claimed, "another owner can't take a live lease")
-
-	claimed, err = partitions.ClaimMaintenanceLease(ctx, "partitions", "a", time.Minute)
-	require.NoError(t, err)
-	assert.True(t, claimed, "the owner renews")
-
-	claimed, err = partitions.ClaimMaintenanceLease(ctx, "partitions", "a", -time.Second)
-	require.NoError(t, err)
-	require.True(t, claimed)
-
-	claimed, err = partitions.ClaimMaintenanceLease(ctx, "partitions", "b", time.Minute)
-	require.NoError(t, err)
-	assert.True(t, claimed, "an expired lease can be taken")
-}
-
 func TestAuditLogs(t *testing.T) {
 	ctx := t.Context()
 	testClient := newTestClient(ctx, t)
@@ -358,7 +263,7 @@ func TestAuditEventFeed(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	rootA, rootB := uuid.NewString(), uuid.NewString()
 	logA, err := testClient.client.AuditLogs.CreateAuditLog(ctx, rootA)
@@ -421,7 +326,7 @@ func TestAuditEventSequencingAndSearch(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	tree := createAuditTestTree(ctx, t, testClient)
 
@@ -591,7 +496,7 @@ func TestAuditEventSearchFilters(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	tree := createAuditTestTree(ctx, t, testClient)
 	rootID, subID, wsID := tree.root.Metadata.ID, tree.sub.Metadata.ID, tree.workspace.Metadata.ID
@@ -726,7 +631,7 @@ func TestAuditSystemLog(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	systemLog := createSystemLog(ctx, t, testClient)
 	assert.True(t, systemLog.IsSystemLog())
@@ -778,7 +683,7 @@ func TestGetAuditEventByIDAndLogByTRN(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	rootID := uuid.NewString()
 	log, err := testClient.client.AuditLogs.CreateAuditLog(ctx, rootID)
@@ -833,7 +738,7 @@ func TestAuditLogCheckpointHead(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	logs := testClient.client.AuditLogs
 	tree := createAuditTestTree(ctx, t, testClient)
@@ -1051,7 +956,7 @@ func TestAuditProofReads(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	tree := createAuditTestTree(ctx, t, testClient)
 	rootID := tree.root.Metadata.ID
@@ -1112,7 +1017,7 @@ func TestAuditLogsWithPendingWorkAreListedLeastRecentlyLeasedFirst(t *testing.T)
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	logs := testClient.client.AuditLogs
 

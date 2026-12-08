@@ -3,7 +3,7 @@ package commands
 import (
 	"context"
 
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/registry"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/rules"
@@ -48,7 +48,7 @@ type SetRunAutoApply struct {
 	Updated *models.Run
 }
 
-// Prepare resolves the workspace namespace path used for the activity event and, when auto-apply is
+// Prepare resolves the workspace namespace path used for the audit event and, when auto-apply is
 // being enabled, verifies the apply-stage managed-identity rules. It performs registry/network I/O,
 // so it runs before the transaction is opened.
 func (c *SetRunAutoApply) Prepare(ctx context.Context) error {
@@ -129,20 +129,8 @@ func (c *SetRunAutoApply) Execute(ctx context.Context, input *types.ExecuteInput
 	}
 	run.AutoApply = c.in.AutoApply
 
-	updateType := models.RunUpdateTypeEnableAutoApply
-	if !c.in.AutoApply {
-		updateType = models.RunUpdateTypeDisableAutoApply
-	}
-	if _, err := activity.CreateActivityEvent(ctx, c.dbClient, &activity.CreateActivityEventInput{
-		NamespacePath: &c.namespacePath,
-		Action:        models.ActionUpdate,
-		TargetType:    models.TargetRun,
-		TargetID:      run.Metadata.ID,
-		Payload: &models.ActivityEventUpdateRunPayload{
-			Type: string(updateType),
-		},
-	}); err != nil {
-		return errors.Wrap(err, "failed to create activity event")
+	if err := audit.CreateAuditEvent(ctx, c.dbClient, audit.RunAutoApplySet(run, c.namespacePath, c.in.AutoApply)); err != nil {
+		return errors.Wrap(err, "failed to create audit event")
 	}
 
 	c.Updated = run

@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"time"
 
 	"github.com/google/uuid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
@@ -16,7 +15,7 @@ import (
 
 // Start starts the audit log's background work. Partition maintenance runs once before the log workers start,
 // so the current month's partition exists before anything is sequenced, then hourly. A failure here only delays
-// sequencing; events wait in the outbox. retention is the platform-wide event retention.
+// sequencing; events wait in the outbox. retentionDays is the platform-wide event retention.
 //
 // objectStore receives tiles and checkpoints. It must be the object store plugin itself, not the tracked store
 // from objectstoregc: audit objects have no owner row, so its janitor would delete them. piiKeys encrypts user
@@ -32,11 +31,11 @@ func Start(
 	objectStore objectstore.ObjectStore,
 	checkpointKeys sign.CheckpointKeyManager,
 	piiKeys *audit.PIIKeyring,
-	retention time.Duration,
+	retentionDays int,
 ) {
 	instanceID := uuid.NewString()
 
-	partitionMaintainer := NewPartitionMaintainer(appLogger, dbClient, instanceID, retention)
+	partitionMaintainer := NewPartitionMaintainer(appLogger, dbClient, retentionDays)
 	if err := partitionMaintainer.RunOnce(ctx); err != nil {
 		appLogger.Errorf("Audit partition maintenance failed at startup: %v", err)
 	}

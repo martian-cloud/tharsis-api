@@ -7,11 +7,12 @@ import (
 	"github.com/aws/smithy-go/ptr"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/usersession"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
 
-func validateCSRFToken(ctx context.Context, r *http.Request, requestSessionID string, sessionManager auth.UserSessionManager) (bool, error) {
+func validateCSRFToken(ctx context.Context, r *http.Request, requestSessionID string, sessionManager usersession.Manager) (bool, error) {
 	csrfTokenCookie, _ := r.Cookie(sessionManager.GetUserSessionCSRFTokenCookieName())
 	if csrfTokenCookie == nil {
 		// A request authenticated by the session cookie must always carry the CSRF token: the browser
@@ -25,7 +26,7 @@ func validateCSRFToken(ctx context.Context, r *http.Request, requestSessionID st
 		return false, nil
 	}
 
-	csrfTokenHeader := r.Header.Get(auth.CSRFTokenHeader)
+	csrfTokenHeader := r.Header.Get(usersession.CSRFTokenHeader)
 	if csrfTokenHeader == "" {
 		return false, errors.New("csrf token header is missing in request", errors.WithErrorCode(errors.EUnauthorized))
 	}
@@ -43,7 +44,7 @@ func validateCSRFToken(ctx context.Context, r *http.Request, requestSessionID st
 // NewCSRFMiddleware checks if this is a user session and verifies the CSRF token
 func NewCSRFMiddleware(
 	respWriter response.Writer,
-	sessionManager auth.UserSessionManager,
+	sessionManager usersession.Manager,
 	logger logger.Logger,
 ) Handler {
 	return func(next http.Handler) http.Handler {

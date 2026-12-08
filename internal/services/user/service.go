@@ -572,15 +572,10 @@ func (s *service) UpdateAdminStatusForUser(ctx context.Context, input *UpdateAdm
 		user.AdminModeExpiration = nil
 	}
 
-	updateUser, err := s.dbClient.Users.UpdateUser(ctx, user)
+	updateUser, err := s.updateUserWithAuditEvent(ctx, user, audit.UserAdminStatusUpdate(user))
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to update user", errors.WithSpan(span))
+		return nil, errors.Wrap(err, "failed to update user admin status", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Updated the admin status of a user.",
-		"email", user.Email,
-		"admin", input.Admin,
-	)
 
 	return updateUser, nil
 }
@@ -615,15 +610,29 @@ func (s *service) RevokeUserSession(ctx context.Context, input *RevokeUserSessio
 		return errors.New("only admins or the session owner can revoke user sessions", errors.WithErrorCode(errors.EForbidden), errors.WithSpan(span))
 	}
 
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for RevokeUserSession: %v", txErr)
+		}
+	}()
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.UserSessionRevoke(userSession)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	// Delete the user session
-	if err := s.dbClient.UserSessions.DeleteUserSession(ctx, userSession); err != nil {
+	if err = s.dbClient.UserSessions.DeleteUserSession(txContext, userSession); err != nil {
 		return errors.Wrap(err, "failed to revoke user session", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Revoked a user session.",
-		"session_id", input.UserSessionID,
-		"session_user_id", userSession.UserID,
-	)
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return nil
 }
@@ -658,15 +667,29 @@ func (s *service) CreateUser(ctx context.Context, input *CreateUserInput) (*mode
 		}
 	}
 
-	createdUser, err := s.dbClient.Users.CreateUser(ctx, user)
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for CreateUser: %v", txErr)
+		}
+	}()
+
+	createdUser, err := s.dbClient.Users.CreateUser(txContext, user)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to create user", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Created a new user.",
-		"username", input.Username,
-		"admin", input.Admin,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.UserCreate(createdUser, audit.UserCreateSourceAdmin)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return createdUser, nil
 }
@@ -704,13 +727,28 @@ func (s *service) DeleteUser(ctx context.Context, input *DeleteUserInput) error 
 		return errors.New("user with id %s not found", input.UserID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
 	}
 
-	if err := s.dbClient.Users.DeleteUser(ctx, user); err != nil {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for DeleteUser: %v", txErr)
+		}
+	}()
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.UserDelete(user)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Users.DeleteUser(txContext, user); err != nil {
 		return errors.Wrap(err, "failed to delete user", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Deleted a user.",
-		"username", user.Username,
-	)
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return nil
 }
@@ -751,14 +789,10 @@ func (s *service) SetUserPassword(ctx context.Context, input *SetUserPasswordInp
 		return nil, errors.Wrap(err, "failed to set password", errors.WithSpan(span))
 	}
 
-	updatedUser, err := s.dbClient.Users.UpdateUser(ctx, user)
+	updatedUser, err := s.updateUserWithAuditEvent(ctx, user, audit.UserPasswordSet(user))
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to update user", errors.WithSpan(span))
+		return nil, errors.Wrap(err, "failed to set user password", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Updated user password.",
-		"username", user.Username,
-	)
 
 	return updatedUser, nil
 }
@@ -1075,13 +1109,6 @@ func (s *service) ActivateAdminMode(ctx context.Context, input *ActivateAdminMod
 		return nil, errors.Wrap(err, "failed to activate admin mode", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Admin mode activated",
-		"userID", userCaller.User.Metadata.ID,
-		"email", userCaller.User.Email,
-		"duration", duration.String(),
-		"expiresAt", expiration,
-	)
-
 	return updatedUser, nil
 }
 
@@ -1141,12 +1168,6 @@ func (s *service) DeactivateAdminMode(ctx context.Context) (*models.User, error)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to deactivate admin mode", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Admin mode deactivated",
-		"userID", userCaller.User.Metadata.ID,
-		"email", userCaller.User.Email,
-		"reason", "manual",
-	)
 
 	return updatedUser, nil
 }

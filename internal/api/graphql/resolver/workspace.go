@@ -1211,23 +1211,32 @@ func RegisterWorkspaceLoader(collection *loader.Collection) {
 	collection.Register(workspaceLoaderKey, workspaceBatchFunc)
 }
 
-func loadWorkspace(ctx context.Context, id string) (*models.Workspace, error) {
+// queueWorkspace adds a workspace to the data loader's next batch and returns a function that waits for it,
+// so several can be queued before waiting and go in one batch.
+func queueWorkspace(ctx context.Context, id string) func() (*models.Workspace, error) {
 	ldr, err := loader.Extract(ctx, workspaceLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.Workspace, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.Workspace, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	ws, ok := data.(models.Workspace)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		ws, ok := data.(models.Workspace)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &ws, nil
+		return &ws, nil
+	}
+}
+
+func loadWorkspace(ctx context.Context, id string) (*models.Workspace, error) {
+	return queueWorkspace(ctx, id)()
 }
 
 func workspaceBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

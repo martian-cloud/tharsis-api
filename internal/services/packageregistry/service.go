@@ -18,7 +18,7 @@ import (
 	"github.com/hashicorp/go-version"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	corepkg "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/packageregistry"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
@@ -431,24 +431,13 @@ func (s *service) CreatePackage(ctx context.Context, input *CreatePackageInput) 
 		return nil, errors.Wrap(err, "failed to check limit for packages per group", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient, &activity.CreateActivityEventInput{
-		NamespacePath: &group.FullPath,
-		Action:        models.ActionCreate,
-		TargetType:    models.TargetPackage,
-		TargetID:      createdPackage.Metadata.ID,
-	}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.PackageCreate(createdPackage, group.FullPath)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a package.",
-		"packageID", createdPackage.Metadata.ID,
-		"packageName", createdPackage.Name,
-		"packageTRN", createdPackage.Metadata.TRN,
-	)
 
 	return createdPackage, nil
 }
@@ -470,6 +459,8 @@ func (s *service) UpdatePackage(ctx context.Context, input *UpdatePackageInput) 
 	if err = caller.RequirePermission(ctx, models.UpdatePackagePermission, auth.WithGroupID(pkg.GroupID)); err != nil {
 		return nil, err
 	}
+
+	previous := *pkg
 
 	if input.Description != nil {
 		pkg.Description = input.Description
@@ -501,25 +492,13 @@ func (s *service) UpdatePackage(ctx context.Context, input *UpdatePackageInput) 
 		return nil, errors.Wrap(err, "failed to update package", errors.WithSpan(span))
 	}
 
-	groupPath := pkg.GetGroupPath()
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient, &activity.CreateActivityEventInput{
-		NamespacePath: &groupPath,
-		Action:        models.ActionUpdate,
-		TargetType:    models.TargetPackage,
-		TargetID:      updatedPackage.Metadata.ID,
-	}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.PackageUpdate(&previous, updatedPackage)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Updated a package.",
-		"packageID", updatedPackage.Metadata.ID,
-		"packageName", updatedPackage.Name,
-		"packageTRN", updatedPackage.Metadata.TRN,
-	)
 
 	return updatedPackage, nil
 }
@@ -553,32 +532,13 @@ func (s *service) DeletePackage(ctx context.Context, pkg *models.Package) error 
 		return errors.Wrap(err, "failed to delete package", errors.WithSpan(span))
 	}
 
-	groupPath := pkg.GetGroupPath()
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    models.TargetGroup,
-			TargetID:      pkg.GroupID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				Name: pkg.Name,
-				ID:   pkg.Metadata.ID,
-				Type: string(models.TargetPackage),
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.PackageDelete(pkg)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Deleted a package.",
-		"packageID", pkg.Metadata.ID,
-		"packageName", pkg.Name,
-		"packageTRN", pkg.Metadata.TRN,
-	)
 
 	return nil
 }
@@ -840,25 +800,13 @@ func (s *service) CreatePackageVersion(ctx context.Context, input *CreatePackage
 		return nil, errors.Wrap(err, "failed to check limit for package versions per time period", errors.WithSpan(span))
 	}
 
-	groupPath := pkg.GetGroupPath()
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient, &activity.CreateActivityEventInput{
-		NamespacePath: &groupPath,
-		Action:        models.ActionCreate,
-		TargetType:    models.TargetPackageVersion,
-		TargetID:      packageVersion.Metadata.ID,
-	}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.PackageVersionCreate(packageVersion, pkg)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a package version.",
-		"packageID", input.PackageID,
-		"packageVersion", packageVersion.SemanticVersion,
-		"packageVersionTRN", packageVersion.Metadata.TRN,
-	)
 
 	return packageVersion, nil
 }
@@ -951,32 +899,13 @@ func (s *service) DeletePackageVersion(ctx context.Context, packageVersion *mode
 		}
 	}
 
-	groupPath := pkg.GetGroupPath()
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    models.TargetGroup,
-			TargetID:      pkg.GroupID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				Name: packageVersion.SemanticVersion,
-				ID:   packageVersion.Metadata.ID,
-				Type: string(models.TargetPackageVersion),
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.PackageVersionDelete(packageVersion, pkg)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Deleted a package version.",
-		"packageID", pkg.Metadata.ID,
-		"packageVersion", packageVersion.SemanticVersion,
-		"packageVersionTRN", packageVersion.Metadata.TRN,
-	)
 
 	return nil
 }
@@ -1063,6 +992,7 @@ func (s *service) UploadPackageVersion(ctx context.Context, packageVersion *mode
 	packageVersion.ObjectStoreKey = &objectStoreKey
 	packageVersion.Status = models.PackageVersionStatusUploaded
 	packageVersion.Error = nil
+	priorSize := packageVersion.Size
 	// Set unconditionally: a re-upload replaces the object in place, so it adopts the new size just as
 	// it adopts the new checksum below.
 	packageVersion.Size = counter.n
@@ -1070,6 +1000,7 @@ func (s *service) UploadPackageVersion(ctx context.Context, packageVersion *mode
 	// (still on the model before we overwrite it) and whether it actually changed, so a content change
 	// leaves a tamper trail below: a policy pinning this package by version but not by digest would
 	// otherwise silently begin evaluating different Rego after a re-upload.
+	priorSHASum := packageVersion.SHASum
 	priorSHASumHex := packageVersion.GetSHASumHex()
 	contentChanged := false
 	if reupload {
@@ -1098,17 +1029,12 @@ func (s *service) UploadPackageVersion(ctx context.Context, packageVersion *mode
 		return errors.Wrap(err, "failed to link package version object store ref", errors.WithSpan(span))
 	}
 
-	// Record a durable tamper trail when a re-upload changed the version's content. The activity event
+	// Record a durable tamper trail when a re-upload changed the version's content. The audit event
 	// commits atomically with the version update, so the content change can never land without it.
 	if contentChanged {
-		groupPath := pkg.GetGroupPath()
-		if _, err = activity.CreateActivityEvent(txContext, s.dbClient, &activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionUpdate,
-			TargetType:    models.TargetPackageVersion,
-			TargetID:      updatedPackageVersion.Metadata.ID,
-		}); err != nil {
-			return errors.Wrap(err, "failed to create package version re-upload activity event", errors.WithSpan(span))
+		if err = audit.CreateAuditEvent(txContext, s.dbClient,
+			audit.PackageVersionUpdate(updatedPackageVersion, pkg, priorSHASum, priorSize)); err != nil {
+			return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 		}
 	}
 

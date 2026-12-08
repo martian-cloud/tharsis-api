@@ -53,7 +53,7 @@ func resolveActor(ctx context.Context, caller auth.Caller) (Actor, error) {
 		// The caller is identified only by its token's subject, which isn't an opaque record ID.
 		return Actor{Type: ActorTypeFederatedRegistry, Auth: ActorAuth{Method: AuthMethodFederatedRegistryToken}}, nil
 	case *auth.SystemCaller:
-		return Actor{Type: ActorTypeSystem, Auth: ActorAuth{Method: AuthMethodInternal}}, nil
+		return Actor{Type: ActorTypeSystem}, nil
 	default:
 		// Fail closed: an action by a caller the catalog can't describe doesn't happen.
 		return Actor{}, fmt.Errorf("unsupported caller type %T", caller)

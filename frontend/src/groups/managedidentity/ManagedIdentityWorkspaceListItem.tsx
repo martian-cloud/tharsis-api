@@ -7,7 +7,7 @@ import { useFragment } from "react-relay/hooks";
 import { Link as LinkRouter } from 'react-router-dom';
 import Timestamp from '../../common/Timestamp';
 import { ManagedIdentityWorkspaceListItemFragment_workspace$key } from './__generated__/ManagedIdentityWorkspaceListItemFragment_workspace.graphql';
-import NamespaceAvatar from '../../common/NamespaceAvatar';
+import NamespaceIcon from '../../common/NamespaceIcon';
 
 interface Props {
     workspaceKey: ManagedIdentityWorkspaceListItemFragment_workspace$key
@@ -35,7 +35,7 @@ function ManagedIdentityWorkspaceListItem(props: Props) {
             divider={!last}
             component={LinkRouter}
             to={`/groups/${data.fullPath}`}>
-            <NamespaceAvatar name={data.name} type="workspace" sx={{ marginRight: 2 }} />
+            <NamespaceIcon type="workspace" sx={{ mr: 1 }} />
             <Box sx={{
                 display: 'flex',
                 flexDirection: 'column',

@@ -66,7 +66,7 @@ func TestAppendAuditEvents(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	tree := createAuditTestTree(ctx, t, testClient)
 	rootID, subID, wsID := tree.root.Metadata.ID, tree.sub.Metadata.ID, tree.workspace.Metadata.ID
@@ -183,7 +183,7 @@ func TestGetAuditEventHashes(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	log := createSequencedAuditLog(ctx, t, testClient, 4)
 	otherLog := createSequencedAuditLog(ctx, t, testClient, 1)
@@ -288,7 +288,7 @@ func TestGetAuditEventRange(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	log := createSequencedAuditLog(ctx, t, testClient, 6)
 
@@ -356,7 +356,7 @@ func TestGetOldestRetainedIndex(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	emptyLog := createSequencedAuditLog(ctx, t, testClient, 0)
 	log := createSequencedAuditLog(ctx, t, testClient, 4)
@@ -412,7 +412,7 @@ func TestGetAuditEventByID(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	rootID := uuid.NewString()
 	log, err := testClient.client.AuditLogs.CreateAuditLog(ctx, rootID)
@@ -477,7 +477,7 @@ func TestGetAuditEventByTRN(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	rootID := uuid.NewString()
 	log, err := testClient.client.AuditLogs.CreateAuditLog(ctx, rootID)
@@ -546,7 +546,7 @@ func TestGetAuditEvents(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	tree := createAuditTestTree(ctx, t, testClient)
 	rootID, subID, wsID := tree.root.Metadata.ID, tree.sub.Metadata.ID, tree.workspace.Metadata.ID
@@ -617,6 +617,21 @@ func TestGetAuditEvents(t *testing.T) {
 			name:            "a log's events by an actor",
 			input:           &GetAuditEventsInput{LogID: &log.Metadata.ID, Filter: &AuditEventFilter{ActorID: &actorID}},
 			expectPositions: []string{"root#1"},
+		},
+		{
+			name:            "a log's events without an action",
+			input:           &GetAuditEventsInput{LogID: &log.Metadata.ID, Filter: &AuditEventFilter{ExcludedActions: []string{"group.update"}}},
+			expectPositions: []string{"root#2"},
+		},
+		{
+			name:            "a subtree's events without an action",
+			input:           &GetAuditEventsInput{LogID: &log.Metadata.ID, Filter: &AuditEventFilter{LineageID: &subID, ExcludedActions: []string{"workspace.update"}}},
+			expectPositions: []string{"root#3", "root#1"},
+		},
+		{
+			name:            "excluding an actor keeps the events without one",
+			input:           &GetAuditEventsInput{LogID: &log.Metadata.ID, Filter: &AuditEventFilter{ExcludedActorID: &actorID}},
+			expectPositions: []string{"root#3", "root#2", "root#0"},
 		},
 		{
 			name:            "a log's events from an IP address",
@@ -691,7 +706,7 @@ func TestClearActorIP(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	tree := createAuditTestTree(ctx, t, testClient)
 	rootID := tree.root.Metadata.ID
@@ -744,7 +759,7 @@ func TestGetAuditEventsWithPagination(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	// Ten positions, so log_index values sort the same as strings and as numbers.
 	resourceCount := 10

@@ -234,10 +234,10 @@ func TestTeams_GetTeamBySCIMExternalID(t *testing.T) {
 			searchID: nonExistentID,
 		},
 		{
-			name:            "get resource with invalid ID will return an error",
-			issuer:          issuer,
-			searchID:        invalidID,
-			expectErrorCode: errors.EInvalid,
+			// External IDs are free-form strings, so one that isn't a UUID is just not found.
+			name:     "non-UUID external ID is not found",
+			issuer:   issuer,
+			searchID: invalidID,
 		},
 	}
 

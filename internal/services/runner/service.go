@@ -11,7 +11,7 @@ import (
 	"github.com/aws/smithy-go/ptr"
 	"github.com/fatih/color"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/events"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
@@ -220,24 +220,31 @@ func (s *service) GetRunnersByIDs(ctx context.Context, idList []string) ([]model
 		return nil, errors.Wrap(err, "failed to get runners", errors.WithSpan(span))
 	}
 
+	// Runners the caller can't view are left out rather than failing the whole request, so one inaccessible ID in a
+	// batch doesn't hide the rest.
+	var runners []models.Runner
 	for ix := range result.Runners {
 		runner := result.Runners[ix]
 
 		switch runner.Type {
 		case models.GroupRunnerType:
-			aErr := caller.RequireAccessToInheritableResource(ctx, types.RunnerModelType,
+			err = caller.RequireAccessToInheritableResource(ctx, types.RunnerModelType,
 				auth.WithGroupID(*runner.GroupID), auth.WithRunnerID(runner.Metadata.ID))
-			if aErr != nil {
-				return nil, aErr
+			if code := errors.ErrorCode(err); err != nil && code != errors.EForbidden && code != errors.ENotFound {
+				return nil, err
+			}
+			if err != nil {
+				continue
 			}
 		case models.SharedRunnerType:
 			// Any authenticated caller can view basic runner information.
 		default:
 			return nil, errors.New("unknown runner type %s", runner.Type)
 		}
+		runners = append(runners, runner)
 	}
 
-	return result.Runners, nil
+	return runners, nil
 }
 
 func (s *service) DeleteRunner(ctx context.Context, runner *models.Runner) error {
@@ -272,10 +279,6 @@ func (s *service) DeleteRunner(ctx context.Context, runner *models.Runner) error
 		}
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested deletion of a runner.",
-		"runnerID", runner.Metadata.ID,
-	)
-
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
@@ -292,23 +295,9 @@ func (s *service) DeleteRunner(ctx context.Context, runner *models.Runner) error
 		return errors.Wrap(err, "failed to delete runner", errors.WithSpan(span))
 	}
 
-	if runner.GroupID != nil {
-		groupPath := runner.GetGroupPath()
-
-		if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-			&activity.CreateActivityEventInput{
-				NamespacePath: &groupPath,
-				Action:        models.ActionDeleteChildResource,
-				TargetType:    models.TargetGroup,
-				TargetID:      *runner.GroupID,
-				Payload: &models.ActivityEventDeleteChildResourcePayload{
-					Name: runner.Name,
-					ID:   runner.Metadata.ID,
-					Type: string(models.TargetRunner),
-				},
-			}); err != nil {
-			return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
-		}
+	// Also writes the DELETE_CHILD_RESOURCE activity event on a group runner's group.
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.RunnerDelete(runner)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	return s.dbClient.Transactions.CommitTx(txContext)
@@ -539,14 +528,19 @@ func (s *service) CreateRunnerSession(ctx context.Context, input *CreateRunnerSe
 		}
 	}
 
+	// The event goes to the runner's group log, so it needs the runner.
+	runner, err := s.getRunnerByID(txContext, span, input.RunnerID)
+	if err != nil {
+		return nil, err
+	}
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.RunnerSessionCreate(session, runner)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a runner session.",
-		"runnerID", input.RunnerID,
-		"runnerSessionID", session.Metadata.ID,
-	)
 
 	return session, nil
 }
@@ -661,11 +655,6 @@ func (s *service) CreateRunner(ctx context.Context, input *CreateRunnerInput) (*
 		return nil, errors.Wrap(err, "failed to validate runner model", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested creation of a runner.",
-		"groupID", input.GroupID,
-		"runnerName", input.Name,
-	)
-
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
@@ -701,14 +690,9 @@ func (s *service) CreateRunner(ctx context.Context, input *CreateRunnerInput) (*
 		return nil, errors.Wrap(err, "limit check failed", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetRunner,
-			TargetID:      createdRunner.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	// Also writes the runner's activity event.
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.RunnerCreate(createdRunner)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
@@ -757,9 +741,11 @@ func (s *service) UpdateRunner(ctx context.Context, runner *models.Runner) (*mod
 		return nil, errors.Wrap(err, "failed to validate runner model", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested an update to a runner.",
-		"runnerID", runner.Metadata.ID,
-	)
+	// Callers update the fields of the runner in place, so the audit event compares them with the stored runner.
+	previous, err := s.getRunnerByID(ctx, span, runner.Metadata.ID)
+	if err != nil {
+		return nil, err
+	}
 
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
@@ -778,18 +764,9 @@ func (s *service) UpdateRunner(ctx context.Context, runner *models.Runner) (*mod
 		return nil, errors.Wrap(err, "failed to update runner", errors.WithSpan(span))
 	}
 
-	if runner.GroupID != nil {
-		groupPath := updatedRunner.GetGroupPath()
-
-		if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-			&activity.CreateActivityEventInput{
-				NamespacePath: &groupPath,
-				Action:        models.ActionUpdate,
-				TargetType:    models.TargetRunner,
-				TargetID:      updatedRunner.Metadata.ID,
-			}); err != nil {
-			return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
-		}
+	// Also writes a group runner's activity event.
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.RunnerUpdate(previous, updatedRunner)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
@@ -845,14 +822,28 @@ func (s *service) AssignServiceAccountToRunner(ctx context.Context, serviceAccou
 		return errors.New("service account %s cannot be assigned to runner %s", sa.GetResourcePath(), runner.GetResourcePath(), errors.WithErrorCode(errors.EInvalid))
 	}
 
-	if err := s.dbClient.ServiceAccounts.AssignServiceAccountToRunner(ctx, serviceAccountID, runnerID); err != nil {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer AssignServiceAccountToRunner: %v", txErr)
+		}
+	}()
+
+	if err = s.dbClient.ServiceAccounts.AssignServiceAccountToRunner(txContext, serviceAccountID, runnerID); err != nil {
 		return errors.Wrap(err, "failed to assign service account to runner", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Assigned a service account to a runner.",
-		"serviceAccountID", serviceAccountID,
-		"runnerID", runnerID,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.RunnerServiceAccountAssign(runner, sa)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return nil
 }
@@ -886,14 +877,28 @@ func (s *service) UnassignServiceAccountFromRunner(ctx context.Context, serviceA
 		return err
 	}
 
-	if err := s.dbClient.ServiceAccounts.UnassignServiceAccountFromRunner(ctx, serviceAccountID, runnerID); err != nil {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer UnassignServiceAccountFromRunner: %v", txErr)
+		}
+	}()
+
+	if err = s.dbClient.ServiceAccounts.UnassignServiceAccountFromRunner(txContext, serviceAccountID, runnerID); err != nil {
 		return errors.Wrap(err, "failed to unassign service account from runner", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Unassigned a service account from a runner.",
-		"serviceAccountID", serviceAccountID,
-		"runnerID", runnerID,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.RunnerServiceAccountUnassign(runner, serviceAccountID)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return nil
 }

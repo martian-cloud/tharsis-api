@@ -391,23 +391,32 @@ func RegisterFederatedRegistryLoader(collection *loader.Collection) {
 	collection.Register(federatedRegistryLoaderKey, federatedRegistryBatchFunc)
 }
 
-func loadFederatedRegistry(ctx context.Context, id string) (*models.FederatedRegistry, error) {
+// queueFederatedRegistry adds a federated registry to the data loader's next batch and returns a function that waits for it, so
+// several can be queued before waiting and go in one batch.
+func queueFederatedRegistry(ctx context.Context, id string) func() (*models.FederatedRegistry, error) {
 	ldr, err := loader.Extract(ctx, federatedRegistryLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.FederatedRegistry, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.FederatedRegistry, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	registry, ok := data.(*models.FederatedRegistry)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		registry, ok := data.(*models.FederatedRegistry)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return registry, nil
+		return registry, nil
+	}
+}
+
+func loadFederatedRegistry(ctx context.Context, id string) (*models.FederatedRegistry, error) {
+	return queueFederatedRegistry(ctx, id)()
 }
 
 func federatedRegistryBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

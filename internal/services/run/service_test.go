@@ -2845,8 +2845,6 @@ func TestApproveRunGateAuthorization(t *testing.T) {
 							c.UpdatedGate = test.gate
 						}
 					}).Return(nil)
-				// A nil workspace skips the activity event, which is not what this test covers.
-				mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "workspace-1").Return(nil, nil)
 			}
 
 			service := &service{
@@ -3011,8 +3009,6 @@ func TestOverrideRunGateAuthorization(t *testing.T) {
 							c.UpdatedGate = test.gate
 						}
 					}).Return(nil)
-				// A nil workspace skips the activity event, which is not what this test covers.
-				mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "workspace-1").Return(nil, nil)
 			}
 
 			service := &service{
@@ -3095,17 +3091,23 @@ func TestGetRunsByIDs(t *testing.T) {
 	type testCase struct {
 		authError       error
 		name            string
+		expectRuns      []*models.Run
 		expectErrorCode errors.CodeType
 	}
 
 	testCases := []testCase{
 		{
-			name:            "subject is not authorized",
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
+			name:      "a run the caller can't view is left out",
+			authError: errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
 		},
 		{
-			name: "subject is authorized",
+			name:            "an error other than access denied fails the request",
+			authError:       errors.New("db down", errors.WithErrorCode(errors.EInternal)),
+			expectErrorCode: errors.EInternal,
+		},
+		{
+			name:       "subject is authorized",
+			expectRuns: []*models.Run{sampleRun},
 		},
 	}
 
@@ -3121,7 +3123,7 @@ func TestGetRunsByIDs(t *testing.T) {
 				dbClient: &db.Client{Runs: mockRuns},
 			}
 
-			_, err := service.GetRunsByIDs(auth.WithCaller(context.Background(), mockCaller), []string{"run-id-1"})
+			runs, err := service.GetRunsByIDs(auth.WithCaller(context.Background(), mockCaller), []string{"run-id-1"})
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
@@ -3129,6 +3131,7 @@ func TestGetRunsByIDs(t *testing.T) {
 			}
 
 			require.NoError(t, err)
+			assert.Equal(t, test.expectRuns, runs)
 		})
 	}
 }

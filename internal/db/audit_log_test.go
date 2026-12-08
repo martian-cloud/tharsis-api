@@ -84,6 +84,57 @@ func TestGetAuditLogByID(t *testing.T) {
 	}
 }
 
+func TestGetAuditLogsByIDs(t *testing.T) {
+	ctx := t.Context()
+	testClient := newTestClient(ctx, t)
+	defer testClient.close(ctx)
+
+	first, err := testClient.client.AuditLogs.CreateAuditLog(ctx, uuid.NewString())
+	require.NoError(t, err)
+	second, err := testClient.client.AuditLogs.CreateAuditLog(ctx, uuid.NewString())
+	require.NoError(t, err)
+
+	type testCase struct {
+		name      string
+		ids       []string
+		expectIDs []string
+	}
+
+	testCases := []testCase{
+		{
+			name:      "get every log in one query",
+			ids:       []string{first.Metadata.ID, second.Metadata.ID},
+			expectIDs: []string{first.Metadata.ID, second.Metadata.ID},
+		},
+		{
+			name:      "ids with no log and ids that aren't uuids are left out",
+			ids:       []string{first.Metadata.ID, nonExistentID, invalidID},
+			expectIDs: []string{first.Metadata.ID},
+		},
+		{
+			name: "only invalid ids match nothing",
+			ids:  []string{invalidID},
+		},
+		{
+			name: "no ids match nothing",
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			logs, err := testClient.client.AuditLogs.GetAuditLogsByIDs(ctx, test.ids)
+			require.NoError(t, err)
+
+			actualIDs := []string{}
+			for _, log := range logs {
+				assert.Equal(t, trn.TypeAuditLog.Build(log.GetGlobalID()), log.Metadata.TRN)
+				actualIDs = append(actualIDs, log.Metadata.ID)
+			}
+			assert.ElementsMatch(t, test.expectIDs, actualIDs)
+		})
+	}
+}
+
 func TestGetAuditLogByTRN(t *testing.T) {
 	ctx := t.Context()
 	testClient := newTestClient(ctx, t)
@@ -336,7 +387,7 @@ func TestGetAuditLogsWithPendingWork(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	logs := testClient.client.AuditLogs
 
@@ -452,7 +503,7 @@ func TestGetAuditLogHead(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	emptyLog := createSequencedAuditLog(ctx, t, testClient, 0)
 
@@ -594,7 +645,7 @@ func TestRecoverAuditLogHead(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	log := createSequencedAuditLog(ctx, t, testClient, 2)
 
@@ -689,7 +740,7 @@ func TestGetOldestUnpublishedSequencedAt(t *testing.T) {
 	testClient := newTestClient(ctx, t)
 	defer testClient.close(ctx)
 
-	require.NoError(t, testClient.client.AuditPartitions.EnsureAuditPartitions(ctx, time.Now().UTC()))
+	ensureAuditPartitions(ctx, t, testClient)
 
 	oldest, err := testClient.client.AuditLogs.GetOldestUnpublishedSequencedAt(ctx)
 	require.NoError(t, err)

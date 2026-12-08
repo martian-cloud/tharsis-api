@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -31,9 +32,15 @@ type fakeUserService struct {
 	user.Service
 	users []models.User
 	err   error
+	// batches records the IDs of each call, which the data loader makes from its own goroutine.
+	mu      sync.Mutex
+	batches [][]string
 }
 
-func (f *fakeUserService) GetUsersByIDs(_ context.Context, _ []string) ([]models.User, error) {
+func (f *fakeUserService) GetUsersByIDs(_ context.Context, ids []string) ([]models.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.batches = append(f.batches, ids)
 	return f.users, f.err
 }
 

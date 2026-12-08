@@ -1,4 +1,4 @@
-import { ListItem, ListItemIcon, ListItemSecondaryAction, ListItemText, Stack, Typography } from '@mui/material';
+import { ListItem, ListItemIcon, ListItemText, Stack, Typography } from '@mui/material';
 import Chip from '@mui/material/Chip';
 import TableCell from '@mui/material/TableCell';
 import TableRow from '@mui/material/TableRow';
@@ -118,7 +118,12 @@ function RunListItem({ runFragment, displayWorkspacePath, mobile, last }: Props)
             </TableCell>
         </TableRow>
     ) : (
-        <ListItem divider={!last}>
+        // The avatar goes in secondaryAction, which reserves its space, so a long path wraps before it.
+        <ListItem
+            divider={!last}
+            secondaryAction={<ActorDisplay fragmentRef={data.createdByActor} variant="avatar" size={24} />}
+            slotProps={{ secondaryAction: { sx: { right: 20 } } }}
+        >
             <ListItemIcon sx={{ minWidth: 80 }}>
                 <RunStatusChip to={runPath} status={data.status} hasAdvisoryFailures={data.hasAdvisoryFailures} />
             </ListItemIcon>
@@ -159,9 +164,6 @@ function RunListItem({ runFragment, displayWorkspacePath, mobile, last }: Props)
                     </Stack>
                 }
             />
-            <ListItemSecondaryAction sx={{ right: 20 }}>
-                <ActorDisplay fragmentRef={data.createdByActor} variant="avatar" size={24} />
-            </ListItemSecondaryAction>
         </ListItem>
     );
 }

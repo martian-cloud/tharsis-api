@@ -5,6 +5,7 @@ import (
 	"context"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -68,14 +69,29 @@ func (s *service) EnableMaintenanceMode(ctx context.Context) (*models.Maintenanc
 		CreatedBy: caller.GetActor(),
 	}
 
-	created, err := s.dbClient.MaintenanceModes.CreateMaintenanceMode(ctx, toCreate)
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer EnableMaintenanceMode: %v", txErr)
+		}
+	}()
+
+	created, err := s.dbClient.MaintenanceModes.CreateMaintenanceMode(txContext, toCreate)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to create maintenance mode", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Enabled maintenance mode.",
-		"maintenance_mode_id", created.Metadata.ID,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.MaintenanceModeEnable(created)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return created, nil
 }
@@ -102,11 +118,28 @@ func (s *service) DisableMaintenanceMode(ctx context.Context) error {
 		return errors.New("maintenance mode is not enabled", errors.WithErrorCode(errors.EInvalid), errors.WithSpan(span))
 	}
 
-	if err = s.dbClient.MaintenanceModes.DeleteMaintenanceMode(ctx, maintenanceMode); err != nil {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer DisableMaintenanceMode: %v", txErr)
+		}
+	}()
+
+	if err = s.dbClient.MaintenanceModes.DeleteMaintenanceMode(txContext, maintenanceMode); err != nil {
 		return errors.Wrap(err, "failed to delete maintenance mode", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Disabled maintenance mode.")
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.MaintenanceModeDisable(maintenanceMode)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
 
 	return nil
 }

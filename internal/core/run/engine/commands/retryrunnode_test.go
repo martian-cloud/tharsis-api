@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/store"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
@@ -24,15 +26,15 @@ func TestRetryRunNode_Prepare(t *testing.T) {
 
 	t.Run("resolves the workspace namespace path", func(t *testing.T) {
 		mockRuns := db.NewMockRuns(t)
-		mockRuns.On("GetRunByID", bg, "run-1").
-			Return(&models.Run{Metadata: models.ResourceMetadata{ID: "run-1"}, WorkspaceID: "ws-1"}, nil)
+		mockRuns.On("GetRunByID", bg, auditTestRunID).
+			Return(&models.Run{Metadata: models.ResourceMetadata{ID: auditTestRunID}, WorkspaceID: "ws-1"}, nil)
 
 		mockWorkspaces := db.NewMockWorkspaces(t)
 		mockWorkspaces.On("GetWorkspaceByID", bg, "ws-1").Return(&models.Workspace{FullPath: "groupA/ws"}, nil)
 
 		cmd := &RetryRunNode{
 			dbClient: &db.Client{Runs: mockRuns, Workspaces: mockWorkspaces},
-			in:       &RetryRunNodeInput{RunID: "run-1", NodePath: "plan"},
+			in:       &RetryRunNodeInput{RunID: auditTestRunID, NodePath: "plan"},
 		}
 
 		require.NoError(t, cmd.Prepare(bg))
@@ -41,11 +43,11 @@ func TestRetryRunNode_Prepare(t *testing.T) {
 
 	t.Run("missing run yields not found", func(t *testing.T) {
 		mockRuns := db.NewMockRuns(t)
-		mockRuns.On("GetRunByID", bg, "run-1").Return(nil, nil)
+		mockRuns.On("GetRunByID", bg, auditTestRunID).Return(nil, nil)
 
 		cmd := &RetryRunNode{
 			dbClient: &db.Client{Runs: mockRuns},
-			in:       &RetryRunNodeInput{RunID: "run-1"},
+			in:       &RetryRunNodeInput{RunID: auditTestRunID},
 		}
 
 		err := cmd.Prepare(bg)
@@ -55,15 +57,15 @@ func TestRetryRunNode_Prepare(t *testing.T) {
 
 	t.Run("missing workspace yields not found", func(t *testing.T) {
 		mockRuns := db.NewMockRuns(t)
-		mockRuns.On("GetRunByID", bg, "run-1").
-			Return(&models.Run{Metadata: models.ResourceMetadata{ID: "run-1"}, WorkspaceID: "ws-1"}, nil)
+		mockRuns.On("GetRunByID", bg, auditTestRunID).
+			Return(&models.Run{Metadata: models.ResourceMetadata{ID: auditTestRunID}, WorkspaceID: "ws-1"}, nil)
 
 		mockWorkspaces := db.NewMockWorkspaces(t)
 		mockWorkspaces.On("GetWorkspaceByID", bg, "ws-1").Return(nil, nil)
 
 		cmd := &RetryRunNode{
 			dbClient: &db.Client{Runs: mockRuns, Workspaces: mockWorkspaces},
-			in:       &RetryRunNodeInput{RunID: "run-1"},
+			in:       &RetryRunNodeInput{RunID: auditTestRunID},
 		}
 
 		err := cmd.Prepare(bg)
@@ -73,7 +75,7 @@ func TestRetryRunNode_Prepare(t *testing.T) {
 }
 
 func TestRetryRunNode_Execute(t *testing.T) {
-	ctx := auth.WithCaller(context.Background(), auth.NewServiceAccountCaller("sa-1", "sa/path", nil, nil, nil))
+	ctx := auth.WithCaller(context.Background(), auth.NewServiceAccountCaller(auditTestServiceAccountID, "sa/path", nil, nil, nil))
 	errMsg := "boom"
 	forceCanceledBy := &models.Actor{Subject: "user-1"}
 	now := time.Now().UTC()
@@ -113,7 +115,7 @@ func TestRetryRunNode_Execute(t *testing.T) {
 		policies []*models.PolicyCheckPolicy,
 	) *models.Run {
 		run := &models.Run{
-			Metadata: models.ResourceMetadata{ID: "run-1"},
+			Metadata: models.ResourceMetadata{ID: auditTestRunID},
 			Status:   runStatus,
 			Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
 			Apply:    &models.Apply{ID: "apply-1", Status: applyStatus},
@@ -145,13 +147,14 @@ func TestRetryRunNode_Execute(t *testing.T) {
 		nodePath  string
 		wantCode  errors.CodeType
 		wantRun   models.RunStatus
+		wantPrev  string                    // the node's status before the retry, which the audit event records
 		wantNode  string                    // status to assert on the retried node
 		wantStage models.RunTaskStageStatus // asserted only when set
 	}{
 		{
 			name: "retry failed plan resets plan to pending and run to plan_queuing",
 			run: &models.Run{
-				Metadata:               models.ResourceMetadata{ID: "run-1"},
+				Metadata:               models.ResourceMetadata{ID: auditTestRunID},
 				Status:                 models.RunErrored,
 				Plan:                   models.Plan{ID: "plan-1", Status: models.PlanErrored, ErrorMessage: &errMsg},
 				Apply:                  &models.Apply{ID: "apply-1", Status: models.ApplySkipped},
@@ -161,24 +164,26 @@ func TestRetryRunNode_Execute(t *testing.T) {
 			},
 			nodePath: "plan",
 			wantRun:  models.RunPlanQueuing,
+			wantPrev: "errored",
 			wantNode: string(models.PlanPending),
 		},
 		{
 			name: "retry canceled apply resets apply to pending and run to apply_queuing",
 			run: &models.Run{
-				Metadata: models.ResourceMetadata{ID: "run-1"},
+				Metadata: models.ResourceMetadata{ID: auditTestRunID},
 				Status:   models.RunCanceled,
 				Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
 				Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCanceled, ErrorMessage: &errMsg},
 			},
 			nodePath: "apply",
 			wantRun:  models.RunApplyQueuing,
+			wantPrev: "canceled",
 			wantNode: string(models.ApplyPending),
 		},
 		{
 			name: "retry a finished plan yields conflict",
 			run: &models.Run{
-				Metadata: models.ResourceMetadata{ID: "run-1"},
+				Metadata: models.ResourceMetadata{ID: auditTestRunID},
 				Status:   models.RunPlanned,
 				Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
 				Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
@@ -189,7 +194,7 @@ func TestRetryRunNode_Execute(t *testing.T) {
 		{
 			name: "invalid node path yields invalid error",
 			run: &models.Run{
-				Metadata: models.ResourceMetadata{ID: "run-1"},
+				Metadata: models.ResourceMetadata{ID: auditTestRunID},
 				Status:   models.RunErrored,
 				Plan:     models.Plan{ID: "plan-1", Status: models.PlanErrored},
 			},
@@ -199,7 +204,7 @@ func TestRetryRunNode_Execute(t *testing.T) {
 		{
 			name: "retry apply on a speculative run yields invalid error",
 			run: &models.Run{
-				Metadata: models.ResourceMetadata{ID: "run-1"},
+				Metadata: models.ResourceMetadata{ID: auditTestRunID},
 				Status:   models.RunErrored,
 				Plan:     models.Plan{ID: "plan-1", Status: models.PlanErrored},
 			},
@@ -219,6 +224,7 @@ func TestRetryRunNode_Execute(t *testing.T) {
 			),
 			nodePath:  "post_plan.opa",
 			wantRun:   models.RunPostPlanRunning,
+			wantPrev:  "errored",
 			wantNode:  string(models.PolicyCheckQueued),
 			wantStage: models.RunTaskStageRunning,
 		},
@@ -233,6 +239,7 @@ func TestRetryRunNode_Execute(t *testing.T) {
 			),
 			nodePath:  "post_plan.opa",
 			wantRun:   models.RunPostPlanRunning,
+			wantPrev:  "canceled",
 			wantNode:  string(models.PolicyCheckQueued),
 			wantStage: models.RunTaskStageRunning,
 		},
@@ -241,7 +248,7 @@ func TestRetryRunNode_Execute(t *testing.T) {
 			// runs, so no job is created yet and the check stays pending.
 			name: "retry failed pre-plan check returns the run to pre_plan_queuing without queueing",
 			run: &models.Run{
-				Metadata: models.ResourceMetadata{ID: "run-1"},
+				Metadata: models.ResourceMetadata{ID: auditTestRunID},
 				Status:   models.RunErrored,
 				Plan:     models.Plan{ID: "plan-1", Status: models.PlanSkipped},
 				Apply:    &models.Apply{ID: "apply-1", Status: models.ApplySkipped},
@@ -261,6 +268,7 @@ func TestRetryRunNode_Execute(t *testing.T) {
 			},
 			nodePath:  "pre_plan.opa",
 			wantRun:   models.RunPrePlanQueuing,
+			wantPrev:  "errored",
 			wantNode:  string(models.PolicyCheckPending),
 			wantStage: models.RunTaskStagePending,
 		},
@@ -278,6 +286,7 @@ func TestRetryRunNode_Execute(t *testing.T) {
 			),
 			nodePath:  "post_plan.opa",
 			wantRun:   models.RunPostPlanRunning,
+			wantPrev:  "soft_failed",
 			wantNode:  string(models.PolicyCheckQueued),
 			wantStage: models.RunTaskStageRunning,
 		},
@@ -286,7 +295,7 @@ func TestRetryRunNode_Execute(t *testing.T) {
 			// the retry leaves it queuing for admission with no job created yet.
 			name: "retry a soft-failed pre-plan check returns the run to pre_plan_queuing without queueing",
 			run: &models.Run{
-				Metadata: models.ResourceMetadata{ID: "run-1"},
+				Metadata: models.ResourceMetadata{ID: auditTestRunID},
 				Status:   models.RunPrePlanAwaitingDecision,
 				Plan:     models.Plan{ID: "plan-1", Status: models.PlanCreated},
 				Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
@@ -306,6 +315,7 @@ func TestRetryRunNode_Execute(t *testing.T) {
 			},
 			nodePath:  "pre_plan.opa",
 			wantRun:   models.RunPrePlanQueuing,
+			wantPrev:  "soft_failed",
 			wantNode:  string(models.PolicyCheckPending),
 			wantStage: models.RunTaskStagePending,
 		},
@@ -372,9 +382,12 @@ func TestRetryRunNode_Execute(t *testing.T) {
 				})).Return(&models.ActivityEvent{}, nil)
 			}
 
+			dbClient := &db.Client{ActivityEvents: mockActivityEvents}
+			rec := audittest.Stub(t, dbClient)
+
 			cmd := &RetryRunNode{
-				dbClient:      &db.Client{ActivityEvents: mockActivityEvents},
-				in:            &RetryRunNodeInput{RunID: "run-1", NodePath: tt.nodePath},
+				dbClient:      dbClient,
+				in:            &RetryRunNodeInput{RunID: auditTestRunID, NodePath: tt.nodePath},
 				namespacePath: "groupA/ws",
 			}
 
@@ -384,10 +397,19 @@ func TestRetryRunNode_Execute(t *testing.T) {
 				require.Error(t, err)
 				assert.Equal(t, tt.wantCode, errors.ErrorCode(err))
 				assert.Nil(t, cmd.Updated)
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+			require.Equal(t, []audit.Action{audit.ActionRunNodeRetry}, rec.Actions())
+			want := audit.RunNodeRetryDetails{NodePath: tt.nodePath}
+			if tt.wantPrev != "" {
+				want.Previous = &audit.StatusPrevious{Status: tt.wantPrev}
+			}
+			details, mErr := json.Marshal(want)
+			require.NoError(t, mErr)
+			assert.JSONEq(t, string(details), string(rec.Event(audit.ActionRunNodeRetry).Details))
 			require.NotNil(t, cmd.Updated)
 			assert.Equal(t, tt.wantRun, cmd.Updated.Status)
 			assert.False(t, cmd.Updated.ForceCanceled, "force-cancellation state should be cleared on retry")
@@ -437,7 +459,7 @@ func TestRetryRunNode_Execute(t *testing.T) {
 // advisory-failures flag from every check instead of clearing it: the retried check's advisory failure is
 // discarded, but an earlier stage's check still holds one, so the run is still carrying findings.
 func TestRetryRunNode_Execute_AdvisoryFailuresOnAnotherStage(t *testing.T) {
-	ctx := auth.WithCaller(context.Background(), auth.NewServiceAccountCaller("sa-1", "sa/path", nil, nil, nil))
+	ctx := auth.WithCaller(context.Background(), auth.NewServiceAccountCaller(auditTestServiceAccountID, "sa/path", nil, nil, nil))
 
 	advisoryFailed := func(id string) []*models.PolicyCheckPolicy {
 		return []*models.PolicyCheckPolicy{{
@@ -448,7 +470,7 @@ func TestRetryRunNode_Execute_AdvisoryFailuresOnAnotherStage(t *testing.T) {
 	}
 
 	run := &models.Run{
-		Metadata:            models.ResourceMetadata{ID: "run-1"},
+		Metadata:            models.ResourceMetadata{ID: auditTestRunID},
 		Status:              models.RunErrored,
 		Plan:                models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
 		Apply:               &models.Apply{ID: "apply-1", Status: models.ApplySkipped},
@@ -490,8 +512,8 @@ func TestRetryRunNode_Execute_AdvisoryFailuresOnAnotherStage(t *testing.T) {
 	mockActivityEvents.On("CreateActivityEvent", mock.Anything, mock.Anything).Return(&models.ActivityEvent{}, nil)
 
 	cmd := &RetryRunNode{
-		dbClient:      &db.Client{ActivityEvents: mockActivityEvents},
-		in:            &RetryRunNodeInput{RunID: "run-1", NodePath: "post_plan.opa"},
+		dbClient:      auditedDBClient(t, &db.Client{ActivityEvents: mockActivityEvents}),
+		in:            &RetryRunNodeInput{RunID: auditTestRunID, NodePath: "post_plan.opa"},
 		namespacePath: "groupA/ws",
 	}
 

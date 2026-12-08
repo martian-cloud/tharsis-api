@@ -1,58 +1,52 @@
 import { Alert, Box, Button, CircularProgress, Typography } from '@mui/material';
 import { ReactNode, Suspense, useMemo } from 'react';
-import { AuditEventFilterState, AuditEventViewContext, hasFilters, timeRangePhrase, useAuditEventView } from './search/AuditEventFilters';
+import { AuditEventViewContext, hasFilters, timeRangePhrase, useAuditEventView } from './search/AuditEventFilters';
+import { AuditEventsPathContext } from './auditEventLinks';
 import AuditEventToolbar from './search/AuditEventToolbar';
+import { AuditEventSearch } from './search/useAuditEventSearch';
 
 interface Props {
     breadcrumbs: ReactNode
     description: string
-    filters: AuditEventFilterState
-    onFiltersChange: (filters: AuditEventFilterState) => void
-    // namespacePath is the namespace the view reads, or null for every log.
-    namespacePath: string | null
-    // maxDays is the longest time range the view can search.
-    maxDays: number
-    // namespacePicker is a control for choosing the namespace, for views that can narrow by namespace.
-    namespacePicker?: ReactNode
-    // descendantsLabel, when set, offers to leave out the namespace's descendants, labelled with it.
-    descendantsLabel?: string
-    // actorGroupPath is the group whose service accounts the actor filter can find; null finds users only.
-    actorGroupPath: string | null
-    // children is the timeline. Its first query, like the toolbar's action catalog, suspends to the view's
-    // boundary under the heading.
+    // search is the page's filters, from useAuditEventSearch.
+    search: AuditEventSearch
+    // children is the timeline. Its first query suspends to the view's boundary under the heading.
     children: ReactNode
 }
 
 // AuditEventsView lays out an audit event page: its heading, the toolbar, whose search bar sets every filter, and
 // the timeline. Both the namespace tab and the admin feed use it.
-function AuditEventsView({ breadcrumbs, description, filters, onFiltersChange, namespacePath, maxDays, namespacePicker, descendantsLabel, actorGroupPath, children }: Props) {
+function AuditEventsView({ breadcrumbs, description, search, children }: Props) {
+    const { filters, setFilters, view: { namespacePath, maxDays, eventsPath } } = search;
     const view = useMemo(
-        () => ({ filters, setFilters: onFiltersChange, namespacePath, maxDays }),
-        [filters, onFiltersChange, namespacePath, maxDays]
+        () => ({ filters, setFilters, namespacePath, maxDays }),
+        [filters, setFilters, namespacePath, maxDays]
     );
 
     return (
         <AuditEventViewContext.Provider value={view}>
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                {breadcrumbs}
-                <Box sx={{ maxWidth: 760 }}>
-                    <Typography variant="h5" gutterBottom>Audit Events</Typography>
-                    <Typography variant="body2" color="textSecondary">{description}</Typography>
+            <AuditEventsPathContext.Provider value={eventsPath}>
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                    {breadcrumbs}
+                    <Box sx={{ maxWidth: 760 }}>
+                        <Typography variant="h5" gutterBottom>Audit Events</Typography>
+                        <Typography variant="body2" color="textSecondary">{description}</Typography>
+                    </Box>
+                    {/* The page's own boundary shows its spinner as soon as it's navigated to. Navigations are
+                        transitions, so suspending to the details page's boundary would keep the previous page up. */}
+                    <Suspense fallback={<Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>}>
+                        <AuditEventToolbar
+                            value={filters}
+                            onChange={setFilters}
+                            maxDays={maxDays}
+                            actorGroupPath={search.view.actorGroupPath}
+                            context={search.context}
+                            linkErrors={search.errors}
+                        />
+                        {children}
+                    </Suspense>
                 </Box>
-                {/* The page's own boundary shows its spinner as soon as it's navigated to. Navigations are
-                    transitions, so suspending to the details page's boundary would keep the previous page up. */}
-                <Suspense fallback={<Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>}>
-                    <AuditEventToolbar
-                        value={filters}
-                        onChange={onFiltersChange}
-                        maxDays={maxDays}
-                        actorGroupPath={actorGroupPath}
-                        descendantsLabel={descendantsLabel}
-                        namespacePicker={namespacePicker}
-                    />
-                    {children}
-                </Suspense>
-            </Box>
+            </AuditEventsPathContext.Provider>
         </AuditEventViewContext.Provider>
     );
 }

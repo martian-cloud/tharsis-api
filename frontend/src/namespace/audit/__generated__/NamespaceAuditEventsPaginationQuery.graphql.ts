@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<5435dc0ad9efea1968af5df551ef8b53>>
+ * @generated SignedSource<<dbe7aa5dc3a92a47f8536bf85cc9da2f>>
  * @lightSyntaxTransform
  */
 
@@ -12,15 +12,13 @@ import { FragmentRefs } from "relay-runtime";
 export type ActorType = "FEDERATED_REGISTRY" | "JOB" | "SCIM" | "SERVICE_ACCOUNT" | "SYSTEM" | "USER" | "VCS_PROVIDER" | "%future added value";
 export type AuditEventOutcomeResult = "DENIED" | "FAILURE" | "SUCCESS" | "%future added value";
 export type AuditEventTargetType = "ANNOUNCEMENT" | "ASYM_SIGNING_KEY" | "AUDIT_LOG" | "CLEANUP_POLICY" | "CONFIGURATION_VERSION" | "EMAIL_SUPPRESSION" | "FEDERATED_REGISTRY" | "GPG_KEY" | "GROUP" | "JOB" | "MAINTENANCE_MODE" | "MANAGED_IDENTITY" | "MANAGED_IDENTITY_ACCESS_RULE" | "NAMESPACE_MEMBERSHIP" | "PACKAGE" | "PACKAGE_VERSION" | "POLICY" | "RESOURCE_LIMIT" | "ROLE" | "RUN" | "RUNNER" | "RUNNER_SESSION" | "RUN_GATE" | "SERVICE_ACCOUNT" | "STATE_VERSION" | "TEAM" | "TERRAFORM_MODULE" | "TERRAFORM_MODULE_ATTESTATION" | "TERRAFORM_MODULE_VERSION" | "TERRAFORM_PROVIDER" | "TERRAFORM_PROVIDER_PLATFORM" | "TERRAFORM_PROVIDER_PLATFORM_MIRROR" | "TERRAFORM_PROVIDER_VERSION" | "TERRAFORM_PROVIDER_VERSION_MIRROR" | "USER" | "USER_SESSION" | "VARIABLE" | "VCS_PROVIDER" | "WORKSPACE" | "WORKSPACE_ROLE_BINDING" | "WORKSPACE_VCS_PROVIDER_LINK" | "%future added value";
-export type NamespaceAuditEventsPaginationQuery$variables = {
+export type AuditEventFilter = {
   actions?: ReadonlyArray<string> | null | undefined;
   actorId?: string | null | undefined;
   actorIp?: string | null | undefined;
   actorTypes?: ReadonlyArray<ActorType> | null | undefined;
   adminModeOnly?: boolean | null | undefined;
-  after?: string | null | undefined;
-  first?: number | null | undefined;
-  id: string;
+  exclude?: AuditEventExclusions | null | undefined;
   includeDescendants?: boolean | null | undefined;
   requestId?: string | null | undefined;
   resourceTypes?: ReadonlyArray<AuditEventTargetType> | null | undefined;
@@ -28,6 +26,19 @@ export type NamespaceAuditEventsPaginationQuery$variables = {
   targetId?: string | null | undefined;
   timeRangeEnd?: any | null | undefined;
   timeRangeStart?: any | null | undefined;
+};
+export type AuditEventExclusions = {
+  actions?: ReadonlyArray<string> | null | undefined;
+  actorId?: string | null | undefined;
+  actorTypes?: ReadonlyArray<ActorType> | null | undefined;
+  resourceTypes?: ReadonlyArray<AuditEventTargetType> | null | undefined;
+  results?: ReadonlyArray<AuditEventOutcomeResult> | null | undefined;
+};
+export type NamespaceAuditEventsPaginationQuery$variables = {
+  after?: string | null | undefined;
+  filter?: AuditEventFilter | null | undefined;
+  first?: number | null | undefined;
+  id: string;
 };
 export type NamespaceAuditEventsPaginationQuery$data = {
   readonly node: {
@@ -40,128 +51,50 @@ export type NamespaceAuditEventsPaginationQuery = {
 };
 
 const node: ConcreteRequest = (function(){
-var v0 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "actions"
-},
-v1 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "actorId"
-},
-v2 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "actorIp"
-},
-v3 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "actorTypes"
-},
-v4 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "adminModeOnly"
-},
-v5 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "after"
-},
-v6 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "first"
-},
-v7 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "id"
-},
-v8 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "includeDescendants"
-},
-v9 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "requestId"
-},
-v10 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "resourceTypes"
-},
-v11 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "results"
-},
-v12 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "targetId"
-},
-v13 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "timeRangeEnd"
-},
-v14 = {
-  "defaultValue": null,
-  "kind": "LocalArgument",
-  "name": "timeRangeStart"
-},
-v15 = [
+var v0 = [
+  {
+    "defaultValue": null,
+    "kind": "LocalArgument",
+    "name": "after"
+  },
+  {
+    "defaultValue": null,
+    "kind": "LocalArgument",
+    "name": "filter"
+  },
+  {
+    "defaultValue": null,
+    "kind": "LocalArgument",
+    "name": "first"
+  },
+  {
+    "defaultValue": null,
+    "kind": "LocalArgument",
+    "name": "id"
+  }
+],
+v1 = [
   {
     "kind": "Variable",
     "name": "id",
     "variableName": "id"
   }
 ],
-v16 = {
+v2 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "__typename",
   "storageKey": null
 },
-v17 = {
+v3 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "id",
   "storageKey": null
 },
-v18 = [
-  {
-    "kind": "Variable",
-    "name": "actions",
-    "variableName": "actions"
-  },
-  {
-    "kind": "Variable",
-    "name": "actorId",
-    "variableName": "actorId"
-  },
-  {
-    "kind": "Variable",
-    "name": "actorIp",
-    "variableName": "actorIp"
-  },
-  {
-    "kind": "Variable",
-    "name": "actorTypes",
-    "variableName": "actorTypes"
-  },
-  {
-    "kind": "Variable",
-    "name": "adminModeOnly",
-    "variableName": "adminModeOnly"
-  },
+v4 = [
   {
     "kind": "Variable",
     "name": "after",
@@ -169,71 +102,225 @@ v18 = [
   },
   {
     "kind": "Variable",
+    "name": "filter",
+    "variableName": "filter"
+  },
+  {
+    "kind": "Variable",
     "name": "first",
     "variableName": "first"
-  },
-  {
-    "kind": "Variable",
-    "name": "includeDescendants",
-    "variableName": "includeDescendants"
-  },
-  {
-    "kind": "Variable",
-    "name": "requestId",
-    "variableName": "requestId"
-  },
-  {
-    "kind": "Variable",
-    "name": "resourceTypes",
-    "variableName": "resourceTypes"
-  },
-  {
-    "kind": "Variable",
-    "name": "results",
-    "variableName": "results"
-  },
-  {
-    "kind": "Variable",
-    "name": "targetId",
-    "variableName": "targetId"
-  },
-  {
-    "kind": "Variable",
-    "name": "timeRangeEnd",
-    "variableName": "timeRangeEnd"
-  },
-  {
-    "kind": "Variable",
-    "name": "timeRangeStart",
-    "variableName": "timeRangeStart"
   }
 ],
-v19 = {
+v5 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "name",
   "storageKey": null
 },
-v20 = [
-  (v19/*:: as any*/),
-  (v17/*:: as any*/)
+v6 = [
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "resourcePath",
+    "storageKey": null
+  }
 ],
-v21 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "type",
-  "storageKey": null
-},
-v22 = {
+v7 = [
+  (v5/*:: as any*/)
+],
+v8 = [
+  (v2/*:: as any*/),
+  {
+    "kind": "TypeDiscriminator",
+    "abstractKey": "__isAuditEventDetailValue"
+  },
+  {
+    "kind": "InlineFragment",
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "string",
+        "storageKey": null
+      }
+    ],
+    "type": "AuditEventStringValue",
+    "abstractKey": null
+  },
+  {
+    "kind": "InlineFragment",
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "boolean",
+        "storageKey": null
+      }
+    ],
+    "type": "AuditEventBooleanValue",
+    "abstractKey": null
+  },
+  {
+    "kind": "InlineFragment",
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "integer",
+        "storageKey": null
+      }
+    ],
+    "type": "AuditEventIntegerValue",
+    "abstractKey": null
+  },
+  {
+    "kind": "InlineFragment",
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "time",
+        "storageKey": null
+      }
+    ],
+    "type": "AuditEventTimeValue",
+    "abstractKey": null
+  },
+  {
+    "kind": "InlineFragment",
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "enum",
+        "storageKey": null
+      }
+    ],
+    "type": "AuditEventEnumValue",
+    "abstractKey": null
+  },
+  {
+    "kind": "InlineFragment",
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "resourceType",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "resourceId",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": null,
+        "kind": "LinkedField",
+        "name": "resource",
+        "plural": false,
+        "selections": [
+          (v2/*:: as any*/),
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "username",
+                "storageKey": null
+              }
+            ],
+            "type": "User",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": (v6/*:: as any*/),
+            "type": "ServiceAccount",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": (v7/*:: as any*/),
+            "type": "Team",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "fullPath",
+                "storageKey": null
+              }
+            ],
+            "type": "Group",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": (v7/*:: as any*/),
+            "type": "Role",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": (v7/*:: as any*/),
+            "type": "Policy",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "hostname",
+                "storageKey": null
+              }
+            ],
+            "type": "FederatedRegistry",
+            "abstractKey": null
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": (v6/*:: as any*/),
+            "type": "ManagedIdentity",
+            "abstractKey": null
+          },
+          (v3/*:: as any*/)
+        ],
+        "storageKey": null
+      }
+    ],
+    "type": "AuditEventReferenceValue",
+    "abstractKey": null
+  }
+],
+v9 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "trnSnapshot",
   "storageKey": null
 },
-v23 = [
+v10 = [
   {
     "alias": null,
     "args": null,
@@ -252,34 +339,18 @@ v23 = [
     ],
     "storageKey": null
   },
-  (v17/*:: as any*/)
+  (v3/*:: as any*/)
 ];
 return {
   "fragment": {
-    "argumentDefinitions": [
-      (v0/*:: as any*/),
-      (v1/*:: as any*/),
-      (v2/*:: as any*/),
-      (v3/*:: as any*/),
-      (v4/*:: as any*/),
-      (v5/*:: as any*/),
-      (v6/*:: as any*/),
-      (v7/*:: as any*/),
-      (v8/*:: as any*/),
-      (v9/*:: as any*/),
-      (v10/*:: as any*/),
-      (v11/*:: as any*/),
-      (v12/*:: as any*/),
-      (v13/*:: as any*/),
-      (v14/*:: as any*/)
-    ],
+    "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Fragment",
     "metadata": null,
     "name": "NamespaceAuditEventsPaginationQuery",
     "selections": [
       {
         "alias": null,
-        "args": (v15/*:: as any*/),
+        "args": (v1/*:: as any*/),
         "concreteType": null,
         "kind": "LinkedField",
         "name": "node",
@@ -299,42 +370,26 @@ return {
   },
   "kind": "Request",
   "operation": {
-    "argumentDefinitions": [
-      (v0/*:: as any*/),
-      (v1/*:: as any*/),
-      (v2/*:: as any*/),
-      (v3/*:: as any*/),
-      (v4/*:: as any*/),
-      (v5/*:: as any*/),
-      (v6/*:: as any*/),
-      (v8/*:: as any*/),
-      (v9/*:: as any*/),
-      (v10/*:: as any*/),
-      (v11/*:: as any*/),
-      (v12/*:: as any*/),
-      (v13/*:: as any*/),
-      (v14/*:: as any*/),
-      (v7/*:: as any*/)
-    ],
+    "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "NamespaceAuditEventsPaginationQuery",
     "selections": [
       {
         "alias": null,
-        "args": (v15/*:: as any*/),
+        "args": (v1/*:: as any*/),
         "concreteType": null,
         "kind": "LinkedField",
         "name": "node",
         "plural": false,
         "selections": [
-          (v16/*:: as any*/),
-          (v17/*:: as any*/),
+          (v2/*:: as any*/),
+          (v3/*:: as any*/),
           {
             "kind": "InlineFragment",
             "selections": [
               {
                 "alias": null,
-                "args": (v18/*:: as any*/),
+                "args": (v4/*:: as any*/),
                 "concreteType": "AuditEventConnection",
                 "kind": "LinkedField",
                 "name": "auditEvents",
@@ -356,8 +411,8 @@ return {
                         "name": "node",
                         "plural": false,
                         "selections": [
-                          (v17/*:: as any*/),
-                          (v16/*:: as any*/),
+                          (v3/*:: as any*/),
+                          (v2/*:: as any*/),
                           {
                             "alias": null,
                             "args": null,
@@ -368,72 +423,8 @@ return {
                           {
                             "alias": null,
                             "args": null,
-                            "concreteType": "AuditLog",
-                            "kind": "LinkedField",
-                            "name": "auditLog",
-                            "plural": false,
-                            "selections": [
-                              (v17/*:: as any*/),
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "systemLog",
-                                "storageKey": null
-                              },
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "publishedSize",
-                                "storageKey": null
-                              },
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "publishedAt",
-                                "storageKey": null
-                              },
-                              {
-                                "alias": null,
-                                "args": null,
-                                "concreteType": "Group",
-                                "kind": "LinkedField",
-                                "name": "rootGroup",
-                                "plural": false,
-                                "selections": (v20/*:: as any*/),
-                                "storageKey": null
-                              }
-                            ],
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "logIndex",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "sequencedAt",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
                             "kind": "ScalarField",
                             "name": "action",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "authMethod",
                             "storageKey": null
                           },
                           {
@@ -460,156 +451,40 @@ return {
                           {
                             "alias": null,
                             "args": null,
-                            "concreteType": null,
+                            "kind": "ScalarField",
+                            "name": "namespaceType",
+                            "storageKey": null
+                          },
+                          {
+                            "alias": null,
+                            "args": null,
+                            "concreteType": "AuditLog",
                             "kind": "LinkedField",
-                            "name": "details",
+                            "name": "auditLog",
                             "plural": false,
                             "selections": [
-                              (v16/*:: as any*/),
                               {
-                                "kind": "TypeDiscriminator",
-                                "abstractKey": "__isAuditEventDetails"
+                                "alias": null,
+                                "args": null,
+                                "kind": "ScalarField",
+                                "name": "systemLog",
+                                "storageKey": null
                               },
                               {
-                                "kind": "InlineFragment",
+                                "alias": null,
+                                "args": null,
+                                "concreteType": "Group",
+                                "kind": "LinkedField",
+                                "name": "rootGroup",
+                                "plural": false,
                                 "selections": [
-                                  {
-                                    "alias": null,
-                                    "args": null,
-                                    "kind": "ScalarField",
-                                    "name": "expiresAt",
-                                    "storageKey": null
-                                  }
+                                  (v5/*:: as any*/),
+                                  (v3/*:: as any*/)
                                 ],
-                                "type": "AuditEventAdminModeDetails",
-                                "abstractKey": null
+                                "storageKey": null
                               },
-                              {
-                                "kind": "InlineFragment",
-                                "selections": [
-                                  {
-                                    "alias": null,
-                                    "args": null,
-                                    "kind": "ScalarField",
-                                    "name": "memberType",
-                                    "storageKey": null
-                                  },
-                                  {
-                                    "alias": null,
-                                    "args": null,
-                                    "kind": "ScalarField",
-                                    "name": "memberId",
-                                    "storageKey": null
-                                  },
-                                  {
-                                    "alias": null,
-                                    "args": null,
-                                    "concreteType": null,
-                                    "kind": "LinkedField",
-                                    "name": "member",
-                                    "plural": false,
-                                    "selections": [
-                                      (v16/*:: as any*/),
-                                      {
-                                        "kind": "InlineFragment",
-                                        "selections": [
-                                          {
-                                            "alias": null,
-                                            "args": null,
-                                            "kind": "ScalarField",
-                                            "name": "username",
-                                            "storageKey": null
-                                          }
-                                        ],
-                                        "type": "User",
-                                        "abstractKey": null
-                                      },
-                                      {
-                                        "kind": "InlineFragment",
-                                        "selections": [
-                                          {
-                                            "alias": null,
-                                            "args": null,
-                                            "kind": "ScalarField",
-                                            "name": "resourcePath",
-                                            "storageKey": null
-                                          }
-                                        ],
-                                        "type": "ServiceAccount",
-                                        "abstractKey": null
-                                      },
-                                      {
-                                        "kind": "InlineFragment",
-                                        "selections": [
-                                          (v19/*:: as any*/)
-                                        ],
-                                        "type": "Team",
-                                        "abstractKey": null
-                                      },
-                                      {
-                                        "kind": "InlineFragment",
-                                        "selections": [
-                                          (v17/*:: as any*/)
-                                        ],
-                                        "type": "Node",
-                                        "abstractKey": "__isNode"
-                                      }
-                                    ],
-                                    "storageKey": null
-                                  },
-                                  {
-                                    "alias": null,
-                                    "args": null,
-                                    "kind": "ScalarField",
-                                    "name": "previousRoleId",
-                                    "storageKey": null
-                                  },
-                                  {
-                                    "alias": null,
-                                    "args": null,
-                                    "concreteType": "Role",
-                                    "kind": "LinkedField",
-                                    "name": "previousRole",
-                                    "plural": false,
-                                    "selections": (v20/*:: as any*/),
-                                    "storageKey": null
-                                  },
-                                  {
-                                    "alias": null,
-                                    "args": null,
-                                    "kind": "ScalarField",
-                                    "name": "roleId",
-                                    "storageKey": null
-                                  },
-                                  {
-                                    "alias": null,
-                                    "args": null,
-                                    "concreteType": "Role",
-                                    "kind": "LinkedField",
-                                    "name": "role",
-                                    "plural": false,
-                                    "selections": (v20/*:: as any*/),
-                                    "storageKey": null
-                                  }
-                                ],
-                                "type": "AuditEventMembershipUpdateDetails",
-                                "abstractKey": null
-                              }
+                              (v3/*:: as any*/)
                             ],
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "canonicalJson",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "eventHash",
                             "storageKey": null
                           },
                           {
@@ -626,13 +501,6 @@ return {
                                 "kind": "ScalarField",
                                 "name": "result",
                                 "storageKey": null
-                              },
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "reason",
-                                "storageKey": null
                               }
                             ],
                             "storageKey": null
@@ -640,51 +508,48 @@ return {
                           {
                             "alias": null,
                             "args": null,
-                            "concreteType": "AuditEventTarget",
+                            "concreteType": "AuditEventDetails",
                             "kind": "LinkedField",
-                            "name": "targets",
-                            "plural": true,
-                            "selections": [
-                              (v21/*:: as any*/),
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "resourceId",
-                                "storageKey": null
-                              },
-                              (v19/*:: as any*/),
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "groupPath",
-                                "storageKey": null
-                              }
-                            ],
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "concreteType": "AuditEventRequest",
-                            "kind": "LinkedField",
-                            "name": "request",
+                            "name": "details",
                             "plural": false,
                             "selections": [
-                              (v17/*:: as any*/),
                               {
                                 "alias": null,
                                 "args": null,
-                                "kind": "ScalarField",
-                                "name": "ip",
-                                "storageKey": null
-                              },
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "userAgent",
+                                "concreteType": "AuditEventDetailChange",
+                                "kind": "LinkedField",
+                                "name": "changes",
+                                "plural": true,
+                                "selections": [
+                                  (v5/*:: as any*/),
+                                  {
+                                    "alias": null,
+                                    "args": null,
+                                    "kind": "ScalarField",
+                                    "name": "summary",
+                                    "storageKey": null
+                                  },
+                                  {
+                                    "alias": null,
+                                    "args": null,
+                                    "concreteType": null,
+                                    "kind": "LinkedField",
+                                    "name": "previous",
+                                    "plural": false,
+                                    "selections": (v8/*:: as any*/),
+                                    "storageKey": null
+                                  },
+                                  {
+                                    "alias": null,
+                                    "args": null,
+                                    "concreteType": null,
+                                    "kind": "LinkedField",
+                                    "name": "current",
+                                    "plural": false,
+                                    "selections": (v8/*:: as any*/),
+                                    "storageKey": null
+                                  }
+                                ],
                                 "storageKey": null
                               }
                             ],
@@ -698,18 +563,24 @@ return {
                             "name": "actor",
                             "plural": false,
                             "selections": [
-                              (v16/*:: as any*/),
-                              (v21/*:: as any*/),
+                              (v2/*:: as any*/),
+                              {
+                                "alias": null,
+                                "args": null,
+                                "kind": "ScalarField",
+                                "name": "type",
+                                "storageKey": null
+                              },
+                              {
+                                "kind": "TypeDiscriminator",
+                                "abstractKey": "__isActor"
+                              },
                               {
                                 "alias": null,
                                 "args": null,
                                 "kind": "ScalarField",
                                 "name": "principalId",
                                 "storageKey": null
-                              },
-                              {
-                                "kind": "TypeDiscriminator",
-                                "abstractKey": "__isActor"
                               },
                               {
                                 "kind": "InlineFragment",
@@ -729,7 +600,7 @@ return {
                                         "name": "email",
                                         "storageKey": null
                                       },
-                                      (v17/*:: as any*/)
+                                      (v3/*:: as any*/)
                                     ],
                                     "storageKey": null
                                   }
@@ -740,7 +611,7 @@ return {
                               {
                                 "kind": "InlineFragment",
                                 "selections": [
-                                  (v22/*:: as any*/),
+                                  (v9/*:: as any*/),
                                   {
                                     "alias": null,
                                     "args": null,
@@ -748,7 +619,7 @@ return {
                                     "kind": "LinkedField",
                                     "name": "serviceAccount",
                                     "plural": false,
-                                    "selections": (v23/*:: as any*/),
+                                    "selections": (v10/*:: as any*/),
                                     "storageKey": null
                                   }
                                 ],
@@ -758,7 +629,7 @@ return {
                               {
                                 "kind": "InlineFragment",
                                 "selections": [
-                                  (v22/*:: as any*/),
+                                  (v9/*:: as any*/),
                                   {
                                     "alias": null,
                                     "args": null,
@@ -766,7 +637,7 @@ return {
                                     "kind": "LinkedField",
                                     "name": "vcsProvider",
                                     "plural": false,
-                                    "selections": (v23/*:: as any*/),
+                                    "selections": (v10/*:: as any*/),
                                     "storageKey": null
                                   }
                                 ],
@@ -776,7 +647,7 @@ return {
                               {
                                 "kind": "InlineFragment",
                                 "selections": [
-                                  (v22/*:: as any*/),
+                                  (v9/*:: as any*/),
                                   {
                                     "alias": null,
                                     "args": null,
@@ -784,7 +655,7 @@ return {
                                     "kind": "LinkedField",
                                     "name": "job",
                                     "plural": false,
-                                    "selections": (v23/*:: as any*/),
+                                    "selections": (v10/*:: as any*/),
                                     "storageKey": null
                                   }
                                 ],
@@ -837,20 +708,9 @@ return {
               },
               {
                 "alias": null,
-                "args": (v18/*:: as any*/),
+                "args": (v4/*:: as any*/),
                 "filters": [
-                  "timeRangeStart",
-                  "timeRangeEnd",
-                  "actions",
-                  "actorId",
-                  "actorTypes",
-                  "resourceTypes",
-                  "results",
-                  "adminModeOnly",
-                  "targetId",
-                  "requestId",
-                  "actorIp",
-                  "includeDescendants"
+                  "filter"
                 ],
                 "handle": "connection",
                 "key": "NamespaceAuditEvents_auditEvents",
@@ -867,16 +727,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "c7af9d28260e39fbd7e098b58426cabb",
+    "cacheID": "40ab09ab6b295c72e76443912ab3b3c3",
     "id": null,
     "metadata": {},
     "name": "NamespaceAuditEventsPaginationQuery",
     "operationKind": "query",
-    "text": "query NamespaceAuditEventsPaginationQuery(\n  $actions: [String!]\n  $actorId: String\n  $actorIp: String\n  $actorTypes: [ActorType!]\n  $adminModeOnly: Boolean\n  $after: String\n  $first: Int\n  $includeDescendants: Boolean\n  $requestId: String\n  $resourceTypes: [AuditEventTargetType!]\n  $results: [AuditEventOutcomeResult!]\n  $targetId: ID\n  $timeRangeEnd: Time\n  $timeRangeStart: Time\n  $id: String!\n) {\n  node(id: $id) {\n    __typename\n    ...NamespaceAuditEventsResultsFragment_namespace\n    id\n  }\n}\n\nfragment AuditEventActorFragment_actor on Actor {\n  __isActor: __typename\n  type\n  principalId\n  ... on UserActor {\n    user {\n      email\n      id\n    }\n  }\n  ... on ServiceAccountActor {\n    trnSnapshot\n    serviceAccount {\n      metadata {\n        trn\n      }\n      id\n    }\n  }\n  ... on VCSProviderActor {\n    trnSnapshot\n    vcsProvider {\n      metadata {\n        trn\n      }\n      id\n    }\n  }\n  ... on JobActor {\n    trnSnapshot\n    job {\n      metadata {\n        trn\n      }\n      id\n    }\n  }\n}\n\nfragment AuditEventDetailsFragment_details on AuditEventDetails {\n  __isAuditEventDetails: __typename\n  __typename\n  ... on AuditEventAdminModeDetails {\n    expiresAt\n  }\n  ... on AuditEventMembershipUpdateDetails {\n    memberType\n    memberId\n    member {\n      __typename\n      ... on User {\n        username\n      }\n      ... on ServiceAccount {\n        resourcePath\n      }\n      ... on Team {\n        name\n      }\n      ... on Node {\n        __isNode: __typename\n        id\n      }\n    }\n    previousRoleId\n    previousRole {\n      name\n      id\n    }\n    roleId\n    role {\n      name\n      id\n    }\n  }\n}\n\nfragment AuditEventListFragment_connection on AuditEventConnection {\n  edges {\n    node {\n      id\n      occurredAt\n      ...AuditEventListItemFragment_event\n    }\n  }\n}\n\nfragment AuditEventListItemFragment_event on AuditEvent {\n  id\n  auditLog {\n    id\n    systemLog\n    publishedSize\n    publishedAt\n    rootGroup {\n      name\n      id\n    }\n  }\n  logIndex\n  occurredAt\n  sequencedAt\n  action\n  authMethod\n  adminMode\n  namespacePathSnapshot\n  currentNamespacePath\n  details {\n    __typename\n    ...AuditEventDetailsFragment_details\n  }\n  canonicalJson\n  eventHash\n  outcome {\n    result\n    reason\n  }\n  targets {\n    type\n    resourceId\n    name\n    groupPath\n  }\n  request {\n    id\n    ip\n    userAgent\n  }\n  actor {\n    __typename\n    type\n    principalId\n    ...AuditEventActorFragment_actor\n  }\n}\n\nfragment NamespaceAuditEventsResultsFragment_namespace on Namespace {\n  __isNamespace: __typename\n  auditEvents(first: $first, after: $after, timeRangeStart: $timeRangeStart, timeRangeEnd: $timeRangeEnd, actions: $actions, actorId: $actorId, actorTypes: $actorTypes, resourceTypes: $resourceTypes, results: $results, adminModeOnly: $adminModeOnly, targetId: $targetId, requestId: $requestId, actorIp: $actorIp, includeDescendants: $includeDescendants) {\n    edges {\n      node {\n        id\n        __typename\n      }\n      cursor\n    }\n    ...AuditEventListFragment_connection\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  id\n}\n"
+    "text": "query NamespaceAuditEventsPaginationQuery(\n  $after: String\n  $filter: AuditEventFilter\n  $first: Int\n  $id: String!\n) {\n  node(id: $id) {\n    __typename\n    ...NamespaceAuditEventsResultsFragment_namespace\n    id\n  }\n}\n\nfragment AuditEventActorFragment_actor on Actor {\n  __isActor: __typename\n  type\n  principalId\n  ... on UserActor {\n    user {\n      email\n      id\n    }\n  }\n  ... on ServiceAccountActor {\n    trnSnapshot\n    serviceAccount {\n      metadata {\n        trn\n      }\n      id\n    }\n  }\n  ... on VCSProviderActor {\n    trnSnapshot\n    vcsProvider {\n      metadata {\n        trn\n      }\n      id\n    }\n  }\n  ... on JobActor {\n    trnSnapshot\n    job {\n      metadata {\n        trn\n      }\n      id\n    }\n  }\n}\n\nfragment AuditEventDetailsFragment_summary on AuditEventDetails {\n  changes {\n    name\n    summary\n    previous {\n      __typename\n      __isAuditEventDetailValue: __typename\n      ... on AuditEventStringValue {\n        string\n      }\n      ... on AuditEventBooleanValue {\n        boolean\n      }\n      ... on AuditEventIntegerValue {\n        integer\n      }\n      ... on AuditEventTimeValue {\n        time\n      }\n      ... on AuditEventEnumValue {\n        enum\n      }\n      ... on AuditEventReferenceValue {\n        resourceType\n        resourceId\n        resource {\n          __typename\n          ... on User {\n            username\n          }\n          ... on ServiceAccount {\n            resourcePath\n          }\n          ... on Team {\n            name\n          }\n          ... on Group {\n            fullPath\n          }\n          ... on Role {\n            name\n          }\n          ... on Policy {\n            name\n          }\n          ... on FederatedRegistry {\n            hostname\n          }\n          ... on ManagedIdentity {\n            resourcePath\n          }\n          id\n        }\n      }\n    }\n    current {\n      __typename\n      __isAuditEventDetailValue: __typename\n      ... on AuditEventStringValue {\n        string\n      }\n      ... on AuditEventBooleanValue {\n        boolean\n      }\n      ... on AuditEventIntegerValue {\n        integer\n      }\n      ... on AuditEventTimeValue {\n        time\n      }\n      ... on AuditEventEnumValue {\n        enum\n      }\n      ... on AuditEventReferenceValue {\n        resourceType\n        resourceId\n        resource {\n          __typename\n          ... on User {\n            username\n          }\n          ... on ServiceAccount {\n            resourcePath\n          }\n          ... on Team {\n            name\n          }\n          ... on Group {\n            fullPath\n          }\n          ... on Role {\n            name\n          }\n          ... on Policy {\n            name\n          }\n          ... on FederatedRegistry {\n            hostname\n          }\n          ... on ManagedIdentity {\n            resourcePath\n          }\n          id\n        }\n      }\n    }\n  }\n}\n\nfragment AuditEventListFragment_connection on AuditEventConnection {\n  edges {\n    node {\n      id\n      occurredAt\n      ...AuditEventListItemFragment_event\n    }\n  }\n}\n\nfragment AuditEventListItemFragment_event on AuditEvent {\n  id\n  occurredAt\n  action\n  adminMode\n  namespacePathSnapshot\n  currentNamespacePath\n  namespaceType\n  auditLog {\n    systemLog\n    rootGroup {\n      name\n      id\n    }\n    id\n  }\n  outcome {\n    result\n  }\n  details {\n    ...AuditEventDetailsFragment_summary\n  }\n  actor {\n    __typename\n    type\n    ...AuditEventActorFragment_actor\n  }\n}\n\nfragment NamespaceAuditEventsResultsFragment_namespace on Namespace {\n  __isNamespace: __typename\n  auditEvents(first: $first, after: $after, filter: $filter) {\n    edges {\n      node {\n        id\n        __typename\n      }\n      cursor\n    }\n    ...AuditEventListFragment_connection\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  id\n}\n"
   }
 };
 })();
 
-(node as any).hash = "1af32313208a5233f876ac39ca2620ed";
+(node as any).hash = "cb406496c7112a89b08453d82c218f4b";
 
 export default node;

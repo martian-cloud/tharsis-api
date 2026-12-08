@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/email"
@@ -247,19 +246,38 @@ func (s *service) GetNamespaceMembershipsByIDs(ctx context.Context, ids []string
 		return nil, errors.Wrap(err, "failed to get namespace memberships", errors.WithSpan(span))
 	}
 
+	// Memberships the caller can't view are left out rather than failing the whole request, so one inaccessible ID
+	// in a batch doesn't hide the rest. One check covering them all is tried first, and each membership is checked
+	// on its own only if that fails.
+	if len(resp.NamespaceMemberships) == 0 {
+		return resp.NamespaceMemberships, nil
+	}
+
 	namespacePaths := []string{}
 	for _, namespaceMembership := range resp.NamespaceMemberships {
 		namespacePaths = append(namespacePaths, namespaceMembership.Namespace.Path)
 	}
 
-	if len(namespacePaths) > 0 {
-		err = caller.RequireAccessToInheritableResource(ctx, types.NamespaceMembershipModelType, auth.WithNamespacePaths(namespacePaths))
-		if err != nil {
+	err = caller.RequireAccessToInheritableResource(ctx, types.NamespaceMembershipModelType, auth.WithNamespacePaths(namespacePaths))
+	if err == nil {
+		return resp.NamespaceMemberships, nil
+	}
+	if code := errors.ErrorCode(err); code != errors.EForbidden && code != errors.ENotFound {
+		return nil, err
+	}
+
+	var memberships []models.NamespaceMembership
+	for _, membership := range resp.NamespaceMemberships {
+		err = caller.RequireAccessToInheritableResource(ctx, types.NamespaceMembershipModelType, auth.WithNamespacePath(membership.Namespace.Path))
+		if code := errors.ErrorCode(err); err != nil && code != errors.EForbidden && code != errors.ENotFound {
 			return nil, err
+		}
+		if err == nil {
+			memberships = append(memberships, membership)
 		}
 	}
 
-	return resp.NamespaceMemberships, nil
+	return memberships, nil
 }
 
 func (s *service) CreateNamespaceMembership(ctx context.Context,
@@ -352,25 +370,9 @@ func (s *service) CreateNamespaceMembership(ctx context.Context,
 		return nil, errors.Wrap(err, "failed to get role by ID", errors.WithSpan(span))
 	}
 
-	eventTargetType, eventTargetID, err := getTargetTypeID(namespaceMembership)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get activity event target", errors.WithSpan(span))
-	}
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &input.NamespacePath,
-			Action:        models.ActionCreateMembership,
-			TargetType:    eventTargetType,
-			TargetID:      eventTargetID,
-			Payload: &models.ActivityEventCreateNamespaceMembershipPayload{
-				UserID:           namespaceMembership.UserID,
-				ServiceAccountID: namespaceMembership.ServiceAccountID,
-				TeamID:           namespaceMembership.TeamID,
-				Role:             string(role.Name),
-			},
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	// Also writes the membership's activity event.
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.NamespaceMembershipCreate(namespaceMembership, role)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if !skipEmailNotification {
@@ -389,11 +391,6 @@ func (s *service) CreateNamespaceMembership(ctx context.Context,
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a namespace membership.",
-		"namespaceMembershipID", namespaceMembership.Metadata.ID,
-		"namespacePath", input.NamespacePath,
-	)
 
 	return namespaceMembership, nil
 }
@@ -491,11 +488,6 @@ func (s *service) UpdateNamespaceMembership(ctx context.Context,
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Updated a namespace membership.",
-		"namespaceMembershipID", updatedNamespaceMembership.Metadata.ID,
-		"namespacePath", updatedNamespaceMembership.Namespace.Path,
-	)
-
 	return updatedNamespaceMembership, nil
 }
 
@@ -536,24 +528,9 @@ func (s *service) DeleteNamespaceMembership(ctx context.Context, namespaceMember
 		return errors.Wrap(err, "failed to delete namespace membership", errors.WithSpan(span))
 	}
 
-	eventTargetType, eventTargetID, err := getTargetTypeID(namespaceMembership)
-	if err != nil {
-		return errors.Wrap(err, "failed to get activity event target", errors.WithSpan(span))
-	}
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &namespaceMembership.Namespace.Path,
-			Action:        models.ActionRemoveMembership,
-			TargetType:    eventTargetType,
-			TargetID:      eventTargetID,
-			Payload: &models.ActivityEventRemoveNamespaceMembershipPayload{
-				UserID:           namespaceMembership.UserID,
-				ServiceAccountID: namespaceMembership.ServiceAccountID,
-				TeamID:           namespaceMembership.TeamID,
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	// Also writes the membership's activity event.
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.NamespaceMembershipDelete(namespaceMembership)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	// skip if caller is modifying their own membership
@@ -572,11 +549,6 @@ func (s *service) DeleteNamespaceMembership(ctx context.Context, namespaceMember
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Deleted a namespace membership.",
-		"namespaceMembershipID", namespaceMembership.Metadata.ID,
-		"namespacePath", namespaceMembership.Namespace.Path,
-	)
 
 	return nil
 }
@@ -714,17 +686,6 @@ func (s *service) sendMembershipChangeEmail(ctx context.Context, input *sendMemb
 	}
 
 	return nil
-}
-
-func getTargetTypeID(namespaceMembership *models.NamespaceMembership) (models.ActivityEventTargetType, string, error) {
-	namespace := namespaceMembership.Namespace
-	if namespace.GroupID != nil && *namespace.GroupID != "" {
-		return models.TargetGroup, *namespace.GroupID, nil
-	}
-	if namespace.WorkspaceID != nil && *namespace.WorkspaceID != "" {
-		return models.TargetWorkspace, *namespace.WorkspaceID, nil
-	}
-	return "", "", errors.New("namespace membership %s has neither a group nor a workspace", namespaceMembership.Metadata.ID)
 }
 
 func callerIsMembershipSubject(caller auth.Caller, userID *string) bool {

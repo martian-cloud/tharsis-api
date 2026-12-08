@@ -6,6 +6,7 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	goerrors "errors"
@@ -18,7 +19,7 @@ import (
 
 	"github.com/aws/smithy-go/ptr"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	corerun "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/terraform"
 	coreworkspace "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/workspace"
@@ -32,6 +33,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 const (
@@ -411,20 +413,38 @@ func (s *service) GetWorkspacesByIDs(ctx context.Context, idList []string) ([]mo
 		return nil, errors.Wrap(err, "failed to get workspaces", errors.WithSpan(span))
 	}
 
+	// Workspaces the caller can't view are left out rather than failing the whole request, so one inaccessible ID
+	// in a batch doesn't hide the rest. One check covering them all is tried first, and each workspace is checked
+	// on its own only if that fails.
+	if len(resp.Workspaces) == 0 {
+		return resp.Workspaces, nil
+	}
+
 	wsPaths := []string{}
 	for _, ws := range resp.Workspaces {
 		wsPaths = append(wsPaths, ws.FullPath)
 	}
 
-	// Verify caller has access to all returned workspaces.
-	if len(wsPaths) > 0 {
-		err = caller.RequirePermission(ctx, models.ViewWorkspacePermission, auth.WithNamespacePaths(wsPaths))
-		if err != nil {
+	err = caller.RequirePermission(ctx, models.ViewWorkspacePermission, auth.WithNamespacePaths(wsPaths))
+	if err == nil {
+		return resp.Workspaces, nil
+	}
+	if code := errors.ErrorCode(err); code != errors.EForbidden && code != errors.ENotFound {
+		return nil, err
+	}
+
+	var workspaces []models.Workspace
+	for _, ws := range resp.Workspaces {
+		err = caller.RequirePermission(ctx, models.ViewWorkspacePermission, auth.WithNamespacePaths([]string{ws.FullPath}))
+		if code := errors.ErrorCode(err); err != nil && code != errors.EForbidden && code != errors.ENotFound {
 			return nil, err
+		}
+		if err == nil {
+			workspaces = append(workspaces, ws)
 		}
 	}
 
-	return resp.Workspaces, nil
+	return workspaces, nil
 }
 
 func (s *service) GetWorkspaces(ctx context.Context, input *GetWorkspacesInput) (*db.WorkspacesResult, error) {
@@ -582,13 +602,6 @@ func (s *service) DeleteWorkspace(ctx context.Context, workspace *models.Workspa
 		}
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested deletion of a workspace.",
-		"fullPath", workspace.FullPath,
-		"workspaceID", workspace.Metadata.ID,
-		"force", force,
-		"currentStateVersionID", workspace.CurrentStateVersionID,
-	)
-
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
@@ -606,20 +619,8 @@ func (s *service) DeleteWorkspace(ctx context.Context, workspace *models.Workspa
 		return errors.Wrap(err, "failed to delete workspace")
 	}
 
-	parentGroupPath := workspace.GetGroupPath()
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &parentGroupPath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    models.TargetGroup,
-			TargetID:      workspace.GroupID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				Name: workspace.Name,
-				ID:   workspace.Metadata.ID,
-				Type: string(models.TargetWorkspace),
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event for workspace deletion")
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.WorkspaceDelete(workspace, force)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
@@ -689,10 +690,6 @@ func (s *service) CreateWorkspace(ctx context.Context, workspace *models.Workspa
 		}
 	}()
 
-	s.logger.WithContextFields(ctx).Infow("Requested creation of a new workspace.",
-		"groupID", workspace.GroupID,
-		"workspaceName", workspace.Name,
-	)
 	createdWorkspace, err := s.dbClient.Workspaces.CreateWorkspace(txContext, workspace)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to create workspace", errors.WithSpan(span))
@@ -714,19 +711,8 @@ func (s *service) CreateWorkspace(ctx context.Context, workspace *models.Workspa
 		return nil, errors.Wrap(err, "limit check failed", errors.WithSpan(span))
 	}
 
-	// Create activity event with label information if labels exist
-	activityEventInput := &activity.CreateActivityEventInput{
-		NamespacePath: &createdWorkspace.FullPath,
-		Action:        models.ActionCreate,
-		TargetType:    models.TargetWorkspace,
-		TargetID:      createdWorkspace.Metadata.ID,
-		Payload: &models.ActivityEventCreateWorkspacePayload{
-			Labels: createdWorkspace.Labels,
-		},
-	}
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient, activityEventInput); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.WorkspaceCreate(createdWorkspace)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
@@ -771,11 +757,6 @@ func (s *service) UpdateWorkspace(ctx context.Context, workspace *models.Workspa
 		return nil, errors.Wrap(err, "requested Terraform CLI version is not supported", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Requested an update to a workspace.",
-		"fullPath", workspace.FullPath,
-		"workspaceID", workspace.Metadata.ID,
-	)
-
 	// Get the current workspace to detect label changes
 	currentWorkspace, err := s.dbClient.Workspaces.GetWorkspaceByID(ctx, workspace.Metadata.ID)
 	if err != nil {
@@ -805,23 +786,8 @@ func (s *service) UpdateWorkspace(ctx context.Context, workspace *models.Workspa
 		return nil, errors.Wrap(err, "failed to update workspace", errors.WithSpan(span))
 	}
 
-	// Create activity event with label change information if there are changes
-	activityEventInput := &activity.CreateActivityEventInput{
-		NamespacePath: &updatedWorkspace.FullPath,
-		Action:        models.ActionUpdate,
-		TargetType:    models.TargetWorkspace,
-		TargetID:      updatedWorkspace.Metadata.ID,
-	}
-
-	// Include label changes in activity event payload if there are any changes
-	if labelChanges != nil && (len(labelChanges.Added) > 0 || len(labelChanges.Updated) > 0 || len(labelChanges.Removed) > 0) {
-		activityEventInput.Payload = &models.ActivityEventUpdateWorkspacePayload{
-			LabelChanges: labelChanges,
-		}
-	}
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient, activityEventInput); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.WorkspaceUpdate(currentWorkspace, updatedWorkspace, labelChanges)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
@@ -859,11 +825,6 @@ func (s *service) LockWorkspace(ctx context.Context, workspace *models.Workspace
 	// Update the field.
 	workspace.Locked = true
 
-	s.logger.WithContextFields(ctx).Infow("Requested a lock on workspace.",
-		"fullPath", workspace.FullPath,
-		"workspaceID", workspace.Metadata.ID,
-	)
-
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
@@ -880,14 +841,8 @@ func (s *service) LockWorkspace(ctx context.Context, workspace *models.Workspace
 		return nil, errors.Wrap(err, "failed to update workspace", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &updatedWorkspace.FullPath,
-			Action:        models.ActionLock,
-			TargetType:    models.TargetWorkspace,
-			TargetID:      updatedWorkspace.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.WorkspaceLock(updatedWorkspace)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
@@ -920,11 +875,6 @@ func (s *service) UnlockWorkspace(ctx context.Context, workspace *models.Workspa
 	// Update the field.
 	workspace.Locked = false
 
-	s.logger.WithContextFields(ctx).Infow("Requested an unlock on workspace.",
-		"fullPath", workspace.FullPath,
-		"workspaceID", workspace.Metadata.ID,
-	)
-
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
@@ -951,14 +901,8 @@ func (s *service) UnlockWorkspace(ctx context.Context, workspace *models.Workspa
 		return nil, errors.Wrap(err, "failed to enqueue pending runs work item", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &updatedWorkspace.FullPath,
-			Action:        models.ActionUnlock,
-			TargetType:    models.TargetWorkspace,
-			TargetID:      updatedWorkspace.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.WorkspaceUnlock(updatedWorkspace)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
@@ -1215,6 +1159,8 @@ func (s *service) CreateStateVersion(ctx context.Context, stateVersion *models.S
 	// transaction short: only the already-approved outputs are written inside
 	// it, rather than decoding and enforcing limits while holding a DB
 	// connection.
+	stateSHA256 := sha256.Sum256(decoded)
+
 	var state stateV4
 	if err = json.Unmarshal(decoded, &state); err != nil {
 		return nil, errors.New("failed to unmarshal decoded data: %s", err, errors.WithErrorCode(errors.EInvalid), errors.WithSpan(span))
@@ -1386,6 +1332,7 @@ func (s *service) CreateStateVersion(ctx context.Context, stateVersion *models.S
 		return nil, errors.Wrap(wErr, "failed to get workspace by ID", errors.WithSpan(span))
 	}
 
+	previousStateVersionID := workspace.CurrentStateVersionID
 	workspace.DirtyState = false
 	workspace.CurrentStateVersionID = createdStateVersion.Metadata.ID
 
@@ -1407,26 +1354,19 @@ func (s *service) CreateStateVersion(ctx context.Context, stateVersion *models.S
 		}
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &workspace.FullPath,
-			Action:        models.ActionCreate,
-			TargetType:    models.TargetStateVersion,
-			TargetID:      createdStateVersion.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.StateVersionCreate(workspace, createdStateVersion, previousStateVersionID, audit.StateContent{
+		SHA256:  stateSHA256[:],
+		Size:    int64(len(decoded)),
+		Serial:  state.Serial,
+		Lineage: state.Lineage,
+	})); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	// Commit the transaction here.  If the upload fails, the transaction will be aborted.
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a new state version",
-		"stateVersionID", createdStateVersion.Metadata.ID,
-		"workspaceID", createdStateVersion.WorkspaceID,
-		"workspaceFullPath", workspace.FullPath,
-	)
 
 	// Return limit violations after the state version is safely persisted. The
 	// state version is not returned here (unlike other successful paths) even
@@ -1780,14 +1720,20 @@ func (s *service) GetStateVersionsByIDs(ctx context.Context,
 			"Failed to get state versions", errors.WithSpan(span))
 	}
 
+	// State versions the caller can't view are left out rather than failing the whole request, so one
+	// inaccessible ID in a batch doesn't hide the rest.
+	var stateVersions []models.StateVersion
 	for _, sv := range result.StateVersions {
 		err = caller.RequirePermission(ctx, models.ViewStateVersionPermission, auth.WithWorkspaceID(sv.WorkspaceID))
-		if err != nil {
+		if code := errors.ErrorCode(err); err != nil && code != errors.EForbidden && code != errors.ENotFound {
 			return nil, err
+		}
+		if err == nil {
+			stateVersions = append(stateVersions, sv)
 		}
 	}
 
-	return result.StateVersions, nil
+	return stateVersions, nil
 }
 
 func (s *service) GetConfigurationVersionContent(ctx context.Context, configurationVersionID string) (*GetConfigurationVersionContentOutput, error) {
@@ -1964,14 +1910,20 @@ func (s *service) GetConfigurationVersionsByIDs(ctx context.Context, idList []st
 			"Failed to get configuration versions", errors.WithSpan(span))
 	}
 
+	// Configuration versions the caller can't view are left out rather than failing the whole request, so one
+	// inaccessible ID in a batch doesn't hide the rest.
+	var configurationVersions []models.ConfigurationVersion
 	for _, cv := range result.ConfigurationVersions {
 		err = caller.RequirePermission(ctx, models.ViewConfigurationVersionPermission, auth.WithWorkspaceID(cv.WorkspaceID))
-		if err != nil {
+		if code := errors.ErrorCode(err); err != nil && code != errors.EForbidden && code != errors.ENotFound {
 			return nil, err
+		}
+		if err == nil {
+			configurationVersions = append(configurationVersions, cv)
 		}
 	}
 
-	return result.ConfigurationVersions, nil
+	return configurationVersions, nil
 }
 
 // UploadConfigurationVersion uploads a new configuration version file
@@ -2003,7 +1955,15 @@ func (s *service) UploadConfigurationVersion(ctx context.Context, configurationV
 		)
 	}
 
-	cvRetainFn, cvKey, err := s.artifactStore.UploadConfigurationVersion(ctx, cv, reader)
+	cvTRN, err := trn.TypeConfigurationVersion.Parse(cv.Metadata.TRN)
+	if err != nil {
+		return errors.Wrap(err, "failed to parse configuration version TRN", errors.WithSpan(span))
+	}
+
+	checksum := sha256.New()
+	counter := &byteCounter{}
+	cvRetainFn, cvKey, err := s.artifactStore.UploadConfigurationVersion(ctx, cv,
+		io.TeeReader(reader, io.MultiWriter(checksum, counter)))
 	if err != nil {
 		return errors.Wrap(err, "Failed to write configuration version to object storage", errors.WithSpan(span))
 	}
@@ -2032,15 +1992,26 @@ func (s *service) UploadConfigurationVersion(ctx context.Context, configurationV
 		return errors.Wrap(err, "failed to link configuration version object store ref", errors.WithSpan(span))
 	}
 
+	if err := audit.CreateAuditEvent(txContext, s.dbClient,
+		audit.ConfigurationVersionUpload(cv, cvTRN.ParentPath(), checksum.Sum(nil), counter.n)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Uploaded a configuration version.",
-		"workspaceID", cv.WorkspaceID,
-		"configurationVersionID", cv.Metadata.ID,
-	)
 	return nil
+}
+
+// byteCounter counts the bytes written to it, for an upload's size.
+type byteCounter struct {
+	n int64
+}
+
+func (c *byteCounter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	return len(p), nil
 }
 
 func (s *service) GetStateVersionOutputByID(ctx context.Context, id string) (*models.StateVersionOutput, error) {
@@ -2320,12 +2291,6 @@ func (s *service) MigrateWorkspace(ctx context.Context, workspaceID string, newG
 	// Because the workspace to be moved and the new parent group have been fetched from the DB,
 	// there's no need to validate them.
 
-	s.logger.WithContextFields(ctx).Infow("Requested a workspace migration.",
-		"fullPath", workspace.FullPath, // This is the full path of the workspace prior to migration.
-		"workspaceID", workspace.Metadata.ID,
-		"newGroupPath", newGroup.FullPath,
-	)
-
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to begin a DB transaction", errors.WithSpan(span))
@@ -2336,6 +2301,13 @@ func (s *service) MigrateWorkspace(ctx context.Context, workspaceID string, newG
 			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer MigrateWorkspace: %v", txErr)
 		}
 	}()
+
+	// A move to another tenant is also recorded in the tenant it leaves, while the workspace is still there.
+	if oldParent.GetRootGroupPath() != newGroup.GetRootGroupPath() {
+		if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.WorkspaceMigrateSource(workspace, newGroup)); err != nil {
+			return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+		}
+	}
 
 	// Now that all checks have passed and the transaction is open, do the actual work of the migration.
 	migratedWorkspace, err := s.dbClient.Workspaces.MigrateWorkspace(txContext, workspace, newGroup)
@@ -2360,18 +2332,8 @@ func (s *service) MigrateWorkspace(ctx context.Context, workspaceID string, newG
 		return nil, errors.Wrap(err, "limit check failed", errors.WithSpan(span))
 	}
 
-	// Generate an activity event on the workspace that was migrated.
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &migratedWorkspace.FullPath,
-			Action:        models.ActionMigrate,
-			TargetType:    models.TargetWorkspace,
-			TargetID:      migratedWorkspace.Metadata.ID,
-			Payload: &models.ActivityEventMigrateWorkspacePayload{
-				PreviousGroupPath: oldParent.FullPath,
-			},
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create an activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.WorkspaceMigrate(migratedWorkspace, oldParent)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
@@ -2574,10 +2536,8 @@ func (s *service) createOrUpdateWorkspaceRoleBinding(
 	roleID string,
 ) (*models.WorkspaceRoleBinding, error) {
 	bindingPerm := models.CreateWorkspaceRoleBindingPermission
-	action := models.ActionCreate
 	if existing != nil {
 		bindingPerm = models.UpdateWorkspaceRoleBindingPermission
-		action = models.ActionUpdate
 	}
 
 	// Part 1: the caller must hold the permission that governs conferring a binding, at the PARENT
@@ -2613,7 +2573,7 @@ func (s *service) createOrUpdateWorkspaceRoleBinding(
 	}()
 
 	var result *models.WorkspaceRoleBinding
-	var previousRoleID string
+	var auditEvent *audit.CreateAuditEventInput
 
 	if existing == nil {
 		created, cErr := s.dbClient.WorkspaceRoleBindings.CreateWorkspaceRoleBinding(txContext, &models.WorkspaceRoleBinding{
@@ -2625,8 +2585,8 @@ func (s *service) createOrUpdateWorkspaceRoleBinding(
 			return nil, errors.Wrap(cErr, "failed to create workspace role binding")
 		}
 		result = created
+		auditEvent = audit.WorkspaceRoleBindingCreate(workspace, result, role)
 	} else {
-		previousRoleID = existing.RoleID
 		toUpdate := *existing
 		toUpdate.RoleID = roleID
 
@@ -2635,31 +2595,16 @@ func (s *service) createOrUpdateWorkspaceRoleBinding(
 			return nil, errors.Wrap(uErr, "failed to update workspace role binding")
 		}
 		result = updated
+		auditEvent = audit.WorkspaceRoleBindingUpdate(workspace, result, role, existing.RoleID)
 	}
 
-	groupPath := workspace.GetGroupPath()
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &groupPath,
-			Action:        action,
-			TargetType:    models.TargetWorkspaceRoleBinding,
-			TargetID:      result.Metadata.ID,
-			Payload: &models.ActivityEventSetWorkspaceRoleBindingPayload{
-				PreviousRoleID: previousRoleID,
-				NewRoleID:      roleID,
-			},
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create an activity event")
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, auditEvent); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event")
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit a DB transaction")
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Set workspace role binding.",
-		"workspaceID", workspace.Metadata.ID,
-		"roleID", roleID,
-	)
 
 	return result, nil
 }
@@ -2686,11 +2631,6 @@ func (s *service) removeWorkspaceRoleBinding(
 		return nil, errors.Wrap(err, "failed to get role by ID")
 	}
 
-	roleName := existing.RoleID
-	if role != nil {
-		roleName = role.Name
-	}
-
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to begin DB transaction")
@@ -2708,28 +2648,13 @@ func (s *service) removeWorkspaceRoleBinding(
 		return nil, errors.Wrap(err, "failed to delete workspace role binding")
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			NamespacePath: &workspace.FullPath,
-			Action:        models.ActionDeleteChildResource,
-			TargetType:    models.TargetWorkspace,
-			TargetID:      workspace.Metadata.ID,
-			Payload: &models.ActivityEventDeleteChildResourcePayload{
-				Name: roleName,
-				ID:   existing.Metadata.ID,
-				Type: string(models.TargetWorkspaceRoleBinding),
-			},
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create an activity event")
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.WorkspaceRoleBindingDelete(workspace, existing, role)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event")
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit a DB transaction")
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Removed workspace role binding.",
-		"workspaceID", workspace.Metadata.ID,
-	)
 
 	return existing, nil
 }

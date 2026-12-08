@@ -21,6 +21,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/usersession"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
@@ -132,7 +133,7 @@ func (a *oauthCodeFlowParams) validate(validClientID string) error {
 	}
 	// Checked here as well as when the code is issued, so an invalid redirect_uri is rejected before
 	// the user is sent to the login page rather than after they have signed in.
-	if err := auth.ValidateOAuthRedirectURI(a.redirectURI); err != nil {
+	if err := usersession.ValidateOAuthRedirectURI(a.redirectURI); err != nil {
 		return err
 	}
 	if a.responseType == "" {
@@ -180,7 +181,7 @@ type oidcController struct {
 	jwtKeyManager      sign.JWTKeyManager
 	frontendHost       string
 	frontendScheme     string
-	userSessionManager auth.UserSessionManager
+	userSessionManager usersession.Manager
 	oidcLoginClient    OIDCLoginClient
 	oidcConfig         []byte
 	clientID           string
@@ -194,7 +195,7 @@ func NewOIDCController(
 	logger logger.Logger,
 	respWriter response.Writer,
 	jwtKeyManager sign.JWTKeyManager,
-	userSessionManager auth.UserSessionManager,
+	userSessionManager usersession.Manager,
 	openIDConfigFetcher auth.OpenIDConfigFetcher,
 	cliLoginIDP *config.IdpConfig,
 	apiURL string,
@@ -240,7 +241,7 @@ func NewOIDCController(
 		oidcLoginClient:    oidcLoginClient,
 		oidcConfig:         oidcConfig,
 		clientID:           clientID,
-		secureCookies:      auth.SecureCookiesEnabled(apiURL),
+		secureCookies:      usersession.SecureCookiesEnabled(apiURL),
 	}, nil
 }
 
@@ -297,7 +298,7 @@ func (c *oidcController) Authorize(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			c.userSessionManager.SetUserSessionCookies(w, &auth.SetUserSessionCookiesInput{
+			c.userSessionManager.SetUserSessionCookies(w, &usersession.SetUserSessionCookiesInput{
 				AccessToken:       refreshResponse.AccessToken,
 				RefreshToken:      refreshResponse.RefreshToken,
 				SessionExpiration: refreshResponse.Session.Expiration,
@@ -432,11 +433,11 @@ func (c *oidcController) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	createSessionResponse, err := c.userSessionManager.CreateSession(ctx, &auth.CreateSessionInput{
+	createSessionResponse, err := c.userSessionManager.CreateSession(ctx, &usersession.CreateSessionInput{
 		Token:     &idToken,
 		UserAgent: r.UserAgent(),
 	})
-	if err != nil && !goerrors.Is(err, auth.ErrSessionAlreadyExists) {
+	if err != nil && !goerrors.Is(err, usersession.ErrSessionAlreadyExists) {
 		c.respWriter.RespondWithError(ctx, w, err)
 		return
 	}
@@ -446,7 +447,7 @@ func (c *oidcController) Callback(w http.ResponseWriter, r *http.Request) {
 	// Response will be nil if the create session failed because a session already exists
 	if createSessionResponse != nil {
 		// The browser gets the session too, so later logins from it skip the identity provider.
-		c.userSessionManager.SetUserSessionCookies(w, &auth.SetUserSessionCookiesInput{
+		c.userSessionManager.SetUserSessionCookies(w, &usersession.SetUserSessionCookiesInput{
 			AccessToken:       createSessionResponse.AccessToken,
 			RefreshToken:      createSessionResponse.RefreshToken,
 			CsrfToken:         &createSessionResponse.CSRFToken,
@@ -492,12 +493,12 @@ func (c *oidcController) UserCredentialsLogin(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	createSessionResponse, err := c.userSessionManager.CreateSession(ctx, &auth.CreateSessionInput{
+	createSessionResponse, err := c.userSessionManager.CreateSession(ctx, &usersession.CreateSessionInput{
 		Username:  &username,
 		Password:  &password,
 		UserAgent: r.UserAgent(),
 	})
-	if err != nil && !goerrors.Is(err, auth.ErrSessionAlreadyExists) {
+	if err != nil && !goerrors.Is(err, usersession.ErrSessionAlreadyExists) {
 		c.respWriter.RespondWithError(ctx, w, err)
 		return
 	}
@@ -506,7 +507,7 @@ func (c *oidcController) UserCredentialsLogin(w http.ResponseWriter, r *http.Req
 
 	// Response will be nil if the create session failed because a session already exists
 	if createSessionResponse != nil {
-		c.userSessionManager.SetUserSessionCookies(w, &auth.SetUserSessionCookiesInput{
+		c.userSessionManager.SetUserSessionCookies(w, &usersession.SetUserSessionCookiesInput{
 			AccessToken:       createSessionResponse.AccessToken,
 			RefreshToken:      createSessionResponse.RefreshToken,
 			CsrfToken:         &createSessionResponse.CSRFToken,
@@ -550,7 +551,7 @@ func (c *oidcController) Token(w http.ResponseWriter, r *http.Request) {
 		username := r.PostForm.Get("username")
 		password := r.PostForm.Get("password")
 
-		createSessionResponse, err := c.userSessionManager.CreateSession(ctx, &auth.CreateSessionInput{
+		createSessionResponse, err := c.userSessionManager.CreateSession(ctx, &usersession.CreateSessionInput{
 			Username:  &username,
 			Password:  &password,
 			UserAgent: r.UserAgent(),
@@ -569,7 +570,7 @@ func (c *oidcController) Token(w http.ResponseWriter, r *http.Request) {
 		code := r.PostForm.Get("code")
 		codeVerifier := r.PostForm.Get("code_verifier")
 
-		response, err := c.userSessionManager.ExchangeOAuthCodeForSessionToken(ctx, &auth.ExchangeOAuthCodeForSessionTokenInput{
+		response, err := c.userSessionManager.ExchangeOAuthCodeForSessionToken(ctx, &usersession.ExchangeOAuthCodeForSessionTokenInput{
 			OAuthCode:         code,
 			OAuthCodeVerifier: codeVerifier,
 			RedirectURI:       redirectURI,
@@ -627,7 +628,7 @@ func (c *oidcController) initiateOAuthCodeFlow(ctx context.Context, sessionID st
 
 	authCode, err := c.userSessionManager.InitiateSessionOauthCodeFlow(
 		ctx,
-		&auth.InitiateSessionOauthCodeFlowInput{
+		&usersession.InitiateSessionOauthCodeFlowInput{
 			CodeChallenge:       oauthParams.codeChallenge,
 			CodeChallengeMethod: oauthParams.codeChallengeMethod,
 			RedirectURI:         oauthParams.redirectURI,

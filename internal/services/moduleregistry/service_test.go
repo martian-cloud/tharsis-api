@@ -20,6 +20,8 @@ import (
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/asynctask"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -345,6 +347,8 @@ func TestGetModulesByIDs(t *testing.T) {
 		name          string
 		authError     error
 		expectErrCode errors.CodeType
+		// expectHidden is set when the caller can't view the module, which is left out.
+		expectHidden bool
 	}{
 		{
 			name: "get private module by ID",
@@ -381,8 +385,22 @@ func TestGetModulesByIDs(t *testing.T) {
 				Name:    "test-module",
 				Private: true,
 			},
-			authError:     errors.New("Unauthorized", errors.WithErrorCode(errors.EForbidden)),
-			expectErrCode: errors.EForbidden,
+			authError:    errors.New("Unauthorized", errors.WithErrorCode(errors.EForbidden)),
+			expectHidden: true,
+		},
+		{
+			name: "an authorization failure other than forbidden fails the request",
+			expectModule: &models.TerraformModule{
+				Metadata: models.ResourceMetadata{
+					ID:  moduleID,
+					TRN: trn.TypeTerraformModule.Build("some-group/test-module"),
+				},
+				GroupID: groupID,
+				Name:    "test-module",
+				Private: true,
+			},
+			authError:     errors.New("failed", errors.WithErrorCode(errors.EInternal)),
+			expectErrCode: errors.EInternal,
 		},
 		{
 			name: "module not found",
@@ -434,7 +452,7 @@ func TestGetModulesByIDs(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if test.expectModule != nil {
+			if test.expectModule != nil && !test.expectHidden {
 				assert.Equal(t, 1, len(modules))
 				assert.Equal(t, test.expectModule, &modules[0])
 			} else {
@@ -643,6 +661,7 @@ func TestCreateModule(t *testing.T) {
 			},
 			group: &models.Group{
 				ParentID: "",
+				FullPath: "root-group",
 			},
 			expectCreatedModule: &models.TerraformModule{
 				Name:        "test-module",
@@ -699,6 +718,7 @@ func TestCreateModule(t *testing.T) {
 			},
 			group: &models.Group{
 				ParentID: "",
+				FullPath: "root-group",
 			},
 			expectCreatedModule: &models.TerraformModule{
 				Name:        "test-module",
@@ -731,7 +751,7 @@ func TestCreateModule(t *testing.T) {
 			mockResourceLimits := db.NewMockResourceLimits(t)
 
 			if test.authError == nil {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				if !test.exceedsLimit {
 					mockTransactions.On("CommitTx", mock.Anything).Return(nil)
@@ -740,7 +760,11 @@ func TestCreateModule(t *testing.T) {
 
 			if test.expectCreatedModule != nil {
 				mockModules.On("CreateModule", mock.Anything, test.expectCreatedModule).
-					Return(test.expectCreatedModule, nil)
+					Return(func(_ context.Context, m *models.TerraformModule) (*models.TerraformModule, error) {
+						created := *m
+						created.Metadata.ID = testModuleID
+						return &created, nil
+					})
 			}
 
 			if test.group != nil {
@@ -759,6 +783,7 @@ func TestCreateModule(t *testing.T) {
 				Groups:           mockGroups,
 				ResourceLimits:   mockResourceLimits,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			// Called inside transaction to check resource limits.
 			if test.limit > 0 {
@@ -798,7 +823,14 @@ func TestCreateModule(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			assert.Equal(t, test.expectCreatedModule, module)
+			expected := *test.expectCreatedModule
+			expected.Metadata.ID = testModuleID
+			assert.Equal(t, &expected, module)
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformModuleCreate}, rec.Actions())
+			assert.JSONEq(t, `{"private":true}`, string(rec.Event(audit.ActionTerraformModuleCreate).Details))
+			activity := testRequireActivity(t, rec, models.ActionCreate, models.TargetTerraformModule, testModuleID, test.group.FullPath)
+			assert.JSONEq(t, `{}`, string(activity.Payload))
 		})
 	}
 }
@@ -817,12 +849,14 @@ func TestUpdateModule(t *testing.T) {
 			name: "update module",
 			input: &models.TerraformModule{
 				Metadata: models.ResourceMetadata{
-					ID:  "module123",
+					ID:  testModuleID,
 					TRN: trn.TypeTerraformModule.Build("group123/test-module/aws"),
 				},
 				Name:    "test-module",
 				System:  "aws",
 				GroupID: groupID,
+				Private: true,
+				Labels:  map[string]string{"env": "prod"},
 			},
 		},
 		{
@@ -855,10 +889,13 @@ func TestUpdateModule(t *testing.T) {
 			mockModules := db.NewMockTerraformModules(t)
 
 			if test.authError == nil {
+				previous := *test.input
+				previous.Private = false
+				previous.Labels = map[string]string{"env": "dev"}
 				mockModules.On("GetModuleByID", mock.Anything, test.input.Metadata.ID).
-					Return(test.input, nil)
+					Return(&previous, nil)
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -870,6 +907,7 @@ func TestUpdateModule(t *testing.T) {
 				Transactions:     mockTransactions,
 				TerraformModules: mockModules,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -886,6 +924,12 @@ func TestUpdateModule(t *testing.T) {
 			}
 
 			assert.Equal(t, test.input, module)
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformModuleUpdate}, rec.Actions())
+			assert.JSONEq(t, `{"changed_fields":["private","labels"],"label_changes":{"updated":{"env":"prod"}},"private":true}`,
+				string(rec.Event(audit.ActionTerraformModuleUpdate).Details))
+			activity := testRequireActivity(t, rec, models.ActionUpdate, models.TargetTerraformModule, testModuleID, "group123")
+			assert.JSONEq(t, `{"labelChanges":{"updated":{"env":"prod"}}}`, string(activity.Payload))
 		})
 	}
 }
@@ -904,7 +948,7 @@ func TestDeleteModule(t *testing.T) {
 			name: "delete module",
 			input: &models.TerraformModule{
 				Metadata: models.ResourceMetadata{
-					ID:  "module123",
+					ID:  testModuleID,
 					TRN: trn.TypeTerraformModule.Build("group123/test-module/aws"),
 				},
 				Name:    "test-module",
@@ -916,7 +960,7 @@ func TestDeleteModule(t *testing.T) {
 			name: "subject does not have deployer role",
 			input: &models.TerraformModule{
 				Metadata: models.ResourceMetadata{
-					ID:  "module123",
+					ID:  testModuleID,
 					TRN: trn.TypeTerraformModule.Build("group123/test-module/aws"),
 				},
 				Name:    "test-module",
@@ -942,7 +986,7 @@ func TestDeleteModule(t *testing.T) {
 			mockModules := db.NewMockTerraformModules(t)
 
 			if test.authError == nil {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
@@ -954,6 +998,7 @@ func TestDeleteModule(t *testing.T) {
 				Transactions:     mockTransactions,
 				TerraformModules: mockModules,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -968,6 +1013,10 @@ func TestDeleteModule(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformModuleDelete}, rec.Actions())
+			activity := testRequireActivity(t, rec, models.ActionDeleteChildResource, models.TargetGroup, groupID, "group123")
+			assert.JSONEq(t, `{"name":"test-module","id":"`+testModuleID+`","type":"TERRAFORM_MODULE"}`, string(activity.Payload))
 		})
 	}
 }
@@ -1307,6 +1356,8 @@ func TestGetModuleVersionsByIDs(t *testing.T) {
 		name                string
 		authError           error
 		expectErrCode       errors.CodeType
+		// expectHidden is set when the caller can't view the module, whose versions are left out.
+		expectHidden bool
 	}{
 		{
 			name: "get module version by ID for private module",
@@ -1358,8 +1409,27 @@ func TestGetModuleVersionsByIDs(t *testing.T) {
 				SemanticVersion: "1.0.0",
 				ModuleID:        moduleID,
 			},
-			authError:     errors.New("Unauthorized", errors.WithErrorCode(errors.EForbidden)),
-			expectErrCode: errors.EForbidden,
+			authError:    errors.New("Unauthorized", errors.WithErrorCode(errors.EForbidden)),
+			expectHidden: true,
+		},
+		{
+			name: "an authorization failure other than forbidden fails the request",
+			expectModule: &models.TerraformModule{
+				Metadata: models.ResourceMetadata{
+					ID:  moduleID,
+					TRN: trn.TypeTerraformModule.Build("some-group/test-module"),
+				},
+				GroupID: groupID,
+				Name:    "test-module",
+				Private: true,
+			},
+			expectModuleVersion: &models.TerraformModuleVersion{
+				Metadata:        models.ResourceMetadata{ID: moduleVersionID},
+				SemanticVersion: "1.0.0",
+				ModuleID:        moduleID,
+			},
+			authError:     errors.New("failed", errors.WithErrorCode(errors.EInternal)),
+			expectErrCode: errors.EInternal,
 		},
 		{
 			name: "module version not found",
@@ -1429,7 +1499,7 @@ func TestGetModuleVersionsByIDs(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if test.expectModuleVersion != nil {
+			if test.expectModuleVersion != nil && !test.expectHidden {
 				assert.Equal(t, 1, len(moduleVersions))
 				assert.Equal(t, test.expectModuleVersion, &moduleVersions[0])
 			} else {
@@ -1440,7 +1510,7 @@ func TestGetModuleVersionsByIDs(t *testing.T) {
 }
 
 func TestCreateModuleVersion(t *testing.T) {
-	moduleID := "module123"
+	moduleID := testModuleID
 	groupID := "group123"
 	currentTime := time.Now().UTC()
 
@@ -1635,14 +1705,14 @@ func TestCreateModuleVersion(t *testing.T) {
 
 			mockResourceLimits := db.NewMockResourceLimits(t)
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
 			mockModules.On("GetModuleByID", mock.Anything, moduleID).Return(&models.TerraformModule{
 				Metadata: models.ResourceMetadata{
 					ID:  moduleID,
-					TRN: trn.TypeTerraformModule.Build("testgroup/testmodule"),
+					TRN: trn.TypeTerraformModule.Build("testgroup/testmodule/aws"),
 				},
 				GroupID: groupID,
 			}, nil)
@@ -1679,7 +1749,11 @@ func TestCreateModuleVersion(t *testing.T) {
 					CreatedBy:       mockCallerActor().WithSubject("mockSubject"),
 					Status:          models.TerraformModuleVersionStatusPending,
 				}).
-					Return(test.expectCreatedModuleVersion, nil)
+					Return(func(_ context.Context, _ *models.TerraformModuleVersion) (*models.TerraformModuleVersion, error) {
+						created := *test.expectCreatedModuleVersion
+						created.Metadata.ID = testModuleVersionID
+						return &created, nil
+					})
 
 				mockGroups.On("GetGroupByID", mock.Anything, mock.Anything).Return(&models.Group{
 					FullPath: "testGroupFullPath",
@@ -1717,6 +1791,7 @@ func TestCreateModuleVersion(t *testing.T) {
 				Groups:                  &mockGroups,
 				ResourceLimits:          mockResourceLimits,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -1734,12 +1809,18 @@ func TestCreateModuleVersion(t *testing.T) {
 
 			assert.Equal(t, test.expectCreatedModuleVersion.SemanticVersion, moduleVersion.SemanticVersion)
 			assert.Equal(t, test.expectCreatedModuleVersion.Latest, moduleVersion.Latest)
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformModuleVersionCreate}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformModuleVersionCreate)
+			assert.Equal(t, []string{testModuleVersionID, moduleID}, testTargetIDs(event))
+			assert.JSONEq(t, `{"version":"`+test.expectCreatedModuleVersion.SemanticVersion+`"}`, string(event.Details))
+			testRequireActivity(t, rec, models.ActionCreate, models.TargetTerraformModuleVersion, testModuleVersionID, "testgroup")
 		})
 	}
 }
 
 func TestDeleteModuleVersion(t *testing.T) {
-	moduleID := "module123"
+	moduleID := testModuleID
 	groupID := "group123"
 
 	// Test cases
@@ -1754,7 +1835,7 @@ func TestDeleteModuleVersion(t *testing.T) {
 		{
 			name: "subject does not have deployer role",
 			moduleVersionToDelete: models.TerraformModuleVersion{
-				Metadata:        models.ResourceMetadata{ID: "1"},
+				Metadata:        models.ResourceMetadata{ID: testModuleVersionID},
 				ModuleID:        moduleID,
 				SemanticVersion: "1.0.0",
 				Latest:          true,
@@ -1765,14 +1846,14 @@ func TestDeleteModuleVersion(t *testing.T) {
 		{
 			name: "version to delete is the latest version",
 			moduleVersionToDelete: models.TerraformModuleVersion{
-				Metadata:        models.ResourceMetadata{ID: "1"},
+				Metadata:        models.ResourceMetadata{ID: testModuleVersionID},
 				ModuleID:        moduleID,
 				SemanticVersion: "1.0.0",
 				Latest:          true,
 			},
 			existingModuleVersions: []models.TerraformModuleVersion{
 				{
-					Metadata:        models.ResourceMetadata{ID: "1"},
+					Metadata:        models.ResourceMetadata{ID: testModuleVersionID},
 					ModuleID:        moduleID,
 					SemanticVersion: "1.0.0",
 					Latest:          true,
@@ -1800,14 +1881,14 @@ func TestDeleteModuleVersion(t *testing.T) {
 		{
 			name: "version to delete is not the latest version",
 			moduleVersionToDelete: models.TerraformModuleVersion{
-				Metadata:        models.ResourceMetadata{ID: "1"},
+				Metadata:        models.ResourceMetadata{ID: testModuleVersionID},
 				ModuleID:        moduleID,
 				SemanticVersion: "1.0.0",
 				Latest:          false,
 			},
 			existingModuleVersions: []models.TerraformModuleVersion{
 				{
-					Metadata:        models.ResourceMetadata{ID: "1"},
+					Metadata:        models.ResourceMetadata{ID: testModuleVersionID},
 					ModuleID:        moduleID,
 					SemanticVersion: "1.0.0",
 					Latest:          false,
@@ -1829,14 +1910,14 @@ func TestDeleteModuleVersion(t *testing.T) {
 		{
 			name: "version to delete is the latest version and a pre-release",
 			moduleVersionToDelete: models.TerraformModuleVersion{
-				Metadata:        models.ResourceMetadata{ID: "1"},
+				Metadata:        models.ResourceMetadata{ID: testModuleVersionID},
 				ModuleID:        moduleID,
 				SemanticVersion: "1.0.0-pre.2",
 				Latest:          true,
 			},
 			existingModuleVersions: []models.TerraformModuleVersion{
 				{
-					Metadata:        models.ResourceMetadata{ID: "1"},
+					Metadata:        models.ResourceMetadata{ID: testModuleVersionID},
 					ModuleID:        moduleID,
 					SemanticVersion: "1.0.0-pre.2",
 					Latest:          true,
@@ -1858,14 +1939,14 @@ func TestDeleteModuleVersion(t *testing.T) {
 		{
 			name: "version to delete is the only version",
 			moduleVersionToDelete: models.TerraformModuleVersion{
-				Metadata:        models.ResourceMetadata{ID: "1"},
+				Metadata:        models.ResourceMetadata{ID: testModuleVersionID},
 				ModuleID:        moduleID,
 				SemanticVersion: "1.0.0",
 				Latest:          true,
 			},
 			existingModuleVersions: []models.TerraformModuleVersion{
 				{
-					Metadata:        models.ResourceMetadata{ID: "1"},
+					Metadata:        models.ResourceMetadata{ID: testModuleVersionID},
 					ModuleID:        moduleID,
 					SemanticVersion: "1.0.0",
 					Latest:          true,
@@ -1893,14 +1974,14 @@ func TestDeleteModuleVersion(t *testing.T) {
 			mockModuleVersions := db.MockTerraformModuleVersions{}
 			mockModuleVersions.Test(t)
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
 			mockModules.On("GetModuleByID", mock.Anything, moduleID).Return(&models.TerraformModule{
 				Metadata: models.ResourceMetadata{
 					ID:  moduleID,
-					TRN: trn.TypeTerraformModule.Build("group123/module123"),
+					TRN: trn.TypeTerraformModule.Build("group123/module123/aws"),
 				},
 				GroupID: groupID,
 			}, nil)
@@ -1929,6 +2010,7 @@ func TestDeleteModuleVersion(t *testing.T) {
 				TerraformModules:        &mockModules,
 				TerraformModuleVersions: &mockModuleVersions,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -1943,6 +2025,11 @@ func TestDeleteModuleVersion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformModuleVersionDelete}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformModuleVersionDelete)
+			assert.Equal(t, []string{testModuleVersionID, testModuleID}, testTargetIDs(event))
+			assert.JSONEq(t, `{"version":"`+test.moduleVersionToDelete.SemanticVersion+`"}`, string(event.Details))
 		})
 	}
 }
@@ -2138,7 +2225,7 @@ func TestGetModuleConfigurationDetails(t *testing.T) {
 }
 
 func TestUploadModuleVersionPackage(t *testing.T) {
-	moduleID := "module123"
+	moduleID := testModuleID
 	groupID := "group123"
 
 	checksum := sha256.New()
@@ -2158,7 +2245,7 @@ func TestUploadModuleVersionPackage(t *testing.T) {
 		{
 			name: "subject does not have deployer role",
 			input: &models.TerraformModuleVersion{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: testModuleVersionID},
 				ModuleID: moduleID,
 				Status:   models.TerraformModuleVersionStatusPending,
 			},
@@ -2168,7 +2255,7 @@ func TestUploadModuleVersionPackage(t *testing.T) {
 		{
 			name: "module version upload is already in progress",
 			input: &models.TerraformModuleVersion{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: testModuleVersionID},
 				ModuleID: moduleID,
 				Status:   models.TerraformModuleVersionStatusUploadInProgress,
 			},
@@ -2177,7 +2264,7 @@ func TestUploadModuleVersionPackage(t *testing.T) {
 		{
 			name: "module version upload is already complete",
 			input: &models.TerraformModuleVersion{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: testModuleVersionID},
 				ModuleID: moduleID,
 				Status:   models.TerraformModuleVersionStatusUploaded,
 			},
@@ -2186,7 +2273,7 @@ func TestUploadModuleVersionPackage(t *testing.T) {
 		{
 			name: "module version upload has failed",
 			input: &models.TerraformModuleVersion{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: testModuleVersionID},
 				ModuleID: moduleID,
 				Status:   models.TerraformModuleVersionStatusErrored,
 			},
@@ -2195,9 +2282,10 @@ func TestUploadModuleVersionPackage(t *testing.T) {
 		{
 			name: "successsful module version upload",
 			input: &models.TerraformModuleVersion{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: testModuleVersionID},
 				ModuleID: moduleID,
 				Status:   models.TerraformModuleVersionStatusPending,
+				SHASum:   shaSum,
 			},
 			data:         "test module",
 			shaSum:       shaSum,
@@ -2206,9 +2294,10 @@ func TestUploadModuleVersionPackage(t *testing.T) {
 		{
 			name: "checksum does not match expected",
 			input: &models.TerraformModuleVersion{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: testModuleVersionID},
 				ModuleID: moduleID,
 				Status:   models.TerraformModuleVersionStatusPending,
+				SHASum:   []byte("invalid checksum"),
 			},
 			data:         "test module",
 			shaSum:       []byte("invalid checksum"),
@@ -2230,7 +2319,8 @@ func TestUploadModuleVersionPackage(t *testing.T) {
 
 			mockModules.On("GetModuleByID", mock.Anything, moduleID).Return(&models.TerraformModule{
 				Metadata: models.ResourceMetadata{
-					ID: moduleID,
+					ID:  moduleID,
+					TRN: trn.TypeTerraformModule.Build("group123/module123/aws"),
 				},
 				GroupID: groupID,
 			}, nil)
@@ -2268,37 +2358,21 @@ func TestUploadModuleVersionPackage(t *testing.T) {
 				}
 
 				argMatcherFunc := mock.MatchedBy(func(mv *models.TerraformModuleVersion) bool {
-					return mv.Status == models.TerraformModuleVersionStatusUploadInProgress
+					return mv.Status == test.expectStatus
 				})
 				mockModuleVersions.
 					On("UpdateModuleVersion", mock.Anything, argMatcherFunc).
 					Return(&models.TerraformModuleVersion{
-						Metadata: models.ResourceMetadata{ID: "1"},
+						Metadata: models.ResourceMetadata{ID: testModuleVersionID},
 						ModuleID: moduleID,
 						Status:   test.expectStatus,
 						SHASum:   test.shaSum,
 					}, nil)
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
-				if test.expectStatus == models.TerraformModuleVersionStatusErrored {
-					mockModuleVersions.
-						On("GetModuleVersionByID", mock.Anything, test.input.Metadata.ID).Return(test.input, nil)
-
-					argMatcherFunc := mock.MatchedBy(func(mv *models.TerraformModuleVersion) bool {
-						return mv.Status == models.TerraformModuleVersionStatusErrored
-					})
-					mockModuleVersions.
-						On("UpdateModuleVersion", mock.Anything, argMatcherFunc).
-						Return(&models.TerraformModuleVersion{
-							Metadata: models.ResourceMetadata{ID: "1"},
-							ModuleID: moduleID,
-							Status:   test.expectStatus,
-							SHASum:   test.shaSum,
-						}, nil)
-				}
 			}
 
 			dbClient := db.Client{
@@ -2307,6 +2381,7 @@ func TestUploadModuleVersionPackage(t *testing.T) {
 				TerraformModuleVersions: mockModuleVersions,
 				ObjectStoreRefs:         mockObjectStoreRefs,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -2315,12 +2390,24 @@ func TestUploadModuleVersionPackage(t *testing.T) {
 			err := service.UploadModuleVersionPackage(auth.WithCaller(ctx, mockCaller), test.input, strings.NewReader(test.data))
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			// A package that doesn't match the expected checksum errors the version and isn't recorded as uploaded.
+			if test.expectStatus == models.TerraformModuleVersionStatusErrored {
+				assert.Empty(t, rec.Actions())
+				return
+			}
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformModuleVersionUpload}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformModuleVersionUpload)
+			assert.Equal(t, []string{testModuleVersionID, testModuleID}, testTargetIDs(event))
+			assert.JSONEq(t, fmt.Sprintf(`{"sha256":"%x","size_bytes":%d}`, shaSum, len(test.data)), string(event.Details))
 		})
 	}
 }
@@ -2440,7 +2527,7 @@ func TestGetModuleVersionPackageDownloadURL(t *testing.T) {
 }
 
 func TestCreateModuleAttestation(t *testing.T) {
-	moduleID := "module123"
+	moduleID := testModuleID
 	groupID := "group123"
 	currentTime := time.Now().UTC()
 
@@ -2554,7 +2641,7 @@ func TestCreateModuleAttestation(t *testing.T) {
 			mockModules.On("GetModuleByID", mock.Anything, moduleID).Return(&models.TerraformModule{
 				Metadata: models.ResourceMetadata{
 					ID:  moduleID,
-					TRN: trn.TypeTerraformModule.Build("testgroup/testmodule"),
+					TRN: trn.TypeTerraformModule.Build("testgroup/testmodule/aws"),
 				},
 				GroupID: groupID,
 			}, nil)
@@ -2567,6 +2654,7 @@ func TestCreateModuleAttestation(t *testing.T) {
 						// Inject creation timestamp to avoid nil pointer access in main module.
 						if input != nil {
 							input.Metadata = models.ResourceMetadata{
+								ID:                testAttestationID,
 								CreationTimestamp: &currentTime,
 							}
 						}
@@ -2575,7 +2663,7 @@ func TestCreateModuleAttestation(t *testing.T) {
 			}
 
 			if test.shouldDoTx {
-				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil)
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				if !test.exceedsLimit {
 					mockTransactions.On("CommitTx", mock.Anything).Return(nil)
@@ -2612,6 +2700,7 @@ func TestCreateModuleAttestation(t *testing.T) {
 				Transactions:                mockTransactions,
 				ResourceLimits:              mockResourceLimits,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -2628,6 +2717,12 @@ func TestCreateModuleAttestation(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectCreatedModuleAttestation.DataSHASum, moduleAttestation.DataSHASum)
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformModuleAttestationCreate}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformModuleAttestationCreate)
+			assert.Equal(t, []string{testAttestationID, moduleID}, testTargetIDs(event))
+			assert.JSONEq(t, `{"predicate_type":"cosign.sigstore.dev/attestation/v1",`+
+				`"digests":["7ae471ed18395339572f5265b835860e28a2f85016455214cb214bafe4422c7d"]}`, string(event.Details))
 		})
 	}
 }
@@ -2951,7 +3046,7 @@ func TestGetModuleAttestations(t *testing.T) {
 }
 
 func TestUpdateModuleAttestation(t *testing.T) {
-	moduleID := "module123"
+	moduleID := testModuleID
 	groupID := "group123"
 
 	// Test cases
@@ -2964,7 +3059,7 @@ func TestUpdateModuleAttestation(t *testing.T) {
 		{
 			name: "subject does not have deployer role",
 			moduleAttestationToUpdate: models.TerraformModuleAttestation{
-				Metadata: models.ResourceMetadata{ID: "1"},
+				Metadata: models.ResourceMetadata{ID: testAttestationID},
 				ModuleID: moduleID,
 			},
 			authError:     errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
@@ -2973,7 +3068,7 @@ func TestUpdateModuleAttestation(t *testing.T) {
 		{
 			name: "attestation should be updated",
 			moduleAttestationToUpdate: models.TerraformModuleAttestation{
-				Metadata:    models.ResourceMetadata{ID: "1"},
+				Metadata:    models.ResourceMetadata{ID: testAttestationID},
 				ModuleID:    moduleID,
 				Description: "updated description",
 			},
@@ -2998,19 +3093,30 @@ func TestUpdateModuleAttestation(t *testing.T) {
 
 			mockModules.On("GetModuleByID", mock.Anything, moduleID).Return(&models.TerraformModule{
 				Metadata: models.ResourceMetadata{
-					ID: moduleID,
+					ID:  moduleID,
+					TRN: trn.TypeTerraformModule.Build("group123/module123/aws"),
 				},
 				GroupID: groupID,
 			}, nil)
 
+			mockTransactions := db.NewMockTransactions(t)
+
 			if test.expectErrCode == "" {
+				previous := test.moduleAttestationToUpdate
+				previous.Description = "old description"
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+				mockModuleAttestations.On("GetModuleAttestationByID", mock.Anything, testAttestationID).Return(&previous, nil)
 				mockModuleAttestations.On("UpdateModuleAttestation", mock.Anything, &test.moduleAttestationToUpdate).Return(&test.moduleAttestationToUpdate, nil)
 			}
 
 			dbClient := db.Client{
 				TerraformModules:            &mockModules,
 				TerraformModuleAttestations: &mockModuleAttestations,
+				Transactions:                mockTransactions,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -3027,12 +3133,17 @@ func TestUpdateModuleAttestation(t *testing.T) {
 			}
 
 			assert.Equal(t, test.moduleAttestationToUpdate.Description, updatedAttestation.Description)
+
+			require.Equal(t, []audit.Action{audit.ActionTerraformModuleAttestationUpdate}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformModuleAttestationUpdate)
+			assert.Equal(t, []string{testAttestationID, testModuleID}, testTargetIDs(event))
+			assert.JSONEq(t, `{"changed_fields":["description"]}`, string(event.Details))
 		})
 	}
 }
 
 func TestDeleteModuleAttestation(t *testing.T) {
-	moduleID := "module123"
+	moduleID := testModuleID
 	groupID := "group123"
 
 	// Test cases
@@ -3054,8 +3165,10 @@ func TestDeleteModuleAttestation(t *testing.T) {
 		{
 			name: "attestation should be deleted",
 			moduleAttestationToDelete: models.TerraformModuleAttestation{
-				Metadata: models.ResourceMetadata{ID: "1"},
-				ModuleID: moduleID,
+				Metadata:      models.ResourceMetadata{ID: testAttestationID},
+				ModuleID:      moduleID,
+				PredicateType: "cosign.sigstore.dev/attestation/v1",
+				Digests:       []string{"7AE471ED18395339572F5265B835860E28A2F85016455214CB214BAFE4422C7D", "not-a-digest"},
 			},
 		},
 	}
@@ -3078,19 +3191,27 @@ func TestDeleteModuleAttestation(t *testing.T) {
 
 			mockModules.On("GetModuleByID", mock.Anything, moduleID).Return(&models.TerraformModule{
 				Metadata: models.ResourceMetadata{
-					ID: moduleID,
+					ID:  moduleID,
+					TRN: trn.TypeTerraformModule.Build("group123/module123/aws"),
 				},
 				GroupID: groupID,
 			}, nil)
 
+			mockTransactions := db.NewMockTransactions(t)
+
 			if test.expectErrCode == "" {
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil)
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 				mockModuleAttestations.On("DeleteModuleAttestation", mock.Anything, &test.moduleAttestationToDelete).Return(nil)
 			}
 
 			dbClient := db.Client{
 				TerraformModules:            &mockModules,
 				TerraformModuleAttestations: &mockModuleAttestations,
+				Transactions:                mockTransactions,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -3105,6 +3226,13 @@ func TestDeleteModuleAttestation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			// Digests are lower-cased, and ones that aren't SHA-256 hex dropped, to fit the details schema.
+			require.Equal(t, []audit.Action{audit.ActionTerraformModuleAttestationDelete}, rec.Actions())
+			event := rec.Event(audit.ActionTerraformModuleAttestationDelete)
+			assert.Equal(t, []string{testAttestationID, testModuleID}, testTargetIDs(event))
+			assert.JSONEq(t, `{"predicate_type":"cosign.sigstore.dev/attestation/v1",`+
+				`"digests":["7ae471ed18395339572f5265b835860e28a2f85016455214cb214bafe4422c7d"]}`, string(event.Details))
 		})
 	}
 }
@@ -3131,6 +3259,53 @@ func buildModulePackage(t *testing.T, headers []*tar.Header, contents map[string
 
 // testMaxUploadSize is the module upload size limit the tests build the service with (the default).
 const testMaxUploadSize = 128 * 1024 * 1024
+
+// IDs that end up as audit event targets, which must be UUIDs.
+const (
+	testModuleID        = "0193a1b2-0000-7000-8000-000000000201"
+	testModuleVersionID = "0193a1b2-0000-7000-8000-000000000202"
+	testAttestationID   = "0193a1b2-0000-7000-8000-000000000203"
+	testUserID          = "0193a1b2-0000-7000-8000-000000000204"
+)
+
+// testUserCaller is a user caller for transactions, so audit events also write their activity events.
+func testUserCaller() *auth.UserCaller {
+	return auth.NewUserCaller(&models.User{Metadata: models.ResourceMetadata{ID: testUserID}, Username: "test-user"},
+		nil, nil, nil, nil)
+}
+
+// testRequireActivity requires that one activity event, attributed to testUserCaller, was written with the given
+// fields, and returns it.
+func testRequireActivity(
+	t *testing.T,
+	rec *audittest.Recorder,
+	action models.ActivityEventAction,
+	targetType models.ActivityEventTargetType,
+	targetID string,
+	namespacePath string,
+) *models.ActivityEvent {
+	t.Helper()
+	activityEvents := rec.ActivityEvents()
+	require.Len(t, activityEvents, 1)
+	activity := activityEvents[0]
+	assert.Equal(t, action, activity.Action)
+	assert.Equal(t, targetType, activity.TargetType)
+	assert.Equal(t, targetID, activity.TargetID)
+	require.NotNil(t, activity.NamespacePath)
+	assert.Equal(t, namespacePath, *activity.NamespacePath)
+	require.NotNil(t, activity.UserID)
+	assert.Equal(t, testUserID, *activity.UserID)
+	return activity
+}
+
+// testTargetIDs returns the IDs of an audit event's targets, in order.
+func testTargetIDs(event *audit.Event) []string {
+	ids := []string{}
+	for _, target := range event.Targets {
+		ids = append(ids, target.ID)
+	}
+	return ids
+}
 
 func TestNewServiceExtractedSizeLimit(t *testing.T) {
 	// The extracted cap scales with the upload limit: 256 MiB at the default 128 MiB.

@@ -2,25 +2,721 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://audit.tharsis.example/schema/v1/details.json",
   "$defs": {
-    "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "id":        { "type": "string", "minLength": 1, "maxLength": 64 },
+    "id_list":   { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/id" } },
+    "sha256":    { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "digest":    { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "semver":    { "type": "string", "maxLength": 128 },
+    "timestamp": { "type": "string", "format": "date-time", "maxLength": 64 },
+    "field":     { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "maxLength": 64 },
+    "field_list": { "type": "array", "uniqueItems": true, "maxItems": 64, "items": { "$ref": "#/$defs/field" } },
+    "namespace_path": { "type": "string", "maxLength": 1024 },
+    "label_key": { "type": "string", "pattern": "^[0-9a-z_-]+$", "maxLength": 64 },
+    "label_map": { "type": "object", "maxProperties": 10,
+                   "propertyNames": { "$ref": "#/$defs/label_key" },
+                   "additionalProperties": { "type": "string", "pattern": "^[A-Za-z0-9 _-]*$", "maxLength": 255 } },
+    "count":     { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "permission_list": { "type": "array", "uniqueItems": true, "maxItems": 128,
+                         "items": { "type": "string", "pattern": "^[a-z_]+:[a-z_]+$", "maxLength": 64 } },
+    "enforcement_level": { "enum": ["advisory", "soft_mandatory", "hard_mandatory"] },
+    "run_managed_identities": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/id" } },
+    "runner_tags":       { "type": ["array", "null"], "uniqueItems": true, "maxItems": 10,
+                           "items": { "type": "string", "pattern": "^[0-9a-z][0-9a-z_-]*$", "maxLength": 64 },
+                           "description": "null when inherited; empty runs untagged jobs only" },
+    "output_visibility": { "enum": ["direct_group_only", "direct_group_and_subgroups", "root_group", "global", null] },
 
-    "empty": { "type": "object", "additionalProperties": false },
-
-    "admin_mode": {
+    "label_changes": {
       "type": "object", "additionalProperties": false,
       "properties": {
-        "expires_at": { "type": "string", "format": "date-time", "maxLength": 64 }
+        "added":   { "$ref": "#/$defs/label_map" },
+        "updated": { "$ref": "#/$defs/label_map" },
+        "removed": { "type": "array", "maxItems": 10, "items": { "$ref": "#/$defs/label_key" } }
       }
     },
 
-    "membership.update": {
+    "empty": { "type": "object", "additionalProperties": false },
+
+    "changed_fields": {
+      "type": "object", "additionalProperties": false, "required": ["changed_fields"],
+      "properties": { "changed_fields": { "$ref": "#/$defs/field_list" } }
+    },
+
+    "delete": {
       "type": "object", "additionalProperties": false,
-      "required": ["member_type", "member_id", "previous_role_id", "role_id"],
       "properties": {
-        "member_type":      { "enum": ["user", "service_account", "team"] },
-        "member_id":        { "$ref": "#/$defs/id" },
-        "previous_role_id": { "$ref": "#/$defs/id" },
-        "role_id":          { "$ref": "#/$defs/id" }
+        "force":         { "type": "boolean" },
+        "closed_log_id": { "x-resource": "audit_log", "$ref": "#/$defs/id", "description": "the closed log's ID; set only when a root group is deleted" },
+        "deleted_membership_count": { "$ref": "#/$defs/count", "description": "memberships a forced role delete removed" }
+      }
+    },
+
+    "move": {
+      "type": "object", "additionalProperties": false, "required": ["previous"],
+      "description": "a group, workspace or managed identity moving to a new parent group: the parent it moved to, and in previous the one it left",
+      "properties": {
+        "parent_path":  { "$ref": "#/$defs/namespace_path", "description": "absent when a group becomes a root" },
+        "parent_id":    { "x-resource": "group", "$ref": "#/$defs/id", "description": "absent when a group becomes a root" },
+        "migration_id": { "x-resource": false, "$ref": "#/$defs/id", "description": "ties a group's migrated_out and migrated_in events" },
+        "approver_ids": { "x-resource": "user", "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/id" } },
+        "previous": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "parent_path": { "$ref": "#/$defs/namespace_path", "description": "absent when a group was a root" },
+            "parent_id":   { "x-resource": "group", "$ref": "#/$defs/id", "description": "absent when a group was a root" }
+          }
+        }
+      }
+    },
+
+    "group.create": {
+      "type": "object", "additionalProperties": false,
+      "description": "a setting is null when inherited",
+      "properties": {
+        "runner_tags":             { "$ref": "#/$defs/runner_tags" },
+        "drift_detection_enabled": { "type": ["boolean", "null"] },
+        "provider_mirror_enabled": { "type": ["boolean", "null"] },
+        "output_visibility":       { "$ref": "#/$defs/output_visibility" }
+      }
+    },
+
+    "group.update": {
+      "type": "object", "additionalProperties": false, "required": ["changed_fields"],
+      "description": "the settings are the group's after the update; a setting is null when inherited",
+      "properties": {
+        "changed_fields":          { "$ref": "#/$defs/field_list" },
+        "runner_tags":             { "$ref": "#/$defs/runner_tags" },
+        "drift_detection_enabled": { "type": ["boolean", "null"] },
+        "provider_mirror_enabled": { "type": ["boolean", "null"] },
+        "output_visibility":       { "$ref": "#/$defs/output_visibility" }
+      }
+    },
+
+    "workspace.create": {
+      "type": "object", "additionalProperties": false, "required": ["prevent_destroy_plan"],
+      "description": "a setting is null when inherited",
+      "properties": {
+        "labels":                  { "$ref": "#/$defs/label_map" },
+        "terraform_version":       { "$ref": "#/$defs/semver" },
+        "max_job_duration_minutes": { "$ref": "#/$defs/count" },
+        "prevent_destroy_plan":    { "type": "boolean" },
+        "runner_tags":             { "$ref": "#/$defs/runner_tags" },
+        "drift_detection_enabled": { "type": ["boolean", "null"] },
+        "provider_mirror_enabled": { "type": ["boolean", "null"] },
+        "output_visibility":       { "$ref": "#/$defs/output_visibility" }
+      }
+    },
+
+    "workspace.update": {
+      "type": "object", "additionalProperties": false, "required": ["changed_fields"],
+      "description": "the settings are the workspace's after the update; a setting is null when inherited",
+      "properties": {
+        "changed_fields": { "$ref": "#/$defs/field_list" },
+        "label_changes":  { "$ref": "#/$defs/label_changes" },
+        "terraform_version":       { "$ref": "#/$defs/semver" },
+        "max_job_duration_minutes": { "$ref": "#/$defs/count" },
+        "prevent_destroy_plan":    { "type": "boolean" },
+        "runner_tags":             { "$ref": "#/$defs/runner_tags" },
+        "drift_detection_enabled": { "type": ["boolean", "null"] },
+        "provider_mirror_enabled": { "type": ["boolean", "null"] },
+        "output_visibility":       { "$ref": "#/$defs/output_visibility" }
+      }
+    },
+
+    "role_binding": {
+      "type": "object", "additionalProperties": false, "required": ["role_id"],
+      "properties": {
+        "role_id":  { "x-resource": "role", "x-summary": true, "$ref": "#/$defs/id" },
+        "previous": {
+          "type": "object", "additionalProperties": false, "required": ["role_id"],
+          "properties": { "role_id": { "x-resource": "role", "$ref": "#/$defs/id" } }
+        }
+      }
+    },
+
+    "vcs_link": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "auto_speculative_plan": { "type": "boolean" },
+        "webhook_disabled":      { "type": "boolean" },
+        "repository_path":       { "type": "string", "maxLength": 512 },
+        "branch":                { "type": "string", "maxLength": 255 },
+        "tag_regex":             { "type": "string", "maxLength": 30 },
+        "glob_patterns":         { "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 30 } },
+        "module_directory":      { "type": "string", "maxLength": 512 }
+      }
+    },
+
+    "vcs_link.update": {
+      "type": "object", "additionalProperties": false, "required": ["changed_fields"],
+      "description": "the repository and branch are the link's after the update",
+      "properties": {
+        "changed_fields":  { "$ref": "#/$defs/field_list" },
+        "repository_path": { "type": "string", "maxLength": 512 },
+        "branch":          { "type": "string", "maxLength": 255 }
+      }
+    },
+
+    "state_version.create": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "run_id":                    { "x-resource": "run", "$ref": "#/$defs/id", "description": "absent for a manual upload" },
+        "sha256":                    { "$ref": "#/$defs/sha256" },
+        "size_bytes":                { "$ref": "#/$defs/count" },
+        "serial":                    { "$ref": "#/$defs/count" },
+        "lineage":                   { "type": "string", "pattern": "^[0-9A-Za-z-]+$", "maxLength": 64 },
+        "previous_state_version_id": { "x-resource": "state_version", "$ref": "#/$defs/id", "description": "the workspace's current state version before this one" }
+      }
+    },
+
+    "variable": {
+      "type": "object", "additionalProperties": false, "required": ["category", "sensitive"],
+      "properties": {
+        "category":  { "enum": ["terraform", "environment"] },
+        "sensitive": { "type": "boolean" },
+        "hcl":       { "type": "boolean" }
+      }
+    },
+
+    "variable.update": {
+      "type": "object", "additionalProperties": false, "required": ["changed_fields"],
+      "properties": {
+        "changed_fields": { "$ref": "#/$defs/field_list" },
+        "sensitive":      { "type": "boolean" }
+      }
+    },
+
+    "variable.set": {
+      "type": "object", "additionalProperties": false,
+      "required": ["category", "created_count", "updated_count", "deleted_count"],
+      "description": "counts, not IDs: a replace can touch thousands of variables",
+      "properties": {
+        "category":      { "enum": ["terraform", "environment"] },
+        "created_count": { "$ref": "#/$defs/count" },
+        "updated_count": { "$ref": "#/$defs/count" },
+        "deleted_count": { "$ref": "#/$defs/count" }
+      }
+    },
+
+    "run.create": {
+      "type": "object", "additionalProperties": false, "required": ["speculative", "refresh"],
+      "properties": {
+        "speculative":              { "type": "boolean" },
+        "destroy":                  { "type": "boolean" },
+        "assessment":               { "type": "boolean" },
+        "refresh":                  { "type": "boolean" },
+        "refresh_only":             { "type": "boolean" },
+        "auto_apply":               { "type": "boolean" },
+        "target_address_count":     { "$ref": "#/$defs/count", "description": "the addresses aren't recorded; instance keys can hold personal data" },
+        "terraform_version":        { "$ref": "#/$defs/semver" },
+        "configuration_version_id": { "x-resource": "configuration_version", "$ref": "#/$defs/id" },
+        "module_source":            { "type": "string", "maxLength": 1024, "description": "set only for a registry module address" },
+        "module_version":           { "$ref": "#/$defs/semver" },
+        "module_digest":            { "$ref": "#/$defs/sha256", "description": "set for a module from a Tharsis registry" }
+      }
+    },
+
+    "run.apply": {
+      "type": "object", "additionalProperties": false,
+      "required": ["resource_additions", "resource_changes", "resource_destructions", "resource_imports"],
+      "properties": {
+        "managed_identity_ids":         { "x-resource": "managed_identity", "$ref": "#/$defs/run_managed_identities" },
+        "managed_identities_truncated": { "type": "boolean", "description": "the list was cut to its first 64 IDs" },
+        "resource_additions":           { "$ref": "#/$defs/count" },
+        "resource_changes":             { "$ref": "#/$defs/count" },
+        "resource_destructions":        { "$ref": "#/$defs/count" },
+        "resource_imports":             { "$ref": "#/$defs/count" }
+      }
+    },
+
+    "run.cancel": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "force":      { "type": "boolean" },
+        "run_status": { "type": "string", "pattern": "^[a-z_]+$", "maxLength": 64, "description": "the run's status when the cancel was requested" }
+      }
+    },
+
+    "run.auto_apply_set": {
+      "type": "object", "additionalProperties": false, "required": ["enabled"],
+      "properties": {
+        "enabled":                      { "type": "boolean" },
+        "managed_identity_ids":         { "x-resource": "managed_identity", "$ref": "#/$defs/run_managed_identities", "description": "set on enable" },
+        "managed_identities_truncated": { "type": "boolean", "description": "the list was cut to its first 64 IDs" },
+        "previous":                     {
+          "type": "object", "additionalProperties": false, "required": ["enabled"],
+          "properties": { "enabled": { "type": "boolean" } }
+        }
+      }
+    },
+
+    "run.node_retry": {
+      "type": "object", "additionalProperties": false, "required": ["node_path"],
+      "properties": {
+        "node_path": { "type": "string", "maxLength": 256 },
+        "previous":  {
+          "type": "object", "additionalProperties": false, "required": ["status"],
+          "properties": { "status": { "enum": ["errored", "canceled", "soft_failed"] } }
+        }
+      }
+    },
+
+    "run_gate.decision": {
+      "type": "object", "additionalProperties": false, "required": ["status"],
+      "properties": {
+        "gate_type":            { "enum": ["opa_policy", "module_attestation"] },
+        "policy_check_id":      { "x-resource": false, "$ref": "#/$defs/id" },
+        "status":               { "enum": ["pending", "approved", "overridden"], "description": "the gate's status after the decision" },
+        "policy_ids":           { "x-resource": "policy", "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/id" },
+                                  "description": "the policies an approve or reject counted toward, or whose approvals an override bypassed" },
+        "policy_ids_truncated": { "type": "boolean", "description": "the list was cut to its first 64 IDs" }
+      }
+    },
+
+    "job": {
+      "type": "object", "additionalProperties": false, "required": ["job_type"],
+      "properties": { "job_type": { "enum": ["plan", "apply", "opa"] } }
+    },
+
+    "managed_identity.create": {
+      "type": "object", "additionalProperties": false, "required": ["type"],
+      "properties": {
+        "type":                                   { "enum": ["aws_federated", "azure_federated", "tharsis_federated", "kubernetes_federated"] },
+        "role":                                   { "type": "string", "maxLength": 2048, "description": "aws_federated: the IAM role ARN" },
+        "client_id":                              { "type": "string", "maxLength": 128, "description": "azure_federated" },
+        "tenant_id":                              { "type": "string", "maxLength": 128, "description": "azure_federated" },
+        "service_account_path":                   { "type": "string", "maxLength": 2048, "description": "tharsis_federated" },
+        "use_service_account_for_terraform_cli":  { "type": "boolean", "description": "tharsis_federated" },
+        "audience":                               { "type": "string", "maxLength": 128, "description": "kubernetes_federated" }
+      }
+    },
+
+    "managed_identity.update": {
+      "type": "object", "additionalProperties": false, "required": ["changed_fields"],
+      "properties": {
+        "changed_fields":                         { "$ref": "#/$defs/field_list" },
+        "type":                                   { "enum": ["aws_federated", "azure_federated", "tharsis_federated", "kubernetes_federated"] },
+        "role":                                   { "type": "string", "maxLength": 2048 },
+        "client_id":                              { "type": "string", "maxLength": 128 },
+        "tenant_id":                              { "type": "string", "maxLength": 128 },
+        "service_account_path":                   { "type": "string", "maxLength": 2048 },
+        "use_service_account_for_terraform_cli":  { "type": "boolean" },
+        "audience":                               { "type": "string", "maxLength": 128 }
+      },
+      "description": "the type and trust fields are the identity's after the update, set only when its data changed"
+    },
+
+    "access_rule": {
+      "type": "object", "additionalProperties": false, "required": ["type", "run_stage"],
+      "properties": {
+        "type":                        { "enum": ["eligible_principals", "module_attestation"] },
+        "run_stage":                   { "enum": ["plan", "apply"] },
+        "allowed_user_ids":            { "x-resource": "user", "$ref": "#/$defs/id_list" },
+        "allowed_service_account_ids": { "x-resource": "service_account", "$ref": "#/$defs/id_list" },
+        "allowed_team_ids":            { "x-resource": "team", "$ref": "#/$defs/id_list" },
+        "verify_state_lineage":        { "type": "boolean" },
+        "principals_truncated":        { "type": "boolean",
+                                         "description": "set when an allowed list was longer than the 128 IDs recorded" }
+      }
+    },
+
+    "membership": {
+      "type": "object", "additionalProperties": false, "required": ["member_type", "member_id"],
+      "properties": {
+        "member_type": { "enum": ["user", "service_account", "team"] },
+        "member_id":   { "x-resource-from": "member_type", "$ref": "#/$defs/id" },
+        "role_id":     { "x-resource": "role", "x-summary": true, "$ref": "#/$defs/id", "description": "the role granted, or on delete the role that was" },
+        "previous":    {
+          "type": "object", "additionalProperties": false, "required": ["role_id"],
+          "properties": { "role_id": { "x-resource": "role", "$ref": "#/$defs/id" } }
+        }
+      }
+    },
+
+    "team_member": {
+      "type": "object", "additionalProperties": false, "required": ["user_id"],
+      "properties": {
+        "user_id":    { "x-resource": "user", "$ref": "#/$defs/id" },
+        "maintainer": { "type": "boolean", "description": "absent on remove", "x-summary": true },
+        "previous":   {
+          "type": "object", "additionalProperties": false, "required": ["maintainer"],
+          "description": "set on an update that changed the member's role",
+          "properties": { "maintainer": { "type": "boolean" } }
+        }
+      }
+    },
+
+    "role": {
+      "type": "object", "additionalProperties": false, "required": ["permissions"],
+      "properties": { "permissions": { "$ref": "#/$defs/permission_list" } }
+    },
+
+    "role.update": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "changed_fields":      { "$ref": "#/$defs/field_list" },
+        "permissions_added":   { "$ref": "#/$defs/permission_list" },
+        "permissions_removed": { "$ref": "#/$defs/permission_list" }
+      }
+    },
+
+    "service_account": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "oidc_trust_policy_issuers":  { "type": "array", "maxItems": 16,
+                                        "items": { "type": "string", "format": "uri", "maxLength": 2048 } },
+        "client_credentials_enabled": { "type": "boolean" }
+      }
+    },
+
+    "service_account.update": {
+      "type": "object", "additionalProperties": false, "required": ["changed_fields"],
+      "properties": {
+        "changed_fields":            { "$ref": "#/$defs/field_list" },
+        "oidc_trust_policy_issuers": { "$ref": "#/$defs/service_account/properties/oidc_trust_policy_issuers" }
+      }
+    },
+
+    "runner": {
+      "type": "object", "additionalProperties": false, "required": ["type"],
+      "properties": {
+        "type":     { "enum": ["group", "shared"] },
+        "disabled": { "type": "boolean" }
+      }
+    },
+
+    "vcs_provider": {
+      "type": "object", "additionalProperties": false, "required": ["type"],
+      "properties": {
+        "type":                 { "enum": ["github", "gitlab"] },
+        "url":                  { "type": "string", "format": "uri", "maxLength": 2048 },
+        "auto_create_webhooks": { "type": "boolean" }
+      }
+    },
+
+    "gpg_key": {
+      "type": "object", "additionalProperties": false, "required": ["fingerprint"],
+      "properties": {
+        "fingerprint": { "type": "string", "pattern": "^[0-9A-F]{40}([0-9A-F]{24})?$" },
+        "gpg_key_id":  { "type": "string", "pattern": "^[0-9A-F]{16}$" }
+      }
+    },
+
+    "registry_resource": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "private":                { "type": "boolean" },
+        "allow_mutable_versions": { "type": "boolean", "description": "set only for a package" }
+      }
+    },
+
+    "registry_resource.update": {
+      "type": "object", "additionalProperties": false, "required": ["changed_fields", "private"],
+      "properties": {
+        "changed_fields":         { "$ref": "#/$defs/field_list" },
+        "private":                { "type": "boolean", "description": "the value after the update" },
+        "allow_mutable_versions": { "type": "boolean", "description": "the value after the update; set only for a package" }
+      }
+    },
+
+    "version": {
+      "type": "object", "additionalProperties": false, "required": ["version"],
+      "properties": {
+        "version":         { "$ref": "#/$defs/semver" },
+        "sha256":          { "$ref": "#/$defs/sha256", "description": "the checksum declared when the version was created" },
+        "manifest_digest": { "$ref": "#/$defs/digest" },
+        "protocols":       { "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 16 } }
+      }
+    },
+
+    "provider_platform": {
+      "type": "object", "additionalProperties": false, "required": ["os", "arch"],
+      "properties": {
+        "os":       { "type": "string", "pattern": "^[a-z0-9]+$", "maxLength": 64 },
+        "arch":     { "type": "string", "pattern": "^[a-z0-9_]+$", "maxLength": 64 },
+        "sha256":   { "$ref": "#/$defs/sha256", "description": "the checksum declared for a provider platform, which clients verify against" },
+        "filename": { "type": "string", "maxLength": 256 }
+      }
+    },
+
+    "upload": {
+      "type": "object", "additionalProperties": false, "required": ["sha256"],
+      "properties": {
+        "sha256":     { "$ref": "#/$defs/sha256" },
+        "size_bytes": { "$ref": "#/$defs/count" },
+        "file":       { "enum": ["shasums", "shasums_signature", "readme", "docs"],
+                        "description": "which file was uploaded, for a resource with more than one" }
+      }
+    },
+
+    "provider_mirror": {
+      "type": "object", "additionalProperties": false,
+      "required": ["registry_hostname", "registry_namespace", "type", "version"],
+      "properties": {
+        "registry_hostname":  { "type": "string", "format": "hostname", "maxLength": 253 },
+        "registry_namespace": { "type": "string", "maxLength": 128 },
+        "type":               { "type": "string", "maxLength": 128 },
+        "version":            { "$ref": "#/$defs/semver" }
+      }
+    },
+
+    "terraform_module.create": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "private": { "type": "boolean" },
+        "labels":  { "$ref": "#/$defs/label_map" }
+      }
+    },
+
+    "terraform_module.update": {
+      "type": "object", "additionalProperties": false, "required": ["changed_fields"],
+      "properties": {
+        "changed_fields": { "$ref": "#/$defs/field_list" },
+        "label_changes":  { "$ref": "#/$defs/label_changes" },
+        "private":        { "type": "boolean", "description": "the value after the update" }
+      }
+    },
+
+    "attestation": {
+      "type": "object", "additionalProperties": false, "required": ["predicate_type", "digests"],
+      "properties": {
+        "predicate_type": { "type": "string", "maxLength": 512 },
+        "digests":        { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/sha256" } }
+      }
+    },
+
+    "package_version.update": {
+      "type": "object", "additionalProperties": false, "required": ["sha256", "size_bytes"],
+      "properties": {
+        "sha256":     { "$ref": "#/$defs/sha256" },
+        "size_bytes": { "$ref": "#/$defs/count" },
+        "previous":   {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "sha256":     { "$ref": "#/$defs/sha256" },
+            "size_bytes": { "$ref": "#/$defs/count", "description": "absent when the previous size is unknown" }
+          }
+        }
+      }
+    },
+
+    "federated_registry": {
+      "type": "object", "additionalProperties": false, "required": ["hostname"],
+      "properties": {
+        "hostname": { "type": "string", "format": "hostname", "maxLength": 253 },
+        "audience": { "type": "string", "maxLength": 64 }
+      }
+    },
+
+    "federated_registry.update": {
+      "type": "object", "additionalProperties": false, "required": ["changed_fields", "audience"],
+      "properties": {
+        "changed_fields": { "$ref": "#/$defs/field_list" },
+        "audience":       { "type": "string", "maxLength": 64, "description": "the value after the update" },
+        "hostname":       { "type": "string", "format": "hostname", "maxLength": 253, "description": "set when the hostname changed" },
+        "previous":       {
+          "type": "object", "additionalProperties": false, "required": ["hostname"],
+          "properties": { "hostname": { "type": "string", "format": "hostname", "maxLength": 253 } }
+        }
+      }
+    },
+
+    "federated_registry.tokens_issue": {
+      "type": "object", "additionalProperties": false, "required": ["federated_registry_ids"],
+      "properties": {
+        "federated_registry_ids": { "x-resource": "federated_registry", "type": "array", "maxItems": 256, "items": { "$ref": "#/$defs/id" } },
+        "job_type":               { "enum": ["plan", "apply", "opa"] }
+      }
+    },
+
+    "policy_approvers": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/id" } },
+    "policy_scope_type":   { "enum": ["workspace", "group", "managed_identity"] },
+    "policy_scope_action": { "enum": ["include", "exclude"] },
+    "policy_scope": { "type": "array", "maxItems": 6,
+                      "items": { "type": "object", "additionalProperties": false, "required": ["type", "action", "pattern"],
+                                 "properties": {
+                                   "type":    { "$ref": "#/$defs/policy_scope_type" },
+                                   "action":  { "$ref": "#/$defs/policy_scope_action" },
+                                   "pattern": { "type": "string", "maxLength": 512 }
+                                 } } },
+
+    "policy": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "enforcement_level"],
+      "properties": {
+        "kind":                              { "enum": ["opa", "module_attestation"] },
+        "enforcement_level":                 { "$ref": "#/$defs/enforcement_level" },
+        "speculative_run_enforcement_level": { "$ref": "#/$defs/enforcement_level" },
+        "stage":                             { "enum": ["pre_plan", "post_plan", "pre_apply", "post_apply"] },
+        "package_source":                    { "type": "string", "maxLength": 512, "description": "the OPA policy package" },
+        "package_version_constraint":        { "type": "string", "maxLength": 128 },
+        "package_digest":                    { "type": "string", "maxLength": 128 },
+        "predicate_type":                    { "type": "string", "maxLength": 512 },
+        "public_key_sha256":                 { "$ref": "#/$defs/sha256", "description": "of the PEM public key attestations are verified with" },
+        "verify_state_lineage":              { "type": "boolean" },
+        "required_approvals":                { "$ref": "#/$defs/count" },
+        "allowed_user_ids":                  { "x-resource": "user", "$ref": "#/$defs/policy_approvers" },
+        "allowed_service_account_ids":       { "x-resource": "service_account", "$ref": "#/$defs/policy_approvers" },
+        "allowed_team_ids":                  { "x-resource": "team", "$ref": "#/$defs/policy_approvers" },
+        "approvers_truncated":               { "type": "boolean", "description": "an allowed list was cut to its first 32 IDs" },
+        "scope":                             { "$ref": "#/$defs/policy_scope" },
+        "scope_truncated":                   { "type": "boolean", "description": "the scope was cut to its first 6 rules" }
+      }
+    },
+
+    "policy.update": {
+      "type": "object", "additionalProperties": false, "required": ["changed_fields"],
+      "description": "every field but changed_fields is the policy after the update",
+      "properties": {
+        "changed_fields":                    { "$ref": "#/$defs/field_list" },
+        "kind":                              { "enum": ["opa", "module_attestation"] },
+        "enforcement_level":                 { "$ref": "#/$defs/enforcement_level" },
+        "speculative_run_enforcement_level": { "$ref": "#/$defs/enforcement_level" },
+        "stage":                             { "enum": ["pre_plan", "post_plan", "pre_apply", "post_apply"] },
+        "package_source":                    { "type": "string", "maxLength": 512, "description": "the OPA policy package" },
+        "package_version_constraint":        { "type": "string", "maxLength": 128 },
+        "package_digest":                    { "type": "string", "maxLength": 128 },
+        "predicate_type":                    { "type": "string", "maxLength": 512 },
+        "public_key_sha256":                 { "$ref": "#/$defs/sha256", "description": "of the PEM public key attestations are verified with" },
+        "verify_state_lineage":              { "type": "boolean" },
+        "required_approvals":                { "$ref": "#/$defs/count" },
+        "allowed_user_ids":                  { "x-resource": "user", "$ref": "#/$defs/policy_approvers" },
+        "allowed_service_account_ids":       { "x-resource": "service_account", "$ref": "#/$defs/policy_approvers" },
+        "allowed_team_ids":                  { "x-resource": "team", "$ref": "#/$defs/policy_approvers" },
+        "approvers_truncated":               { "type": "boolean", "description": "an allowed list was cut to its first 32 IDs" },
+        "scope":                             { "$ref": "#/$defs/policy_scope" },
+        "scope_truncated":                   { "type": "boolean", "description": "the scope was cut to its first 6 rules" }
+      }
+    },
+
+    "cleanup_rules": { "type": "array", "maxItems": 20,
+                       "items": { "type": "object", "additionalProperties": false, "required": ["strategy"],
+                                  "description": "a rule's description is free text and not recorded",
+                                  "properties": {
+                                    "strategy":          { "$ref": "#/$defs/cleanup_strategy" },
+                                    "name_glob":         { "type": "string", "maxLength": 50 },
+                                    "system_glob":       { "type": "string", "maxLength": 50 },
+                                    "version_glob":      { "type": "string", "maxLength": 50 },
+                                    "delete_after_days": { "$ref": "#/$defs/count" },
+                                    "keep_min":          { "$ref": "#/$defs/count" },
+                                    "speculative":       { "type": "boolean" },
+                                    "assessment":        { "type": "boolean" },
+                                    "statuses":          { "type": "array", "uniqueItems": true, "maxItems": 4,
+                                                           "items": { "$ref": "#/$defs/cleanup_run_status" } }
+                                  } } },
+    "cleanup_strategy":   { "enum": ["count", "age", "protect"] },
+    "cleanup_run_status": { "enum": ["planned_and_finished", "errored", "canceled", "discarded"] },
+
+    "cleanup_policy": {
+      "type": "object", "additionalProperties": false, "required": ["kind"],
+      "properties": {
+        "kind":     { "enum": ["terraform_modules", "terraform_providers", "runs"] },
+        "disabled": { "type": "boolean" },
+        "rules":    { "$ref": "#/$defs/cleanup_rules" }
+      }
+    },
+
+    "cleanup_policy.update": {
+      "type": "object", "additionalProperties": false, "required": ["changed_fields", "disabled"],
+      "description": "disabled and the rules are the policy's after the update",
+      "properties": {
+        "changed_fields": { "$ref": "#/$defs/field_list" },
+        "disabled":       { "type": "boolean" },
+        "rules":          { "$ref": "#/$defs/cleanup_rules" }
+      }
+    },
+
+    "user.login": {
+      "type": "object", "additionalProperties": false, "required": ["method"],
+      "properties": {
+        "method":     { "enum": ["idp_token", "password", "oauth_code"] },
+        "idp_issuer": { "type": "string", "format": "uri", "maxLength": 2048 },
+        "expires_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "user.create": {
+      "type": "object", "additionalProperties": false, "required": ["source", "admin"],
+      "properties": {
+        "source":       { "enum": ["idp_sign_in", "scim", "admin"] },
+        "admin":        { "type": "boolean" },
+        "password_set": { "type": "boolean", "description": "the user can log in with a local password" }
+      }
+    },
+
+    "user.update": {
+      "type": "object", "additionalProperties": false, "required": ["changed_fields", "active"],
+      "properties": {
+        "changed_fields": { "$ref": "#/$defs/field_list" },
+        "active":         { "type": "boolean", "description": "whether the user is active after the update" },
+        "previous":       {
+          "type": "object", "additionalProperties": false, "required": ["active"],
+          "description": "set when the user's state changed",
+          "properties": { "active": { "type": "boolean" } }
+        }
+      }
+    },
+
+    "user.admin_status_update": {
+      "type": "object", "additionalProperties": false, "required": ["admin", "previous"],
+      "properties": {
+        "admin":    { "type": "boolean", "x-summary": true },
+        "previous": {
+          "type": "object", "additionalProperties": false, "required": ["admin"],
+          "properties": { "admin": { "type": "boolean" } }
+        }
+      }
+    },
+
+    "service_account.login": {
+      "type": "object", "additionalProperties": false, "required": ["method"],
+      "properties": {
+        "method":     { "enum": ["oidc_federated", "client_credentials"] },
+        "issuer":     { "type": "string", "format": "uri", "maxLength": 2048,
+                        "description": "issuer of the trust policy the OIDC token satisfied" },
+        "expires_at": { "$ref": "#/$defs/timestamp", "description": "when the issued token expires" }
+      }
+    },
+
+    "expiry": {
+      "type": "object", "additionalProperties": false,
+      "description": "something issued or activated until a time, such as a token or admin mode",
+      "properties": {
+        "token_id":   { "type": "string", "maxLength": 128 },
+        "expires_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+
+    "resource_limit_update": {
+      "type": "object", "additionalProperties": false, "required": ["limit_name", "value", "previous"],
+      "properties": {
+        "limit_name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$", "maxLength": 128 },
+        "value":      { "$ref": "#/$defs/count" },
+        "previous":   {
+          "type": "object", "additionalProperties": false, "required": ["value"],
+          "properties": { "value": { "$ref": "#/$defs/count" } }
+        }
+      }
+    },
+
+    "signing_key_status_change": {
+      "type": "object", "additionalProperties": false, "required": ["key_usage", "status"],
+      "properties": {
+        "key_usage":   { "enum": ["jws", "audit_checkpoint"] },
+        "status":      { "enum": ["creating", "active", "decommissioning", "decommissioned", "failed"] },
+        "pub_key_id":  { "type": "string", "maxLength": 512, "description": "the JWT kid or checkpoint verifier key; absent while creating" },
+        "plugin_type": { "type": "string", "maxLength": 64 },
+        "previous":    {
+          "type": "object", "additionalProperties": false, "required": ["status"],
+          "description": "absent for a key that starts in its status, such as one created active",
+          "properties": { "status": { "enum": ["creating", "active", "decommissioning"] } }
+        }
+      }
+    },
+
+    "audit_log.closed": {
+      "type": "object", "additionalProperties": false, "required": ["reason"],
+      "properties": {
+        "reason":       { "enum": ["root_demoted", "tenant_deleted"] },
+        "migration_id": { "x-resource": false, "$ref": "#/$defs/id", "description": "set for root_demoted" }
       }
     },
 
@@ -37,20 +733,16 @@
     "user.audit_pii_erase": {
       "type": "object", "additionalProperties": false, "required": ["kid", "erasure_ref"],
       "properties": {
-        "kid":         { "$ref": "#/$defs/id", "description": "the destroyed audit PII key; never the person" },
+        "kid":         { "x-resource": false, "$ref": "#/$defs/id", "description": "the destroyed audit PII key; never the person" },
         "erasure_ref": { "type": "string", "minLength": 1, "maxLength": 128,
                          "description": "the approved erasure request" }
       }
     },
 
-    "service_account.login": {
-      "type": "object", "additionalProperties": false, "required": ["method"],
+    "user.audit_pii_decrypt": {
+      "type": "object", "additionalProperties": false, "required": ["event_id"],
       "properties": {
-        "method":     { "enum": ["oidc_federated", "client_credentials"] },
-        "issuer":     { "type": "string", "format": "uri", "maxLength": 2048,
-                        "description": "issuer of the trust policy the OIDC token satisfied" },
-        "expires_at": { "type": "string", "format": "date-time", "maxLength": 64,
-                        "description": "when the issued token expires" }
+        "event_id": { "x-resource": "audit_event", "$ref": "#/$defs/id", "description": "the event whose actor's personal data was read; never the data" }
       }
     }
   }

@@ -3,7 +3,7 @@ package commands
 import (
 	"context"
 
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/statemachine"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
@@ -17,12 +17,12 @@ type DiscardRunInput struct {
 	RunID string
 	// SkipActivityEvent suppresses the discard activity event. System-initiated discards
 	// (e.g. auto-discarding stale planned runs) set this, since there is no user actor to
-	// attribute and no activity event is wanted.
+	// attribute and no activity event is wanted. The audit event is still written.
 	SkipActivityEvent bool
 }
 
-// DiscardRun discards a run, moving it to the terminal discarded status (and, unless
-// suppressed, recording a discard activity event) in a single transaction. A run can only
+// DiscardRun discards a run, moving it to the terminal discarded status and recording the
+// run.discard audit event in a single transaction. A run can only
 // be discarded while it is planned or awaiting a policy override (enforced by Execute).
 type DiscardRun struct {
 	dbClient *db.Client
@@ -35,14 +35,9 @@ type DiscardRun struct {
 	Updated *models.Run
 }
 
-// Prepare resolves the workspace namespace path used for the discard activity event.
-// It runs before the transaction is opened. When the activity event is suppressed there
-// is nothing to resolve, so it's a no-op (Execute validates the run exists).
+// Prepare resolves the workspace namespace path used for the discard audit event.
+// It runs before the transaction is opened.
 func (c *DiscardRun) Prepare(ctx context.Context) error {
-	if c.in.SkipActivityEvent {
-		return nil
-	}
-
 	run, err := c.dbClient.Runs.GetRunByID(ctx, c.in.RunID)
 	if err != nil {
 		return errors.Wrap(err, "failed to get run")
@@ -95,18 +90,9 @@ func (c *DiscardRun) Execute(ctx context.Context, input *types.ExecuteInput) err
 		return err
 	}
 
-	if !c.in.SkipActivityEvent {
-		if _, err := activity.CreateActivityEvent(ctx, c.dbClient, &activity.CreateActivityEventInput{
-			NamespacePath: &c.namespacePath,
-			Action:        models.ActionUpdate,
-			TargetType:    models.TargetRun,
-			TargetID:      run.Metadata.ID,
-			Payload: &models.ActivityEventUpdateRunPayload{
-				Type: string(models.RunUpdateTypeDiscard),
-			},
-		}); err != nil {
-			return errors.Wrap(err, "failed to create activity event")
-		}
+	if err := audit.CreateAuditEvent(ctx, c.dbClient,
+		audit.RunDiscard(run, c.namespacePath, c.in.SkipActivityEvent)); err != nil {
+		return errors.Wrap(err, "failed to create audit event")
 	}
 
 	c.Updated = run

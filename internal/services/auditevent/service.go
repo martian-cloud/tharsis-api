@@ -21,6 +21,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -62,7 +63,7 @@ type EventFilter struct {
 	Actions            []audit.Action
 	// ResourceTypes restricts the events to the actions on these resource types: the actions whose category is
 	// the type.
-	ResourceTypes  []audit.TargetType
+	ResourceTypes  []trn.Type
 	ActorTypes     []audit.ActorType
 	OutcomeResults []audit.OutcomeResult
 	// ActorIP restricts the events to those whose client IP is this address or in this CIDR range, such as
@@ -70,6 +71,18 @@ type EventFilter struct {
 	ActorIP *string
 	// AdminModeOnly restricts the events to those made in admin mode.
 	AdminModeOnly bool
+	// Exclude leaves out the events that match any of its values.
+	Exclude EventExclusions
+}
+
+// EventExclusions are the events a search leaves out: those matching any of the values.
+type EventExclusions struct {
+	// ActorID is a principal's record ID. Events without an actor ID are kept.
+	ActorID        *string
+	Actions        []audit.Action
+	ResourceTypes  []trn.Type
+	ActorTypes     []audit.ActorType
+	OutcomeResults []audit.OutcomeResult
 }
 
 // PageOptions are the cursor pagination options. Only first and after are supported: the view always starts
@@ -84,6 +97,9 @@ type GetAuditEventsInput struct {
 	// NamespacePath restricts the events to a group and everything under it, or to a workspace, from its current
 	// root's open log. Nil returns the events of every log, open or closed, which only system admins can read.
 	NamespacePath *string
+	// SystemLogOnly restricts the events to the system log's, which only system admins can read. It can't be
+	// combined with NamespacePath.
+	SystemLogOnly bool
 	Filter        *EventFilter
 	PageOptions   *PageOptions
 }
@@ -119,11 +135,15 @@ type Service interface {
 	// GetAuditLogByID returns the log with the given ID: a root group's open log to anyone who can view the root,
 	// and any log to a system admin in admin mode.
 	GetAuditLogByID(ctx context.Context, id string) (*models.AuditLog, error)
+	// GetAuditLogsByIDs returns the logs with the given IDs that GetAuditLogByID would return, in one query,
+	// leaving out the others.
+	GetAuditLogsByIDs(ctx context.Context, ids []string) ([]models.AuditLog, error)
 	// GetAuditLogByTRN returns the log with the given TRN, to the callers GetAuditLogByID allows.
 	GetAuditLogByTRN(ctx context.Context, trn string) (*models.AuditLog, error)
 	// DecryptActorPII returns the personal data recorded with a user actor's event, decrypted with the user's key,
 	// to a system admin in admin mode. It is nil when the event recorded none, as for a machine actor, or the
-	// user's key has been destroyed.
+	// user's key has been destroyed. Every read of a user actor's event records user.audit_pii_decrypt first, whether
+	// or not it reveals anything or fails.
 	DecryptActorPII(ctx context.Context, eventID string) (*audit.ActorPII, error)
 	// EraseUserPII erases a user's personal data from their audit events, for an approved erasure request, to a
 	// system admin in admin mode. In one transaction it destroys the user's audit PII key, so their events'
@@ -174,25 +194,41 @@ func (s *service) DecryptActorPII(ctx context.Context, eventID string) (*audit.A
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to parse audit event", errors.WithSpan(span))
 	}
-	if parsed.ActorPII == nil {
+	// Only a user actor has personal data, so reading a machine actor's event reads nothing about a person.
+	if parsed.Actor.Type != audit.ActorTypeUser {
 		return nil, nil
 	}
 
-	// A destroyed key is nil, so an erased user's envelope reads as no data.
-	key, err := s.piiKeys.KeyByID(ctx, parsed.ActorPII.KID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get audit PII key", errors.WithSpan(span))
-	}
-	if key == nil {
-		return nil, nil
+	// The read is recorded before decrypting, so an attempt that fails is recorded too, and no data is returned
+	// unless it is.
+	if err := audit.CreateAuditEvent(ctx, s.dbClient, audit.UserAuditPIIDecrypt(parsed.Actor.ID, event.Metadata.ID)); err != nil {
+		return nil, errors.Wrap(err, "failed to record audit event", errors.WithSpan(span))
 	}
 
-	pii, err := key.Open(event.Metadata.ID, parsed.Actor.ID, parsed.ActorPII)
+	pii, err := s.openActorPII(ctx, event.Metadata.ID, parsed)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to decrypt audit event personal data", errors.WithSpan(span))
 	}
 
 	return pii, nil
+}
+
+// openActorPII decrypts a user actor's envelope. It is nil when the event recorded none or the user's key has been
+// destroyed, as it is for an erased user.
+func (s *service) openActorPII(ctx context.Context, eventID string, parsed *audit.Event) (*audit.ActorPII, error) {
+	if parsed.ActorPII == nil {
+		return nil, nil
+	}
+
+	key, err := s.piiKeys.KeyByID(ctx, parsed.ActorPII.KID)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get audit PII key")
+	}
+	if key == nil {
+		return nil, nil
+	}
+
+	return key.Open(eventID, parsed.Actor.ID, parsed.ActorPII)
 }
 
 func (s *service) EraseUserPII(ctx context.Context, input *EraseUserPIIInput) (*EraseUserPIIResult, error) {
@@ -252,13 +288,6 @@ func (s *service) EraseUserPII(ctx context.Context, input *EraseUserPIIInput) (*
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	// The person isn't named here either: the destroyed key and the request identify the erasure.
-	s.logger.WithContextFields(ctx).Infow("Erased a user's audit personal data",
-		"keyID", key.ID,
-		"erasureRef", erasureRef,
-		"clearedIPCount", cleared,
-	)
-
 	return &EraseUserPIIResult{KeyID: key.ID, ClearedIPCount: cleared}, nil
 }
 
@@ -275,6 +304,12 @@ func (s *service) GetAuditEvents(ctx context.Context, input *GetAuditEventsInput
 	if input.Filter != nil && input.Filter.ActorIP != nil && !caller.IsAdminModeActivated(ctx) {
 		return nil, errors.New("only system admins with admin mode activated can search audit events by IP address",
 			errors.WithErrorCode(errors.EForbidden))
+	}
+
+	// The system log has no namespaces, so a namespace's search would never match it.
+	if input.SystemLogOnly && input.NamespacePath != nil {
+		return nil, errors.New("a search can't be restricted to both a namespace and the system log",
+			errors.WithErrorCode(errors.EInvalid))
 	}
 
 	paginationOptions, err := toPaginationOptions(input.PageOptions)
@@ -296,7 +331,7 @@ func (s *service) GetAuditEvents(ctx context.Context, input *GetAuditEventsInput
 	if input.NamespacePath != nil {
 		result, err = s.getNamespaceEvents(ctx, caller, *input.NamespacePath, includeDescendants(input.Filter), filter, paginationOptions)
 	} else {
-		result, err = s.getAllEvents(ctx, caller, filter, paginationOptions)
+		result, err = s.getAllEvents(ctx, caller, input.SystemLogOnly, filter, paginationOptions)
 	}
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get audit events", errors.WithSpan(span))
@@ -357,6 +392,34 @@ func (s *service) GetAuditLogByID(ctx context.Context, id string) (*models.Audit
 	}
 
 	return requireLogAccess(ctx, caller, log)
+}
+
+func (s *service) GetAuditLogsByIDs(ctx context.Context, ids []string) ([]models.AuditLog, error) {
+	ctx, span := tracer.Start(ctx, "svc.GetAuditLogsByIDs")
+	defer span.End()
+
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	logs, err := s.dbClient.AuditLogs.GetAuditLogsByIDs(ctx, ids)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get audit logs", errors.WithSpan(span))
+	}
+
+	visible := []models.AuditLog{}
+	for i := range logs {
+		if _, err := requireLogAccess(ctx, caller, &logs[i]); err != nil {
+			if code := errors.ErrorCode(err); code == errors.EForbidden || code == errors.ENotFound {
+				continue
+			}
+			return nil, err
+		}
+		visible = append(visible, logs[i])
+	}
+
+	return visible, nil
 }
 
 func (s *service) GetAuditLogByTRN(ctx context.Context, trn string) (*models.AuditLog, error) {
@@ -552,9 +615,11 @@ func (s *service) getNamespaceEvents(
 }
 
 // getAllEvents reads the events of every log newest first: every tenant's logs, open or closed, and the system log.
+// systemLogOnly reads only the system log, by its log index like a namespace's search.
 func (s *service) getAllEvents(
 	ctx context.Context,
 	caller auth.Caller,
+	systemLogOnly bool,
 	filter *searchFilter,
 	paginationOptions *pagination.Options,
 ) (*db.AuditEventsResult, error) {
@@ -567,10 +632,24 @@ func (s *service) getAllEvents(
 		return emptyResult(), nil
 	}
 
-	return s.dbClient.AuditEvents.GetAuditEvents(ctx, &db.GetAuditEventsInput{
+	input := &db.GetAuditEventsInput{
 		Filter:            &filter.AuditEventFilter,
 		PaginationOptions: paginationOptions,
-	})
+	}
+
+	if systemLogOnly {
+		log, err := s.dbClient.AuditLogs.GetAuditLogForRoot(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		// The migrations create the system log, so it is missing only from a database that wasn't migrated.
+		if log == nil {
+			return emptyResult(), nil
+		}
+		input.LogID = &log.Metadata.ID
+	}
+
+	return s.dbClient.AuditEvents.GetAuditEvents(ctx, input)
 }
 
 // toPaginationOptions returns the pagination options for a page of first events after the cursor: first is
@@ -689,6 +768,10 @@ func buildFilter(input *EventFilter, maxTimeRange time.Duration, now time.Time) 
 
 	filter.AdminModeOnly = input.AdminModeOnly
 
+	if err := applyExclusions(filter, &input.Exclude); err != nil {
+		return nil, err
+	}
+
 	if input.ActorIP != nil {
 		ipRange, err := parseIPRange(*input.ActorIP)
 		if err != nil {
@@ -698,6 +781,88 @@ func buildFilter(input *EventFilter, maxTimeRange time.Duration, now time.Time) 
 	}
 
 	return filter, nil
+}
+
+// applyExclusions narrows the filter by its exclusions. Values the filter's own lists include are removed from
+// them, and excluded actor types and results become the rest of their closed sets, so failures still read their
+// index; only excluded actions and actors are left for the query to rule out.
+func applyExclusions(filter *searchFilter, exclude *EventExclusions) error {
+	if exclude.ActorID != nil {
+		if err := uuid.Validate(*exclude.ActorID); err != nil {
+			return errors.New("invalid excluded actor ID", errors.WithErrorCode(errors.EInvalid))
+		}
+		switch {
+		case filter.ActorID == nil:
+			filter.ExcludedActorID = exclude.ActorID
+		case *filter.ActorID == *exclude.ActorID:
+			filter.matchesNothing = true
+		}
+	}
+
+	excludedActions := []string{}
+	for _, action := range exclude.Actions {
+		if !action.IsValid() {
+			return errors.New("unknown audit action %q", action, errors.WithErrorCode(errors.EInvalid))
+		}
+		excludedActions = append(excludedActions, string(action))
+	}
+	for _, resourceType := range exclude.ResourceTypes {
+		for _, action := range audit.ActionsOnResource(resourceType) {
+			excludedActions = append(excludedActions, string(action))
+		}
+	}
+	if len(excludedActions) > 0 {
+		if len(filter.Actions) > 0 {
+			filter.Actions = slices.DeleteFunc(filter.Actions, func(action string) bool {
+				return slices.Contains(excludedActions, action)
+			})
+			filter.matchesNothing = filter.matchesNothing || len(filter.Actions) == 0
+		} else {
+			filter.ExcludedActions = excludedActions
+		}
+	}
+
+	actorTypes, err := remainingValues(filter.ActorTypes, audit.ActorTypes(), exclude.ActorTypes, "actor type")
+	if err != nil {
+		return err
+	}
+	filter.ActorTypes = actorTypes
+
+	results, err := remainingValues(filter.OutcomeResults, audit.OutcomeResults(), exclude.OutcomeResults, "outcome result")
+	if err != nil {
+		return err
+	}
+	filter.OutcomeResults = results
+
+	filter.matchesNothing = filter.matchesNothing ||
+		(len(exclude.ActorTypes) > 0 && len(filter.ActorTypes) == 0) ||
+		(len(exclude.OutcomeResults) > 0 && len(filter.OutcomeResults) == 0)
+
+	return nil
+}
+
+// remainingValues returns the included values of a closed set without the excluded ones, where no included values
+// means the whole set.
+func remainingValues[T interface {
+	~string
+	IsValid() bool
+}](included []string, all []T, excluded []T, name string) ([]string, error) {
+	if len(excluded) == 0 {
+		return included, nil
+	}
+	for _, value := range excluded {
+		if !value.IsValid() {
+			return nil, errors.New("unknown %s %q", name, value, errors.WithErrorCode(errors.EInvalid))
+		}
+	}
+	if len(included) == 0 {
+		for _, value := range all {
+			included = append(included, string(value))
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(included), func(value string) bool {
+		return slices.Contains(excluded, T(value))
+	}), nil
 }
 
 // parseIPRange returns an IP address or CIDR range in the canonical form events store their client IPs in: an

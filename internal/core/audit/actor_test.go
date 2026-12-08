@@ -56,7 +56,7 @@ func TestResolveActor(t *testing.T) {
 		{
 			name:   "the system has no record and no TRN",
 			caller: &auth.SystemCaller{},
-			want:   Actor{Type: ActorTypeSystem, Auth: ActorAuth{Method: AuthMethodInternal}},
+			want:   Actor{Type: ActorTypeSystem},
 		},
 	}
 

@@ -1,4 +1,4 @@
-import { Box, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { Box, ToggleButton, ToggleButtonGroup, Typography, alpha } from '@mui/material';
 import graphql from 'babel-plugin-relay/macro';
 import moment from 'moment';
 import { useMemo, useState } from 'react';
@@ -140,7 +140,7 @@ function AuditEventList({ fragmentRef, loadNext, hasNext }: Props) {
                                 return (
                                     // The table's border closes the last day unless more are loading below it.
                                     <Box component="section" key={day.key} sx={hasNext ? undefined : { '&:last-of-type > ul': { borderBottom: 0 } }}>
-                                        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.25, px: 2, py: 1.5, bgcolor: 'action.hover', borderBottom: 1, borderColor: 'divider' }}>
+                                        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.25, px: 2, py: 1.5, bgcolor: theme => alpha(theme.palette.common.black, 0.3), borderBottom: 1, borderColor: 'divider' }}>
                                             <Typography component="h2" variant="body2" sx={{ fontWeight: 600 }}>{day.label}</Typography>
                                             <Typography variant="body2" color="textSecondary">
                                                 {day.date} · {count}{partial ? '+' : ''} {count === 1 && !partial ? 'event' : 'events'}

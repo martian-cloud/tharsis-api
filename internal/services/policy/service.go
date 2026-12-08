@@ -9,7 +9,7 @@ import (
 	"github.com/aws/smithy-go/ptr"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	corepolicy "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/policy"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
@@ -254,8 +254,11 @@ func (s *service) GetPoliciesByIDs(ctx context.Context, ids []string) ([]models.
 		return nil, errors.Wrap(err, "failed to get policies", errors.WithSpan(span))
 	}
 
-	// Deduplicated because a batch usually holds several policies from the same group, and each distinct
-	// path costs a namespace membership query.
+	// Policies the caller can't view are left out rather than failing the whole request, so one inaccessible ID
+	// in a batch doesn't hide the rest. The caller can usually view every group, so one check covering all of
+	// them is tried first, and each group is checked on its own only if that fails. Paths are deduplicated because
+	// a batch usually holds several policies from the same group, and each distinct path costs a namespace
+	// membership query.
 	seen := make(map[string]struct{}, len(result.Policies))
 	groupPaths := make([]string, 0, len(result.Policies))
 	for i := range result.Policies {
@@ -267,16 +270,35 @@ func (s *service) GetPoliciesByIDs(ctx context.Context, ids []string) ([]models.
 		groupPaths = append(groupPaths, groupPath)
 	}
 
-	if len(groupPaths) > 0 {
-		if err = caller.RequireAccessToInheritableResource(ctx, types.PolicyModelType,
-			auth.WithNamespacePaths(groupPaths)); err != nil {
-			return nil, err
-		}
+	if len(groupPaths) == 0 {
+		return []models.Policy{}, nil
 	}
 
-	policies := make([]models.Policy, len(result.Policies))
-	for i, p := range result.Policies {
-		policies[i] = *p
+	allowedPaths := map[string]bool{}
+	err = caller.RequireAccessToInheritableResource(ctx, types.PolicyModelType, auth.WithNamespacePaths(groupPaths))
+	if err == nil {
+		for _, groupPath := range groupPaths {
+			allowedPaths[groupPath] = true
+		}
+	} else if code := errors.ErrorCode(err); code != errors.EForbidden && code != errors.ENotFound {
+		return nil, err
+	}
+
+	policies := []models.Policy{}
+	for _, p := range result.Policies {
+		groupPath := p.GetGroupPath()
+		allowed, checked := allowedPaths[groupPath]
+		if !checked {
+			err = caller.RequireAccessToInheritableResource(ctx, types.PolicyModelType, auth.WithNamespacePaths([]string{groupPath}))
+			if code := errors.ErrorCode(err); err != nil && code != errors.EForbidden && code != errors.ENotFound {
+				return nil, err
+			}
+			allowed = err == nil
+			allowedPaths[groupPath] = allowed
+		}
+		if allowed {
+			policies = append(policies, *p)
+		}
 	}
 
 	return policies, nil
@@ -446,25 +468,13 @@ func (s *service) CreatePolicy(ctx context.Context, input *CreatePolicyInput) (*
 		return nil, errors.Wrap(lErr, "failed to check limit for policies per namespace", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient, &activity.CreateActivityEventInput{
-		NamespacePath: &ownerGroup.FullPath,
-		Action:        models.ActionCreate,
-		TargetType:    models.TargetPolicy,
-		TargetID:      created.Metadata.ID,
-	}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.PolicyCreate(created, ownerGroup.FullPath)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a policy.",
-		"name", input.Name,
-		"kind", input.Kind,
-		"ownerGroup", ownerGroup.FullPath,
-		"policyTRN", created.Metadata.TRN,
-	)
 
 	return created, nil
 }
@@ -529,6 +539,17 @@ func (s *service) UpdatePolicy(ctx context.Context, input *UpdatePolicyInput) (*
 		}
 	}
 	enforcementLevelChanged := suppliedEnforcementLevel != "" && suppliedEnforcementLevel != policy.EnforcementLevel()
+
+	// The kind data is updated in place below, so the audit event's changed fields compare against a copy.
+	previous := *policy
+	if policy.OPAData != nil {
+		opaData := *policy.OPAData
+		previous.OPAData = &opaData
+	}
+	if policy.ModuleAttestationData != nil {
+		moduleAttestationData := *policy.ModuleAttestationData
+		previous.ModuleAttestationData = &moduleAttestationData
+	}
 
 	// Apply only the fields the caller supplied. Description is a pointer whose nil already means
 	// "clear it" in this API, so it is assigned as-is; the remaining pointers distinguish "not
@@ -598,23 +619,13 @@ func (s *service) UpdatePolicy(ctx context.Context, input *UpdatePolicyInput) (*
 		return nil, errors.Wrap(err, "failed to update policy", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient, &activity.CreateActivityEventInput{
-		NamespacePath: &ownerGroup.FullPath,
-		Action:        models.ActionUpdate,
-		TargetType:    models.TargetPolicy,
-		TargetID:      updated.Metadata.ID,
-	}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.PolicyUpdate(&previous, updated, ownerGroup.FullPath)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Updated a policy.",
-		"policyID", input.ID,
-		"policyTRN", updated.Metadata.TRN,
-	)
 
 	return updated, nil
 }
@@ -655,29 +666,13 @@ func (s *service) DeletePolicy(ctx context.Context, policy *models.Policy) error
 		return errors.Wrap(err, "failed to delete policy", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient, &activity.CreateActivityEventInput{
-		NamespacePath: &ownerGroup.FullPath,
-		Action:        models.ActionDeleteChildResource,
-		TargetType:    models.TargetGroup,
-		TargetID:      policy.GroupID,
-		Payload: &models.ActivityEventDeleteChildResourcePayload{
-			Name: policy.Name,
-			ID:   policy.Metadata.ID,
-			Type: string(models.TargetPolicy),
-		},
-	}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.PolicyDelete(policy, ownerGroup.FullPath)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Deleted a policy.",
-		"policyID", policy.Metadata.ID,
-		"policyName", policy.Name,
-		"policyTRN", policy.Metadata.TRN,
-	)
 
 	return nil
 }

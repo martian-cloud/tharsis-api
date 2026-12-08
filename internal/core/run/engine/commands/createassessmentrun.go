@@ -23,10 +23,8 @@ type CreateAssessmentRunInput struct {
 	WorkspaceID             string
 	LatestAssessmentVersion *int
 
-	// SkipActivityEvent suppresses the run-creation activity event. The assessment
-	// scheduler sets it so its automatic, high-frequency assessments don't flood the
-	// activity feed; user-initiated assessments leave it false.
-	SkipActivityEvent bool
+	// Scheduled is set by the assessment scheduler; see CreateRunInput.Scheduled.
+	Scheduled bool
 }
 
 // CreateAssessmentRun creates a speculative assessment run from the workspace's
@@ -99,7 +97,7 @@ func (c *CreateAssessmentRun) Prepare(ctx context.Context) error {
 		Speculative:             ptr.Bool(true),
 		RefreshOnly:             true,
 		Refresh:                 true,
-		SkipActivityEvent:       c.in.SkipActivityEvent,
+		Scheduled:               c.in.Scheduled,
 		VariablesObjectStoreKey: variablesObjectKey,
 		// Taken from the same run the module version and variables above come from, so what the
 		// assessment may use and what it actually re-plans cannot disagree.

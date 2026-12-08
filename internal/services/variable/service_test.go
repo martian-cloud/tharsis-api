@@ -2,6 +2,7 @@ package variable
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -19,6 +22,29 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
+
+// The audit event's targets must be record IDs.
+const (
+	testVariableID = "0193a1b2-0000-7000-8000-000000000001"
+	testGroupID    = "0193a1b2-0000-7000-8000-000000000002"
+)
+
+// testUserCaller is the caller the mocked transactions carry, so the audit event and its activity event are
+// written as they would be for a user.
+func testUserCaller() *auth.UserCaller {
+	return auth.NewUserCaller(&models.User{
+		Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-0000000000aa"},
+		Username: "user1",
+		Email:    "user1@example.com",
+	}, nil, nil, nil, nil)
+}
+
+// requireAuditEvent asserts the recorder holds exactly one audit event, for action, and returns it.
+func requireAuditEvent(t *testing.T, rec *audittest.Recorder, action audit.Action) *audit.Event {
+	t.Helper()
+	require.Equal(t, []audit.Action{action}, rec.Actions())
+	return rec.Event(action)
+}
 
 func TestGetVariableByID(t *testing.T) {
 	sampleVariable := &models.Variable{
@@ -685,16 +711,15 @@ func TestGetVariablesByIDsWithoutViewPermission(t *testing.T) {
 	mockCaller := auth.NewMockCaller(t)
 	mockVariables := db.NewMockVariables(t)
 
-	mockCaller.On("RequirePermission", mock.Anything, models.ViewVariablePermission, mock.Anything).Return(forbidden)
+	// The caller can view one namespace's variables but not the other's, each checked once.
+	mockCaller.On("RequirePermission", mock.Anything, models.ViewVariablePermission, mock.Anything).Return(nil).Once()
+	mockCaller.On("RequirePermission", mock.Anything, models.ViewVariablePermission, mock.Anything).Return(forbidden).Once()
 
 	mockVariables.On("GetVariables", mock.Anything, mock.Anything).Return(&db.VariableResult{
 		Variables: []models.Variable{
-			{
-				Metadata:      models.ResourceMetadata{ID: "var-1"},
-				NamespacePath: "my-group/my-workspace",
-				Key:           "key1",
-				Value:         ptr.String("value1"),
-			},
+			{Metadata: models.ResourceMetadata{ID: "var-1"}, NamespacePath: "my-group/viewable", Key: "key1"},
+			{Metadata: models.ResourceMetadata{ID: "var-2"}, NamespacePath: "my-group/hidden", Key: "key2"},
+			{Metadata: models.ResourceMetadata{ID: "var-3"}, NamespacePath: "my-group/viewable", Key: "key3"},
 		},
 	}, nil)
 
@@ -702,8 +727,20 @@ func TestGetVariablesByIDsWithoutViewPermission(t *testing.T) {
 		dbClient: &db.Client{Variables: mockVariables},
 	}
 
-	_, err := service.GetVariablesByIDs(auth.WithCaller(t.Context(), mockCaller), []string{"var-1"})
-	assert.Equal(t, errors.EForbidden, errors.ErrorCode(err))
+	variables, err := service.GetVariablesByIDs(auth.WithCaller(t.Context(), mockCaller), []string{"var-1", "var-2", "var-3"})
+	require.NoError(t, err)
+	ids := []string{}
+	for _, variable := range variables {
+		ids = append(ids, variable.Metadata.ID)
+	}
+	assert.Equal(t, []string{"var-1", "var-3"}, ids, "the hidden namespace's variable is left out")
+
+	// Any other failure fails the request.
+	failingCaller := auth.NewMockCaller(t)
+	failingCaller.On("RequirePermission", mock.Anything, models.ViewVariablePermission, mock.Anything).
+		Return(errors.New("failed", errors.WithErrorCode(errors.EInternal)))
+	_, err = service.GetVariablesByIDs(auth.WithCaller(t.Context(), failingCaller), []string{"var-1"})
+	assert.Equal(t, errors.EInternal, errors.ErrorCode(err))
 }
 
 func TestSetVariables(t *testing.T) {
@@ -853,7 +890,7 @@ func TestSetVariables(t *testing.T) {
 
 			mockCaller.On("RequirePermission", mock.Anything, models.CreateVariablePermission, mock.Anything).Return(test.authError)
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil).Maybe()
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil).Maybe()
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 
 			if test.expectErrCode == "" {
@@ -895,7 +932,8 @@ func TestSetVariables(t *testing.T) {
 					mockVariables.On("DeleteVariable", mock.Anything, v).Return(nil)
 				}
 
-				mockGroups.On("GetGroupByTRN", mock.Anything, trn.TypeGroup.Build(test.input.NamespacePath)).Return(&models.Group{Metadata: models.ResourceMetadata{ID: "group-1"}}, nil)
+				mockGroups.On("GetGroupByTRN", mock.Anything, trn.TypeGroup.Build(test.input.NamespacePath)).
+					Return(&models.Group{Metadata: models.ResourceMetadata{ID: testGroupID}, Name: namespacePath, FullPath: namespacePath}, nil)
 
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 			}
@@ -905,6 +943,7 @@ func TestSetVariables(t *testing.T) {
 				Groups:       mockGroups,
 				Transactions: mockTransactions,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			testLogger, _ := logger.NewForTest()
 
@@ -913,19 +952,38 @@ func TestSetVariables(t *testing.T) {
 			err := service.SetVariables(auth.WithCaller(ctx, mockCaller), test.input)
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			event := requireAuditEvent(t, rec, audit.ActionVariableSet)
+			assert.Equal(t, []audit.Target{{Type: trn.TypeGroup, ID: testGroupID, Name: namespacePath}}, event.Targets)
+			var details audit.VariableSetDetails
+			require.NoError(t, json.Unmarshal(event.Details, &details))
+			assert.Equal(t, audit.VariableSetDetails{
+				Category:     string(test.input.Category),
+				CreatedCount: len(test.expectCreatedVariables),
+				UpdatedCount: len(test.expectUpdatedVariables),
+				DeletedCount: len(test.expectDeletedVariables),
+			}, details)
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionSetVariables, activityEvents[0].Action)
+			assert.Equal(t, models.TargetGroup, activityEvents[0].TargetType)
+			assert.Equal(t, testGroupID, activityEvents[0].TargetID)
+			assert.Equal(t, namespacePath, *activityEvents[0].NamespacePath)
 		})
 	}
 }
 
 func TestCreateVariable(t *testing.T) {
 	namespacePath := "namespace-path"
-	variableID := "variable-id"
+	variableID := testVariableID
 	variableCategory := models.TerraformVariableCategory
 	variableHcl := true
 	variableKey := "variable-key"
@@ -1071,7 +1129,7 @@ func TestCreateVariable(t *testing.T) {
 				}, nil).Once()
 			}
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &mockCaller), nil).Maybe()
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil).Maybe()
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 
 			if (test.expectCreatedVariable != nil) || test.exceedsLimit {
@@ -1107,6 +1165,7 @@ func TestCreateVariable(t *testing.T) {
 				Variables:      mockVariables,
 				ResourceLimits: mockResourceLimits,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			if test.expectErrCode == "" {
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
@@ -1119,6 +1178,7 @@ func TestCreateVariable(t *testing.T) {
 			variable, err := service.CreateVariable(auth.WithCaller(ctx, &mockCaller), test.input)
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -1127,12 +1187,22 @@ func TestCreateVariable(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectCreatedVariable, variable)
+
+			event := requireAuditEvent(t, rec, audit.ActionVariableCreate)
+			assert.Equal(t, []audit.Target{{Type: trn.TypeVariable, ID: variableID, Name: variableKey}}, event.Targets)
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionCreate, activityEvents[0].Action)
+			assert.Equal(t, models.TargetVariable, activityEvents[0].TargetType)
+			assert.Equal(t, variableID, activityEvents[0].TargetID)
+			assert.Equal(t, namespacePath, *activityEvents[0].NamespacePath)
 		})
 	}
 }
 
 func TestUpdateVariable(t *testing.T) {
-	variableID := "var1"
+	variableID := testVariableID
 	namespacePath := "namespace-path"
 	variableCategory := models.TerraformVariableCategory
 
@@ -1144,6 +1214,7 @@ func TestUpdateVariable(t *testing.T) {
 		name                  string
 		expectErrCode         errors.CodeType
 		input                 *UpdateVariableInput
+		expectChangedFields   []string
 	}{
 		{
 			name: "update namespace variable",
@@ -1152,6 +1223,7 @@ func TestUpdateVariable(t *testing.T) {
 				Key:   "key1-updated",
 				Value: "key1-val-updated",
 			},
+			expectChangedFields: []string{"key", "value"},
 			existingVariable: &models.Variable{
 				Metadata:      models.ResourceMetadata{ID: variableID},
 				NamespacePath: namespacePath,
@@ -1168,12 +1240,38 @@ func TestUpdateVariable(t *testing.T) {
 			},
 		},
 		{
+			name: "update hcl of namespace variable",
+			input: &UpdateVariableInput{
+				ID:    variableID,
+				Key:   "key1",
+				Value: "key1-val",
+				Hcl:   true,
+			},
+			existingVariable: &models.Variable{
+				Metadata:      models.ResourceMetadata{ID: variableID},
+				NamespacePath: namespacePath,
+				Category:      variableCategory,
+				Key:           "key1",
+				Value:         ptr.String("key1-val"),
+			},
+			expectUpdatedVariable: &models.Variable{
+				Metadata:      models.ResourceMetadata{ID: variableID},
+				NamespacePath: namespacePath,
+				Category:      variableCategory,
+				Key:           "key1",
+				Value:         ptr.String("key1-val"),
+				Hcl:           true,
+			},
+			expectChangedFields: []string{"hcl"},
+		},
+		{
 			name: "update sensitive namespace variable",
 			input: &UpdateVariableInput{
 				ID:    variableID,
 				Key:   "key1-updated",
 				Value: "key1-val-updated",
 			},
+			expectChangedFields: []string{"key", "value"},
 			existingVariable: &models.Variable{
 				Metadata:      models.ResourceMetadata{ID: variableID},
 				NamespacePath: namespacePath,
@@ -1263,7 +1361,7 @@ func TestUpdateVariable(t *testing.T) {
 				}, nil).Maybe()
 			}
 
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil).Maybe()
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil).Maybe()
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 
 			if test.expectErrCode == "" {
@@ -1281,6 +1379,7 @@ func TestUpdateVariable(t *testing.T) {
 				Transactions: mockTransactions,
 				Variables:    mockVariables,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			if test.expectErrCode == "" {
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
@@ -1293,6 +1392,7 @@ func TestUpdateVariable(t *testing.T) {
 			variable, err := service.UpdateVariable(auth.WithCaller(ctx, mockCaller), test.input)
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -1301,12 +1401,26 @@ func TestUpdateVariable(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectUpdatedVariable, variable)
+
+			event := requireAuditEvent(t, rec, audit.ActionVariableUpdate)
+			var details audit.VariableUpdateDetails
+			require.NoError(t, json.Unmarshal(event.Details, &details))
+			assert.Equal(t, audit.VariableUpdateDetails{
+				ChangedFields: test.expectChangedFields,
+				Sensitive:     test.existingVariable.Sensitive,
+			}, details)
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionUpdate, activityEvents[0].Action)
+			assert.Equal(t, models.TargetVariable, activityEvents[0].TargetType)
+			assert.Equal(t, variableID, activityEvents[0].TargetID)
 		})
 	}
 }
 
 func TestDeleteVariable(t *testing.T) {
-	variableID := "var1"
+	variableID := testVariableID
 	namespacePath := "namespace-path"
 	variableCategory := models.TerraformVariableCategory
 
@@ -1365,12 +1479,13 @@ func TestDeleteVariable(t *testing.T) {
 			mockSecretManager := secret.NewMockManager(t)
 
 			mockVariables.On("GetVariableByID", mock.Anything, variableID).Return(test.existingVariable, nil)
-			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, mockCaller), nil).Maybe()
+			mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, testUserCaller()), nil).Maybe()
 			mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 
 			if test.expectErrCode == "" {
 				mockVariables.On("DeleteVariable", mock.Anything, test.existingVariable).Return(nil)
-				mockGroups.On("GetGroupByTRN", mock.Anything, trn.TypeGroup.Build(test.existingVariable.NamespacePath)).Return(&models.Group{Metadata: models.ResourceMetadata{ID: "group-1"}}, nil)
+				mockGroups.On("GetGroupByTRN", mock.Anything, trn.TypeGroup.Build(test.existingVariable.NamespacePath)).
+					Return(&models.Group{Metadata: models.ResourceMetadata{ID: testGroupID}, FullPath: namespacePath}, nil)
 			}
 
 			dbClient := db.Client{
@@ -1378,6 +1493,7 @@ func TestDeleteVariable(t *testing.T) {
 				Variables:    mockVariables,
 				Groups:       mockGroups,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			if test.expectErrCode == "" {
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
@@ -1390,12 +1506,24 @@ func TestDeleteVariable(t *testing.T) {
 			err := service.DeleteVariable(auth.WithCaller(ctx, mockCaller), test.input)
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			event := requireAuditEvent(t, rec, audit.ActionVariableDelete)
+			assert.Equal(t, []audit.Target{{Type: trn.TypeVariable, ID: variableID, Name: "key1"}}, event.Targets)
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionDeleteChildResource, activityEvents[0].Action)
+			assert.Equal(t, models.TargetGroup, activityEvents[0].TargetType)
+			assert.Equal(t, testGroupID, activityEvents[0].TargetID)
+			assert.Equal(t, namespacePath, *activityEvents[0].NamespacePath)
+			assert.JSONEq(t, `{"name":"key1","id":"`+variableID+`","type":"VARIABLE"}`, string(activityEvents[0].Payload))
 		})
 	}
 }

@@ -24,6 +24,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
@@ -63,6 +65,13 @@ func newServiceAccountMocks(t *testing.T) *serviceAccountMocks {
 		configFetcher:        auth.NewMockOpenIDConfigFetcher(t),
 		tokenVerifier:        auth.NewMockOIDCTokenVerifier(t),
 	}
+}
+
+// serviceAccountTestUserContext returns a context whose caller is a user, which the audit log records and which
+// gets activity events.
+func serviceAccountTestUserContext(t *testing.T) context.Context {
+	user := &models.User{Metadata: models.ResourceMetadata{ID: "0193a1b2-0000-7000-8000-000000000401"}}
+	return auth.WithCaller(t.Context(), auth.NewUserCaller(user, nil, nil, nil, nil))
 }
 
 func (m *serviceAccountMocks) dbClient() *db.Client {
@@ -199,7 +208,7 @@ func TestGetServiceAccountByTRN(t *testing.T) {
 
 func TestDeleteServiceAccount(t *testing.T) {
 	serviceAccountID := "12345678-1234-1234-1234-123456789012"
-	groupID := "group-123"
+	groupID := "0193a1b2-0000-7000-8000-000000000201"
 	resourcePath := "group-name/test-sa"
 
 	existingSA := &models.ServiceAccount{
@@ -218,7 +227,7 @@ func TestDeleteServiceAccount(t *testing.T) {
 			setupMocks: func(m *serviceAccountMocks) {
 				m.serviceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(existingSA, nil)
 				m.caller.On("RequirePermission", mock.Anything, models.DeleteServiceAccountPermission, mock.Anything).Return(nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(t.Context(), m.caller), nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(serviceAccountTestUserContext(t), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 				m.serviceAccounts.On("DeleteServiceAccount", mock.Anything, existingSA).Return(nil)
@@ -246,10 +255,13 @@ func TestDeleteServiceAccount(t *testing.T) {
 			m := newServiceAccountMocks(t)
 			test.setupMocks(m)
 
+			dbClient := m.dbClient()
+			rec := audittest.Stub(t, dbClient)
+
 			testLogger, _ := logger.NewForTest()
 			service := &service{
 				logger:                  testLogger,
-				dbClient:                m.dbClient(),
+				dbClient:                dbClient,
 				secretMaxExpirationDays: 90,
 			}
 
@@ -257,10 +269,20 @@ func TestDeleteServiceAccount(t *testing.T) {
 
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, terrs.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
+			assert.Equal(t, []audit.Action{audit.ActionServiceAccountDelete}, rec.Actions())
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionDeleteChildResource, activityEvents[0].Action)
+			assert.Equal(t, models.TargetGroup, activityEvents[0].TargetType)
+			assert.Equal(t, groupID, activityEvents[0].TargetID)
+			assert.Equal(t, "group-name", *activityEvents[0].NamespacePath)
+			assert.JSONEq(t, `{"name":"test-sa","id":"`+serviceAccountID+`","type":"SERVICE_ACCOUNT"}`, string(activityEvents[0].Payload))
 		})
 	}
 }
@@ -429,7 +451,7 @@ func TestCreateServiceAccount(t *testing.T) {
 
 	createdSA := &models.ServiceAccount{
 		Metadata: models.ResourceMetadata{
-			ID:  groupID,
+			ID:  "0193a1b2-0000-7000-8000-000000000501",
 			TRN: trn.TypeServiceAccount.Build(resourcePath),
 		},
 		Name:              serviceAccountName,
@@ -445,6 +467,7 @@ func TestCreateServiceAccount(t *testing.T) {
 		setupMocks                     func(*serviceAccountMocks)
 		expectErrCode                  terrs.CodeType
 		expectClientCredentialsEnabled bool
+		expectDetails                  string
 	}{
 		{
 			name: "create service account",
@@ -457,7 +480,7 @@ func TestCreateServiceAccount(t *testing.T) {
 			setupMocks: func(m *serviceAccountMocks) {
 				m.caller.On("RequirePermission", mock.Anything, models.CreateServiceAccountPermission, mock.Anything).Return(nil)
 				m.caller.On("GetActor").Return(mockCallerActor().WithSubject("mockSubject"))
-				m.transactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(t.Context(), m.caller), nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(serviceAccountTestUserContext(t), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 				m.serviceAccounts.On("CreateServiceAccount", mock.Anything, mock.Anything).Return(createdSA, nil)
@@ -466,6 +489,7 @@ func TestCreateServiceAccount(t *testing.T) {
 				}, nil)
 				m.limitChecker.On("CheckLimit", mock.Anything, mock.Anything, mock.MatchedBy(func(c pagination.CountFunc) bool { v, _ := c(context.Background()); return v == 5 })).Return(nil)
 			},
+			expectDetails: `{"oidc_trust_policy_issuers":["http://some/identity/issuer"]}`,
 		},
 		{
 			name: "create service account with client credentials",
@@ -479,7 +503,7 @@ func TestCreateServiceAccount(t *testing.T) {
 			setupMocks: func(m *serviceAccountMocks) {
 				m.caller.On("RequirePermission", mock.Anything, models.CreateServiceAccountPermission, mock.Anything).Return(nil)
 				m.caller.On("GetActor").Return(mockCallerActor().WithSubject("mockSubject"))
-				m.transactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(t.Context(), m.caller), nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(serviceAccountTestUserContext(t), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 				m.serviceAccounts.On("CreateServiceAccount", mock.Anything, mock.Anything).Return(&models.ServiceAccount{
@@ -497,6 +521,7 @@ func TestCreateServiceAccount(t *testing.T) {
 				m.limitChecker.On("CheckLimit", mock.Anything, mock.Anything, mock.MatchedBy(func(c pagination.CountFunc) bool { v, _ := c(context.Background()); return v == 5 })).Return(nil)
 			},
 			expectClientCredentialsEnabled: true,
+			expectDetails:                  `{"client_credentials_enabled":true}`,
 		},
 		{
 			name: "subject does not have permission",
@@ -539,10 +564,13 @@ func TestCreateServiceAccount(t *testing.T) {
 			m := newServiceAccountMocks(t)
 			test.setupMocks(m)
 
+			dbClient := m.dbClient()
+			rec := audittest.Stub(t, dbClient)
+
 			testLogger, _ := logger.NewForTest()
 			service := &service{
 				logger:                  testLogger,
-				dbClient:                m.dbClient(),
+				dbClient:                dbClient,
 				limitChecker:            m.limitChecker,
 				secretMaxExpirationDays: 90,
 			}
@@ -551,6 +579,7 @@ func TestCreateServiceAccount(t *testing.T) {
 
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, terrs.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -563,6 +592,23 @@ func TestCreateServiceAccount(t *testing.T) {
 				assert.True(t, response.ServiceAccount.ClientCredentialsEnabled())
 				assert.NotNil(t, response.ClientSecret)
 			}
+
+			event := rec.Event(audit.ActionServiceAccountCreate)
+			require.NotNil(t, event)
+			assert.JSONEq(t, test.expectDetails, string(event.Details))
+			assert.Equal(t, []audit.Target{{
+				Type:      trn.TypeServiceAccount,
+				ID:        response.ServiceAccount.Metadata.ID,
+				Name:      serviceAccountName,
+				GroupPath: groupName,
+			}}, event.Targets)
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionCreate, activityEvents[0].Action)
+			assert.Equal(t, models.TargetServiceAccount, activityEvents[0].TargetType)
+			assert.Equal(t, response.ServiceAccount.Metadata.ID, activityEvents[0].TargetID)
+			assert.Equal(t, groupName, *activityEvents[0].NamespacePath)
 		})
 	}
 }
@@ -589,8 +635,15 @@ func TestUpdateServiceAccount(t *testing.T) {
 		},
 	}
 
+	// The service updates the model it reads in place, so every read returns a fresh copy.
+	readExistingSA := func() *models.ServiceAccount {
+		sa := *existingSA
+		return &sa
+	}
+
 	type testCase struct {
 		name                           string
+		expectChangedFields            []string
 		input                          *UpdateServiceAccountInput
 		setupMocks                     func(*serviceAccountMocks)
 		expectErrCode                  terrs.CodeType
@@ -599,13 +652,14 @@ func TestUpdateServiceAccount(t *testing.T) {
 
 	tests := []testCase{
 		{
-			name: "update description with no memberships",
+			name:                "update description with no memberships",
+			expectChangedFields: []string{"description"},
 			input: &UpdateServiceAccountInput{
 				ID:          serviceAccountID,
 				Description: &updatedDescription,
 			},
 			setupMocks: func(m *serviceAccountMocks) {
-				m.serviceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(existingSA, nil)
+				m.serviceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(readExistingSA(), nil)
 				m.caller.On("RequirePermission", mock.Anything, models.UpdateServiceAccountPermission, mock.Anything).Return(nil)
 				m.caller.On("IsAdminModeActivated", mock.Anything).Return(false)
 				m.namespaceMemberships.On("GetNamespaceMemberships", mock.Anything, &db.GetNamespaceMembershipsInput{
@@ -619,19 +673,20 @@ func TestUpdateServiceAccount(t *testing.T) {
 				updated := *existingSA
 				updated.Description = updatedDescription
 				m.serviceAccounts.On("UpdateServiceAccount", mock.Anything, &updated).Return(&updated, nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(t.Context(), m.caller), nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(serviceAccountTestUserContext(t), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 			},
 		},
 		{
-			name: "update with memberships when caller is owner",
+			name:                "update with memberships when caller is owner",
+			expectChangedFields: []string{"description"},
 			input: &UpdateServiceAccountInput{
 				ID:          serviceAccountID,
 				Description: &updatedDescription,
 			},
 			setupMocks: func(m *serviceAccountMocks) {
-				m.serviceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(existingSA, nil)
+				m.serviceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(readExistingSA(), nil)
 				m.caller.On("RequirePermission", mock.Anything, models.UpdateServiceAccountPermission, mock.Anything).Return(nil)
 				m.caller.On("IsAdminModeActivated", mock.Anything).Return(false)
 				m.namespaceMemberships.On("GetNamespaceMemberships", mock.Anything, &db.GetNamespaceMembershipsInput{
@@ -649,26 +704,27 @@ func TestUpdateServiceAccount(t *testing.T) {
 				updated := *existingSA
 				updated.Description = updatedDescription
 				m.serviceAccounts.On("UpdateServiceAccount", mock.Anything, &updated).Return(&updated, nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(t.Context(), m.caller), nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(serviceAccountTestUserContext(t), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 			},
 		},
 		{
-			name: "admin bypasses ownership check on service account with memberships",
+			name:                "admin bypasses ownership check on service account with memberships",
+			expectChangedFields: []string{"description"},
 			input: &UpdateServiceAccountInput{
 				ID:          serviceAccountID,
 				Description: &updatedDescription,
 			},
 			setupMocks: func(m *serviceAccountMocks) {
-				m.serviceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(existingSA, nil)
+				m.serviceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(readExistingSA(), nil)
 				m.caller.On("RequirePermission", mock.Anything, models.UpdateServiceAccountPermission, mock.Anything).Return(nil)
 				m.caller.On("IsAdminModeActivated", mock.Anything).Return(true)
 
 				updated := *existingSA
 				updated.Description = updatedDescription
 				m.serviceAccounts.On("UpdateServiceAccount", mock.Anything, &updated).Return(&updated, nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(t.Context(), m.caller), nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(serviceAccountTestUserContext(t), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 			},
@@ -680,7 +736,7 @@ func TestUpdateServiceAccount(t *testing.T) {
 				Description: &updatedDescription,
 			},
 			setupMocks: func(m *serviceAccountMocks) {
-				m.serviceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(existingSA, nil)
+				m.serviceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(readExistingSA(), nil)
 				m.caller.On("RequirePermission", mock.Anything, models.UpdateServiceAccountPermission, mock.Anything).Return(nil)
 				m.caller.On("IsAdminModeActivated", mock.Anything).Return(false)
 				m.namespaceMemberships.On("GetNamespaceMemberships", mock.Anything, &db.GetNamespaceMembershipsInput{
@@ -699,14 +755,15 @@ func TestUpdateServiceAccount(t *testing.T) {
 			expectErrCode: terrs.EForbidden,
 		},
 		{
-			name: "enable client credentials",
+			name:                "enable client credentials",
+			expectChangedFields: []string{"client_credentials_enabled"},
 			input: &UpdateServiceAccountInput{
 				ID:                      serviceAccountID,
 				EnableClientCredentials: ptr.Bool(true),
 				ClientSecretExpiresAt:   &clientSecretExpiry,
 			},
 			setupMocks: func(m *serviceAccountMocks) {
-				m.serviceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(existingSA, nil)
+				m.serviceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(readExistingSA(), nil)
 				m.caller.On("RequirePermission", mock.Anything, models.UpdateServiceAccountPermission, mock.Anything).Return(nil)
 				m.caller.On("IsAdminModeActivated", mock.Anything).Return(false)
 				m.namespaceMemberships.On("GetNamespaceMemberships", mock.Anything, &db.GetNamespaceMembershipsInput{
@@ -727,7 +784,7 @@ func TestUpdateServiceAccount(t *testing.T) {
 					ClientSecretHash:      ptr.String("hash"),
 					ClientSecretExpiresAt: &clientSecretExpiry,
 				}, nil)
-				m.transactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(t.Context(), m.caller), nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(serviceAccountTestUserContext(t), nil)
 				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
 				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 			},
@@ -740,7 +797,7 @@ func TestUpdateServiceAccount(t *testing.T) {
 				Description: &updatedDescription,
 			},
 			setupMocks: func(m *serviceAccountMocks) {
-				m.serviceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(existingSA, nil)
+				m.serviceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(readExistingSA(), nil)
 				m.caller.On("RequirePermission", mock.Anything, models.UpdateServiceAccountPermission, mock.Anything).
 					Return(terrs.New("forbidden", terrs.WithErrorCode(terrs.EForbidden)))
 			},
@@ -764,10 +821,13 @@ func TestUpdateServiceAccount(t *testing.T) {
 			m := newServiceAccountMocks(t)
 			test.setupMocks(m)
 
+			dbClient := m.dbClient()
+			rec := audittest.Stub(t, dbClient)
+
 			testLogger, _ := logger.NewForTest()
 			service := &service{
 				logger:                  testLogger,
-				dbClient:                m.dbClient(),
+				dbClient:                dbClient,
 				secretMaxExpirationDays: 90,
 			}
 
@@ -775,6 +835,7 @@ func TestUpdateServiceAccount(t *testing.T) {
 
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, terrs.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -785,6 +846,20 @@ func TestUpdateServiceAccount(t *testing.T) {
 				assert.True(t, response.ServiceAccount.ClientCredentialsEnabled())
 				assert.NotNil(t, response.ClientSecret)
 			}
+
+			event := rec.Event(audit.ActionServiceAccountUpdate)
+			require.NotNil(t, event)
+			var details audit.ServiceAccountUpdateDetails
+			require.NoError(t, json.Unmarshal(event.Details, &details))
+			assert.Equal(t, test.expectChangedFields, details.ChangedFields)
+			assert.Equal(t, []string{"https://issuer.example.com"}, details.OIDCTrustPolicyIssuers)
+
+			activityEvents := rec.ActivityEvents()
+			require.Len(t, activityEvents, 1)
+			assert.Equal(t, models.ActionUpdate, activityEvents[0].Action)
+			assert.Equal(t, models.TargetServiceAccount, activityEvents[0].TargetType)
+			assert.Equal(t, serviceAccountID, activityEvents[0].TargetID)
+			assert.Equal(t, groupPath, *activityEvents[0].NamespacePath)
 		})
 	}
 }
@@ -1399,6 +1474,9 @@ func TestResetClientCredentials(t *testing.T) {
 					PageInfo: &pagination.PageInfo{TotalCount: pagination.StaticCount(0)},
 				}, nil)
 				m.serviceAccounts.On("UpdateServiceAccount", mock.Anything, mock.Anything).Return(saWithClientCreds, nil)
+				m.transactions.On("BeginTx", mock.Anything).Return(serviceAccountTestUserContext(t), nil)
+				m.transactions.On("RollbackTx", mock.Anything).Return(nil)
+				m.transactions.On("CommitTx", mock.Anything).Return(nil)
 			},
 		},
 		{
@@ -1473,10 +1551,13 @@ func TestResetClientCredentials(t *testing.T) {
 			m := newServiceAccountMocks(t)
 			test.setupMocks(m)
 
+			dbClient := m.dbClient()
+			rec := audittest.Stub(t, dbClient)
+
 			testLogger, _ := logger.NewForTest()
 			service := &service{
 				logger:                  testLogger,
-				dbClient:                m.dbClient(),
+				dbClient:                dbClient,
 				secretMaxExpirationDays: 90,
 			}
 
@@ -1484,12 +1565,21 @@ func TestResetClientCredentials(t *testing.T) {
 
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, terrs.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			require.NoError(t, err)
 			assert.NotNil(t, response.ServiceAccount)
 			assert.NotNil(t, response.ClientSecret)
+
+			event := rec.Event(audit.ActionServiceAccountClientCredentialsReset)
+			require.NotNil(t, event)
+			var details audit.ExpiryDetails
+			require.NoError(t, json.Unmarshal(event.Details, &details))
+			assert.NotEmpty(t, details.ExpiresAt)
+			// The reset has no activity event.
+			assert.Empty(t, rec.ActivityEvents())
 		})
 	}
 }

@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/commands"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
@@ -33,24 +35,30 @@ func jobWithStatus(j *models.Job, status models.JobStatus) *models.Job {
 }
 
 func TestClaimJob(t *testing.T) {
-	jobID := "job-1"
-	runnerID := "runner-1"
+	// The job, its run and the runner are the audit event's targets, so their IDs must be record IDs.
+	jobID := "0193a1b2-0000-7000-8000-000000000001"
+	runID := "0193a1b2-0000-7000-8000-000000000002"
+	runnerID := "0193a1b2-0000-7000-8000-000000000003"
 	workspaceID := "workspace-1"
 	groupID := "group-1"
 	token := "job-token"
 
 	sampleQueuedJob := *jobWithStatus(&models.Job{
 		Metadata: models.ResourceMetadata{
-			ID: jobID,
+			ID:  jobID,
+			TRN: trn.TypeJob.Build("group-1/workspace-1", jobID),
 		},
 		WorkspaceID: workspaceID,
+		RunID:       runID,
+		Type:        models.JobPlanType,
 	}, models.JobQueued)
 
 	type testCase struct {
-		existingRunner  *models.Runner
-		name            string
-		authError       error
-		expectErrorCode errors.CodeType
+		existingRunner    *models.Runner
+		name              string
+		authError         error
+		expectErrorCode   errors.CodeType
+		expectRunnerGroup string
 	}
 
 	testCases := []testCase{
@@ -76,6 +84,7 @@ func TestClaimJob(t *testing.T) {
 				Name:    "group-runner",
 				GroupID: &groupID,
 			},
+			expectRunnerGroup: "group-1",
 		},
 		{
 			name:            "runner not found",
@@ -131,7 +140,8 @@ func TestClaimJob(t *testing.T) {
 						FullPath: "group-1/workspace-1",
 					}, nil).Maybe()
 
-				mockTransactions.On("BeginTx", mock.Anything).Return(ctx, nil).Maybe()
+				// A mock caller can't be recorded, so the claim's transaction carries a system caller.
+				mockTransactions.On("BeginTx", mock.Anything).Return(auth.WithCaller(ctx, &auth.SystemCaller{}), nil).Maybe()
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil).Maybe()
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil).Maybe()
 
@@ -146,6 +156,7 @@ func TestClaimJob(t *testing.T) {
 				Workspaces:   mockWorkspaces,
 				Transactions: mockTransactions,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := &service{
@@ -159,6 +170,7 @@ func TestClaimJob(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -167,6 +179,16 @@ func TestClaimJob(t *testing.T) {
 			}
 
 			assert.Equal(t, &ClaimJobResponse{Job: &sampleQueuedJob, Token: token}, actualResponse)
+
+			require.Equal(t, []audit.Action{audit.ActionJobClaim}, rec.Actions())
+			event := rec.Event(audit.ActionJobClaim)
+			assert.Equal(t, []audit.Target{
+				{Type: trn.TypeJob, ID: jobID},
+				{Type: trn.TypeRun, ID: runID},
+				{Type: trn.TypeRunner, ID: runnerID, Name: test.existingRunner.Name, GroupPath: test.expectRunnerGroup},
+			}, event.Targets)
+			assert.JSONEq(t, `{"job_type":"plan"}`, string(event.Details))
+			assert.Equal(t, "group-1/workspace-1", event.NamespacePathSnapshot)
 		})
 	}
 }

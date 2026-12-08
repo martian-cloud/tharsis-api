@@ -599,6 +599,9 @@ func (s *service) RecoverAuditLog(ctx context.Context, input *RecoverAuditLogInp
 		return nil, err
 	}
 
+	// Appended straight into the log rather than by the worker, so it is counted here.
+	audit.RecordAppendedEvents([]models.AuditEvent{*event})
+
 	s.logger.WithContextFields(ctx).Infow("Recovered audit log after a database restore.",
 		"logId", log.Metadata.ID, "lostStart", lostStart, "lostEnd", lostEnd)
 

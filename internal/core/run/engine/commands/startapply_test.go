@@ -8,12 +8,16 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/store"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/rules"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 func TestStartApply_Prepare(t *testing.T) {
@@ -126,7 +130,8 @@ func TestStartApply_Prepare(t *testing.T) {
 }
 
 func TestStartApply_Execute(t *testing.T) {
-	ctx := context.Background()
+	// The audit write resolves the actor from the context's caller.
+	ctx := auth.WithCaller(context.Background(), auth.NewServiceAccountCaller(auditTestServiceAccountID, "sa/path", nil, nil, nil))
 
 	tests := []struct {
 		name      string
@@ -137,7 +142,7 @@ func TestStartApply_Execute(t *testing.T) {
 		{
 			name: "no apply node yields conflict",
 			run: &models.Run{
-				Metadata: models.ResourceMetadata{ID: "run-1"},
+				Metadata: models.ResourceMetadata{ID: auditTestRunID},
 				Status:   models.RunPlanned,
 				Apply:    nil,
 			},
@@ -146,7 +151,7 @@ func TestStartApply_Execute(t *testing.T) {
 		{
 			name: "apply not in created state yields conflict",
 			run: &models.Run{
-				Metadata: models.ResourceMetadata{ID: "run-1"},
+				Metadata: models.ResourceMetadata{ID: auditTestRunID},
 				Status:   models.RunPlanned,
 				Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyPending},
 			},
@@ -155,7 +160,7 @@ func TestStartApply_Execute(t *testing.T) {
 		{
 			name: "run not in planned state yields conflict",
 			run: &models.Run{
-				Metadata: models.ResourceMetadata{ID: "run-1"},
+				Metadata: models.ResourceMetadata{ID: auditTestRunID},
 				Status:   models.RunPlanning,
 				Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
 			},
@@ -164,10 +169,11 @@ func TestStartApply_Execute(t *testing.T) {
 		{
 			name: "planned run with created apply transitions apply to pending",
 			run: &models.Run{
-				Metadata: models.ResourceMetadata{ID: "run-1"},
+				Metadata: models.ResourceMetadata{ID: auditTestRunID, TRN: trn.TypeRun.Build("groupA", "ws", auditTestRunID)},
 				Status:   models.RunPlanned,
-				Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
-				Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
+				Plan: models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true,
+					Summary: models.PlanSummary{ResourceAdditions: 2, ResourceDestructions: 1}},
+				Apply: &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
 			},
 			wantApply: models.ApplyPending,
 		},
@@ -178,9 +184,13 @@ func TestStartApply_Execute(t *testing.T) {
 			runStore := store.NewRunStore(&db.Client{})
 			runStore.AddRun(tt.run)
 
+			dbClient := &db.Client{}
+			rec := audittest.Stub(t, dbClient)
+
 			cmd := &StartApply{
+				dbClient: dbClient,
 				in: &StartApplyInput{
-					RunID:       "run-1",
+					RunID:       auditTestRunID,
 					TriggeredBy: models.Actor{Subject: "user@example.com"},
 					Comment:     "go",
 				},
@@ -193,6 +203,7 @@ func TestStartApply_Execute(t *testing.T) {
 				require.Error(t, err)
 				assert.Equal(t, tt.wantCode, errors.ErrorCode(err))
 				assert.Nil(t, cmd.Updated)
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -202,6 +213,14 @@ func TestStartApply_Execute(t *testing.T) {
 			assert.Equal(t, &models.Actor{Subject: "user@example.com"}, cmd.Updated.Apply.TriggeredBy)
 			assert.Equal(t, "go", cmd.Updated.Apply.Comment)
 			assert.Equal(t, []string{"mi-1"}, cmd.Updated.Apply.ManagedIdentityIDs)
+
+			require.Equal(t, []audit.Action{audit.ActionRunApply}, rec.Actions())
+			event := rec.Event(audit.ActionRunApply)
+			assert.Equal(t, []audit.Target{{Type: trn.TypeRun, ID: auditTestRunID}}, event.Targets)
+			assert.Equal(t, "groupA/ws", event.NamespacePathSnapshot)
+			// The event records what the approval allowed: the identities and the plan it applies.
+			assert.JSONEq(t, `{"managed_identity_ids":["mi-1"],"resource_additions":2,"resource_changes":0,`+
+				`"resource_destructions":1,"resource_imports":0}`, string(event.Details))
 		})
 	}
 }

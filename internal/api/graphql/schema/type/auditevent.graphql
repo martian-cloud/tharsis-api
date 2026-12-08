@@ -22,8 +22,8 @@ type AuditEvent implements Node {
   action: String!
   "The acting principal, resolved by its opaque ID. Its type is the actor type the event recorded."
   actor: Actor!
-  "How the actor authenticated."
-  authMethod: AuditEventAuthMethod!
+  "How the actor authenticated. Null for the system actor, which runs inside the API and has no credential."
+  authMethod: AuditEventAuthMethod
   "True when a user acted with admin mode active."
   adminMode: Boolean!
   targets: [AuditEventTarget!]!
@@ -38,19 +38,74 @@ type AuditEvent implements Node {
   permitted to view it.
   """
   currentNamespacePath: String
+  "Whether the event happened in a group or a workspace. Null for an event with no namespace."
+  namespaceType: NamespaceType
   "The request the action was made in. Null for actions made outside a request, such as background work."
   request: AuditEventRequest
-  "The name of the event catalog's details schema the event's details were written with, for example membership.update."
+  "The name of the event catalog's details schema the event's details were written with, for example membership."
   detailsSchema: String
   """
-  The action's details, as the type of the details schema they were written with. Null for a schema with no
-  fields, or one this API doesn't know; canonicalJson always has the recorded details.
+  The action's recorded details, typed by the details schema they were written with. They are read from the event's
+  stored bytes, so their fields cost nothing. Their references' resources are loaded in batches, a query per resource
+  type for the whole page, which this one cost per event charges for in place of a cost on each reference.
   """
-  details: AuditEventDetails
+  details: AuditEventDetails! @complexity(value: 2)
   "The event's stored canonical bytes, exactly the bytes that are hashed into the log."
   canonicalJson: String!
   "SHA-256 of canonicalJson, hex encoded."
   eventHash: String!
+}
+
+"""
+AuditEventFilter narrows a search for audit events. Values within each list are ORed, and the filters are ANDed.
+"""
+input AuditEventFilter {
+  """
+  When the events occurred: [timeRangeStart, timeRangeEnd). The end defaults to now and the start to the longest
+  range before the end: 90 days for a group or workspace, and 30 days for every log. A longer range is rejected,
+  but any range in the past can be searched.
+  """
+  timeRangeStart: Time
+  timeRangeEnd: Time
+  actions: [String!]
+  "The acting principal: a user, service account, job or VCS provider, by its global ID, as an actor's principalId, or its TRN. A bare UUID is refused."
+  actorId: String
+  actorTypes: [ActorType!]
+  "Events whose action is on one of these resource types: its category, such as VARIABLE for variable.update."
+  resourceTypes: [AuditEventTargetType!]
+  results: [AuditEventOutcomeResult!]
+  "Only events made in admin mode."
+  adminModeOnly: Boolean
+  "Events with this resource as any of their targets, by its global ID, as a target's resourceId, or its TRN. A bare UUID is refused."
+  targetId: ID
+  "Events made in this request, by a request's id."
+  requestId: String
+  """
+  Events whose actor's client IP is this address or in this CIDR range, such as 203.0.113.0/24. Only system admins
+  with admin mode activated can use it. Events are never returned with their IP.
+  """
+  actorIp: String
+  """
+  False for only the namespace's own events, without its descendants'. Null means true. It makes no difference for a
+  workspace, which has none, and the top-level query ignores it without namespacePath.
+  """
+  includeDescendants: Boolean
+  "Events to leave out: those that match any of its values."
+  exclude: AuditEventExclusions
+}
+
+"""
+AuditEventExclusions are the events a search leaves out: those that match any of the values. They narrow the
+filter's other values.
+"""
+input AuditEventExclusions {
+  actions: [String!]
+  "A principal, named as the actorId filter names one. Events without an actor are kept."
+  actorId: String
+  actorTypes: [ActorType!]
+  "Events whose action is on one of these resource types."
+  resourceTypes: [AuditEventTargetType!]
+  results: [AuditEventOutcomeResult!]
 }
 
 """
@@ -121,89 +176,93 @@ type AuditLog implements Node {
 }
 
 """
-AuditEventDetails is an event's details, with one type per details schema in the event catalog. References to
-other resources are global IDs, and resolve to the resource while it exists and the caller can view it.
-
-Every field is nullable, so the types can evolve with the catalog: an event written before a field was added
-doesn't have it, one written after a field was retired doesn't either, and a failed or denied event carries only
-the details known before the action stopped. A change a type can't absorb gets a new type, for example
-AuditEventMembershipUpdateDetailsV2, and the old type stays for the events written with it.
+AuditEventDetails are an event's recorded details: each field by its name in the event catalog, with its value typed
+by the details schema. An ID the schema says names a resource is a reference to it. A field an update recorded a
+previous value for is also a change.
 """
-union AuditEventDetails =
-    AuditEventAdminModeDetails
-  | AuditEventAuditLogRecoveredDetails
-  | AuditEventMembershipUpdateDetails
-  | AuditEventServiceAccountLoginDetails
-  | AuditEventUserAuditPIIEraseDetails
-
-"The details of a system admin activating admin mode (details schema admin_mode)."
-type AuditEventAdminModeDetails {
-  "When admin mode ends unless it is deactivated first."
-  expiresAt: Time
+type AuditEventDetails {
+  "The recorded fields, in the details schema's order."
+  fields: [AuditEventDetailField!]! @complexity(value: 0)
+  "The fields an update recorded a previous value for, with the value before and after."
+  changes: [AuditEventDetailChange!]! @complexity(value: 0)
+  "The catalog names of the fields an update changed without recording their values."
+  changedFields: [String!]!
 }
 
-"""
-The details of a system admin recovering an audit log after a database restore (details schema
-audit_log.recovered). The restore lost the events at positions lostStart up to lostEnd, which had already been
-published; this event is at lostEnd.
-"""
-type AuditEventAuditLogRecoveredDetails {
-  "The first lost position, inclusive."
-  lostStart: Int64
-  "The end of the lost positions, exclusive: this event's own position."
-  lostEnd: Int64
+"AuditEventDetailField is a recorded field."
+type AuditEventDetailField {
+  "The field's name in the event catalog, such as role_id."
+  name: String!
+  "The field's value. Null when it was recorded as null, such as a setting inherited from a parent group."
+  value: AuditEventDetailValue @complexity(value: 0)
 }
 
-"The details of a change to the role a namespace membership grants (details schema membership.update)."
-type AuditEventMembershipUpdateDetails {
-  "The kind of principal the membership is for."
-  memberType: AuditEventMemberType
-  "The global ID of the user, service account or team the membership is for, kept after it's deleted."
-  memberId: ID
-  "The member. Null when it has been deleted or the caller is not permitted to view it."
-  member: Member
-  "The global ID of the role the membership granted before the change."
-  previousRoleId: ID
-  "The previous role. Null when it has been deleted or the caller is not permitted to view it."
-  previousRole: Role
-  "The global ID of the role the membership grants after the change."
-  roleId: ID
-  "The new role. Null when it has been deleted or the caller is not permitted to view it."
-  role: Role
+"AuditEventDetailChange is a field an update recorded a previous value for."
+type AuditEventDetailChange {
+  "The field's name in the event catalog."
+  name: String!
+  "The value before the update. Null when it was null."
+  previous: AuditEventDetailValue @complexity(value: 0)
+  "The value after the update. Null when it is null or wasn't recorded."
+  current: AuditEventDetailValue @complexity(value: 0)
+  "Whether the catalog marks the field as one whose change summarizes the event, such as a membership's role."
+  summary: Boolean!
 }
 
-"The details of a service account login that issued a token (details schema service_account.login)."
-type AuditEventServiceAccountLoginDetails {
-  "How the service account logged in."
-  method: AuditEventServiceAccountLoginMethod
-  "The issuer of the trust policy the OIDC token satisfied. Null for a client credentials login."
-  issuer: String
-  "When the issued token expires."
-  expiresAt: Time
+"AuditEventDetailValue is a recorded value, typed by the details schema."
+union AuditEventDetailValue =
+    AuditEventStringValue
+  | AuditEventBooleanValue
+  | AuditEventIntegerValue
+  | AuditEventTimeValue
+  | AuditEventEnumValue
+  | AuditEventReferenceValue
+  | AuditEventListValue
+  | AuditEventObjectValue
+
+"AuditEventStringValue is a recorded string."
+type AuditEventStringValue {
+  string: String!
 }
 
-"""
-The details of a system admin erasing a user's personal data (details schema user.audit_pii_erase). The event names the
-destroyed key, never the person.
-"""
-type AuditEventUserAuditPIIEraseDetails {
-  "The destroyed audit PII key, whose encrypted personal data can no longer be read."
-  keyId: String
-  "The approved erasure request."
-  erasureRef: String
+"AuditEventBooleanValue is a recorded boolean."
+type AuditEventBooleanValue {
+  boolean: Boolean!
 }
 
-"How a service account logged in."
-enum AuditEventServiceAccountLoginMethod {
-  OIDC_FEDERATED
-  CLIENT_CREDENTIALS
+"AuditEventIntegerValue is a recorded integer."
+type AuditEventIntegerValue {
+  integer: Int64!
 }
 
-"The kind of principal a namespace membership is for."
-enum AuditEventMemberType {
-  USER
-  SERVICE_ACCOUNT
-  TEAM
+"AuditEventTimeValue is a recorded time."
+type AuditEventTimeValue {
+  time: Time!
+}
+
+"AuditEventEnumValue is one of the values a details schema allows for a field, as recorded."
+type AuditEventEnumValue {
+  enum: String!
+}
+
+"AuditEventReferenceValue is the recorded ID of a resource."
+type AuditEventReferenceValue {
+  "The resource's TRN type, such as role."
+  resourceType: String!
+  "The resource's global ID, kept after the resource is deleted."
+  resourceId: ID!
+  "The resource. Null when it has been deleted or the caller is not permitted to view it."
+  resource: Node @complexity(value: 0)
+}
+
+"AuditEventListValue is a recorded list."
+type AuditEventListValue {
+  items: [AuditEventDetailValue!]! @complexity(value: 0)
+}
+
+"AuditEventObjectValue is a recorded object, such as a cleanup rule."
+type AuditEventObjectValue {
+  fields: [AuditEventDetailField!]! @complexity(value: 0)
 }
 
 """
@@ -222,6 +281,11 @@ type AuditEventTarget {
   as a service account.
   """
   groupPath: String
+  """
+  The target resource, for its current name when the event didn't record one, such as a user's. Null when it has
+  been deleted or the caller is not permitted to view it. It is loaded in a batch with the other events' targets.
+  """
+  resource: Node @complexity(value: 0)
 }
 
 type AuditEventOutcome {
@@ -232,7 +296,8 @@ type AuditEventOutcome {
 
 """
 DecryptAuditEventActorPIIInput decrypts the personal data recorded with an event's user actor. Only system admins
-with admin mode activated can decrypt it.
+with admin mode activated can decrypt it. Each read of a user actor's event is recorded as user.audit_pii_decrypt,
+even when it returns nothing.
 """
 input DecryptAuditEventActorPIIInput {
   clientMutationId: String
@@ -310,7 +375,6 @@ enum AuditEventAuthMethod {
   SCIM_TOKEN
   VCS_LINK_TOKEN
   FEDERATED_REGISTRY_TOKEN
-  INTERNAL
   OIDC_TOKEN
   CLIENT_SECRET
 }

@@ -5,7 +5,7 @@ import (
 	"context"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -233,23 +233,14 @@ func (s *service) CreateTeam(ctx context.Context, input *CreateTeamInput) (*mode
 		return nil, errors.Wrap(err, "failed to create team", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			Action:     models.ActionCreate,
-			TargetType: models.TargetTeam,
-			TargetID:   createdTeam.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TeamCreate(createdTeam)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Created a new team.",
-		"teamName", createdTeam.Name,
-		"teamID", createdTeam.Metadata.ID,
-	)
 	return createdTeam, nil
 }
 
@@ -275,6 +266,8 @@ func (s *service) UpdateTeam(ctx context.Context, input *UpdateTeamInput) (*mode
 	if err != nil {
 		return nil, err
 	}
+
+	previous := *team
 
 	// Update fields.
 	if input.Description != nil {
@@ -306,23 +299,14 @@ func (s *service) UpdateTeam(ctx context.Context, input *UpdateTeamInput) (*mode
 		return nil, errors.Wrap(err, "failed to update team", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			Action:     models.ActionUpdate,
-			TargetType: models.TargetTeam,
-			TargetID:   updatedTeam.Metadata.ID,
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TeamUpdate(&previous, updatedTeam)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Updated a team.",
-		"teamName", team.Name,
-		"teamID", team.Metadata.ID,
-	)
 	return updatedTeam, nil
 }
 
@@ -340,14 +324,29 @@ func (s *service) DeleteTeam(ctx context.Context, input *DeleteTeamInput) error 
 		return err
 	}
 
-	if err = s.dbClient.Teams.DeleteTeam(ctx, input.Team); err != nil {
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer DeleteTeam: %v", txErr)
+		}
+	}()
+
+	if err = s.dbClient.Teams.DeleteTeam(txContext, input.Team); err != nil {
 		return errors.Wrap(err, "failed to delete team", errors.WithSpan(span))
 	}
 
-	s.logger.WithContextFields(ctx).Infow("Deleted a team.",
-		"teamName", input.Team.Name,
-		"teamID", input.Team.Metadata.ID,
-	)
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TeamDelete(input.Team)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
+
 	return nil
 }
 
@@ -464,28 +463,13 @@ func (s *service) AddUserToTeam(ctx context.Context, input *AddUserToTeamInput) 
 		return nil, errors.Wrap(err, "failed to add user to team", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			Action:     models.ActionAddMember,
-			TargetType: models.TargetTeam,
-			TargetID:   team.Metadata.ID,
-			Payload: &models.ActivityEventAddTeamMemberPayload{
-				UserID:     &user.Metadata.ID,
-				Maintainer: input.IsMaintainer,
-			},
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TeamMemberAdd(team, addedTeamMember)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a new team member.",
-		"userID", user.Metadata.ID,
-		"teamID", team.Metadata.ID,
-		"isMaintainer", input.IsMaintainer,
-	)
 
 	return addedTeamMember, nil
 }
@@ -527,6 +511,7 @@ func (s *service) UpdateTeamMember(ctx context.Context, input *UpdateTeamMemberI
 		teamMember.Metadata.Version = *input.MetadataVersion
 	}
 
+	previousMaintainer := teamMember.IsMaintainer
 	teamMember.IsMaintainer = input.IsMaintainer
 
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
@@ -545,28 +530,13 @@ func (s *service) UpdateTeamMember(ctx context.Context, input *UpdateTeamMemberI
 		return nil, errors.Wrap(err, "failed to update team member", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			Action:     models.ActionUpdateMember,
-			TargetType: models.TargetTeam,
-			TargetID:   team.Metadata.ID,
-			Payload: &models.ActivityEventUpdateTeamMemberPayload{
-				UserID:     &user.Metadata.ID,
-				Maintainer: input.IsMaintainer,
-			},
-		}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TeamMemberUpdate(team, updatedTeamMember, previousMaintainer)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Updated a team member.",
-		"userID", user.Metadata.ID,
-		"teamID", team.Metadata.ID,
-		"isMaintainer", input.IsMaintainer,
-	)
 
 	return updatedTeamMember, nil
 }
@@ -585,6 +555,16 @@ func (s *service) RemoveUserFromTeam(ctx context.Context, input *RemoveUserFromT
 		return err
 	}
 
+	// The audit event names the team, which the team member only references by ID.
+	team, err := s.dbClient.Teams.GetTeamByID(ctx, input.TeamMember.TeamID)
+	if err != nil {
+		return errors.Wrap(err, "failed to get team by ID", errors.WithSpan(span))
+	}
+
+	if team == nil {
+		return errors.New("team with id %s not found", input.TeamMember.TeamID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+	}
+
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
 		return errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
@@ -601,27 +581,13 @@ func (s *service) RemoveUserFromTeam(ctx context.Context, input *RemoveUserFromT
 		return errors.Wrap(err, "failed to remove user from team", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient,
-		&activity.CreateActivityEventInput{
-			Action:     models.ActionRemoveMember,
-			TargetType: models.TargetTeam,
-			TargetID:   input.TeamMember.TeamID,
-			Payload: &models.ActivityEventRemoveTeamMemberPayload{
-				UserID: &input.TeamMember.UserID,
-			},
-		}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.TeamMemberRemove(team, input.TeamMember)); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return errors.Wrap(err, "failed to commit transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Deleted a team member.",
-		"userID", input.TeamMember.UserID,
-		"teamID", input.TeamMember.TeamID,
-		"isMaintainer", input.TeamMember.IsMaintainer,
-	)
 
 	return nil
 }

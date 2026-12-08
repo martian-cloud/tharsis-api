@@ -362,23 +362,32 @@ func RegisterStateVersionLoader(collection *loader.Collection) {
 	collection.Register(stateVersionLoaderKey, stateVersionBatchFunc)
 }
 
-func loadStateVersion(ctx context.Context, id string) (*models.StateVersion, error) {
+// queueStateVersion adds a state version to the data loader's next batch and returns a function that waits for it, so
+// several can be queued before waiting and go in one batch.
+func queueStateVersion(ctx context.Context, id string) func() (*models.StateVersion, error) {
 	ldr, err := loader.Extract(ctx, stateVersionLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.StateVersion, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.StateVersion, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	sv, ok := data.(models.StateVersion)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		sv, ok := data.(models.StateVersion)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &sv, nil
+		return &sv, nil
+	}
+}
+
+func loadStateVersion(ctx context.Context, id string) (*models.StateVersion, error) {
+	return queueStateVersion(ctx, id)()
 }
 
 func stateVersionBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

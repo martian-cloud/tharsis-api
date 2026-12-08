@@ -549,23 +549,32 @@ func RegisterServiceAccountLoader(collection *loader.Collection) {
 	collection.Register(serviceAccountLoaderKey, serviceAccountBatchFunc)
 }
 
-func loadServiceAccount(ctx context.Context, id string) (*models.ServiceAccount, error) {
+// queueServiceAccount adds a service account to the data loader's next batch and returns a function that waits for it, so
+// several can be queued before waiting and go in one batch.
+func queueServiceAccount(ctx context.Context, id string) func() (*models.ServiceAccount, error) {
 	ldr, err := loader.Extract(ctx, serviceAccountLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.ServiceAccount, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.ServiceAccount, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	serviceAccount, ok := data.(models.ServiceAccount)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		serviceAccount, ok := data.(models.ServiceAccount)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &serviceAccount, nil
+		return &serviceAccount, nil
+	}
+}
+
+func loadServiceAccount(ctx context.Context, id string) (*models.ServiceAccount, error) {
+	return queueServiceAccount(ctx, id)()
 }
 
 func serviceAccountBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

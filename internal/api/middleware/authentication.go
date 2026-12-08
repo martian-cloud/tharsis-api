@@ -5,6 +5,7 @@ import (
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/usersession"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
@@ -16,13 +17,13 @@ func NewAuthenticationMiddleware(
 	logger logger.Logger,
 	authenticator auth.Authenticator,
 	respWriter response.Writer,
-	userSessionManager auth.UserSessionManager,
+	userSessionManager usersession.Manager,
 ) Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
 
-			token, err := auth.FindToken(r, userSessionManager)
+			token, err := usersession.FindToken(r, userSessionManager)
 			if err != nil {
 				respWriter.RespondWithError(r.Context(), w, err)
 				return

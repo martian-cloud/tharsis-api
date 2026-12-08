@@ -19,6 +19,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 const (
@@ -28,6 +29,7 @@ const (
 	actorID     = "44444444-4444-4444-4444-444444444444"
 	logID       = "55555555-5555-5555-5555-555555555555"
 	otherLogID  = "66666666-6666-6666-6666-666666666666"
+	adminID     = "0193a1b2-0000-7000-8000-0000000000ad"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -41,7 +43,7 @@ type mocks struct {
 	workspaces *db.MockWorkspaces
 	piiKeys    *db.MockAuditPIIKeys
 	keyring    *audit.PIIKeyring
-	// transactions, outbox and users serve EraseUserPII's transaction and its audit event.
+	// transactions, outbox and users serve the audit events reading and erasing personal data record.
 	transactions *db.MockTransactions
 	outbox       *db.MockAuditEventOutbox
 	users        *db.MockUsers
@@ -88,6 +90,14 @@ func newTestService(t *testing.T) (Service, *mocks, context.Context) {
 	svc := NewService(testLogger, m.dbClient, m.keyring)
 
 	return svc, m, auth.WithCaller(context.Background(), m.caller)
+}
+
+// adminContext returns a context whose caller is a system admin in admin mode, as a real user caller, so an audit
+// event the service records resolves its actor as it does in production.
+func adminContext(m *mocks) context.Context {
+	admin := &models.User{Metadata: models.ResourceMetadata{ID: adminID}, Admin: true, AdminModeExpiration: ptr(time.Now().Add(time.Hour))}
+	m.users.On("GetUserByID", mock.Anything, adminID).Return(admin, nil).Maybe()
+	return auth.WithCaller(context.Background(), auth.NewUserCaller(admin, nil, m.dbClient, nil, nil))
 }
 
 func TestGetAuditEvents_Namespace(t *testing.T) {
@@ -272,6 +282,47 @@ func TestGetAuditEvents_AllLogs(t *testing.T) {
 	})
 }
 
+func TestGetAuditEvents_SystemLogOnly(t *testing.T) {
+	t.Run("only system admins can read the system log", func(t *testing.T) {
+		svc, m, ctx := newTestService(t)
+		m.caller.On("IsAdminModeActivated", mock.Anything).Return(false)
+
+		_, err := svc.GetAuditEvents(ctx, &GetAuditEventsInput{SystemLogOnly: true})
+		assert.Equal(t, errors.EForbidden, errors.ErrorCode(err))
+	})
+
+	t.Run("can't be combined with a namespace", func(t *testing.T) {
+		svc, _, ctx := newTestService(t)
+
+		_, err := svc.GetAuditEvents(ctx, &GetAuditEventsInput{SystemLogOnly: true, NamespacePath: ptr("root")})
+		assert.Equal(t, errors.EInvalid, errors.ErrorCode(err))
+	})
+
+	t.Run("reads only the system log", func(t *testing.T) {
+		svc, m, ctx := newTestService(t)
+		m.caller.On("IsAdminModeActivated", mock.Anything).Return(true)
+		m.logs.On("GetAuditLogForRoot", mock.Anything, (*string)(nil)).Return(&models.AuditLog{Metadata: models.ResourceMetadata{ID: otherLogID}}, nil)
+
+		m.events.On("GetAuditEvents", mock.Anything, mock.MatchedBy(func(in *db.GetAuditEventsInput) bool {
+			return in.LogID != nil && *in.LogID == otherLogID
+		})).Return(&db.AuditEventsResult{PageInfo: &pagination.PageInfo{}, Events: []models.AuditEvent{{LogID: otherLogID}}}, nil)
+
+		result, err := svc.GetAuditEvents(ctx, &GetAuditEventsInput{SystemLogOnly: true})
+		require.NoError(t, err)
+		assert.Len(t, result.Events, 1)
+	})
+
+	t.Run("no events without a system log", func(t *testing.T) {
+		svc, m, ctx := newTestService(t)
+		m.caller.On("IsAdminModeActivated", mock.Anything).Return(true)
+		m.logs.On("GetAuditLogForRoot", mock.Anything, (*string)(nil)).Return(nil, nil)
+
+		result, err := svc.GetAuditEvents(ctx, &GetAuditEventsInput{SystemLogOnly: true})
+		require.NoError(t, err)
+		assert.Empty(t, result.Events)
+	})
+}
+
 func TestGetAuditEvents_ActorIP(t *testing.T) {
 	t.Run("only system admins in admin mode can search by IP", func(t *testing.T) {
 		for name, namespacePath := range map[string]*string{"every log": nil, "a namespace": ptr("root")} {
@@ -361,22 +412,24 @@ func TestBuildFilter(t *testing.T) {
 	})
 
 	t.Run("resource types are the actions on them, ANDed with any actions", func(t *testing.T) {
-		filter, err := buildFilter(&EventFilter{ResourceTypes: []audit.TargetType{audit.TargetTypeUser}}, MaxNamespaceTimeRange, now)
+		filter, err := buildFilter(&EventFilter{ResourceTypes: []trn.Type{trn.TypeUser}}, MaxNamespaceTimeRange, now)
 		require.NoError(t, err)
 		assert.ElementsMatch(t, []string{
-			string(audit.ActionUserAdminModeActivate), string(audit.ActionUserAdminModeDeactivate), string(audit.ActionUserAuditPIIErase),
+			string(audit.ActionUserAdminModeActivate), string(audit.ActionUserAdminModeDeactivate), string(audit.ActionUserAuditPIIErase), string(audit.ActionUserAuditPIIDecrypt),
+			string(audit.ActionUserLogin), string(audit.ActionUserLogout), string(audit.ActionUserCreate), string(audit.ActionUserUpdate),
+			string(audit.ActionUserDelete), string(audit.ActionUserAdminStatusUpdate), string(audit.ActionUserPasswordSet),
 		}, filter.Actions)
 		assert.False(t, filter.matchesNothing)
 
 		filter, err = buildFilter(&EventFilter{
-			ResourceTypes: []audit.TargetType{audit.TargetTypeUser},
+			ResourceTypes: []trn.Type{trn.TypeUser},
 			Actions:       []audit.Action{audit.ActionUserAdminModeActivate, audit.ActionNamespaceMembershipUpdate},
 		}, MaxNamespaceTimeRange, now)
 		require.NoError(t, err)
 		assert.Equal(t, []string{string(audit.ActionUserAdminModeActivate)}, filter.Actions)
 
 		filter, err = buildFilter(&EventFilter{
-			ResourceTypes: []audit.TargetType{audit.TargetTypeUser},
+			ResourceTypes: []trn.Type{trn.TypeUser},
 			Actions:       []audit.Action{audit.ActionNamespaceMembershipUpdate},
 		}, MaxNamespaceTimeRange, now)
 		require.NoError(t, err)
@@ -409,6 +462,108 @@ func TestBuildFilter(t *testing.T) {
 			assert.Equal(t, errors.EInvalid, errors.ErrorCode(err), name)
 		}
 	})
+
+	t.Run("exclusions", func(t *testing.T) {
+		actor, other := "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+
+		type testCase struct {
+			name   string
+			input  *EventFilter
+			expect func(t *testing.T, filter *searchFilter)
+		}
+
+		testCases := []testCase{
+			{
+				name:  "excluded actions are left for the query",
+				input: &EventFilter{Exclude: EventExclusions{Actions: []audit.Action{audit.ActionRunCreate}}},
+				expect: func(t *testing.T, filter *searchFilter) {
+					assert.Empty(t, filter.Actions)
+					assert.Equal(t, []string{string(audit.ActionRunCreate)}, filter.ExcludedActions)
+				},
+			},
+			{
+				name: "excluded actions and resource types are removed from the included actions",
+				input: &EventFilter{
+					Actions: []audit.Action{audit.ActionRunCreate, audit.ActionUserLogin, audit.ActionNamespaceMembershipUpdate},
+					Exclude: EventExclusions{Actions: []audit.Action{audit.ActionRunCreate}, ResourceTypes: []trn.Type{trn.TypeUser}},
+				},
+				expect: func(t *testing.T, filter *searchFilter) {
+					assert.Equal(t, []string{string(audit.ActionNamespaceMembershipUpdate)}, filter.Actions)
+					assert.Empty(t, filter.ExcludedActions)
+					assert.False(t, filter.matchesNothing)
+				},
+			},
+			{
+				name: "excluding every included action matches nothing",
+				input: &EventFilter{
+					Actions: []audit.Action{audit.ActionRunCreate},
+					Exclude: EventExclusions{Actions: []audit.Action{audit.ActionRunCreate}},
+				},
+				expect: func(t *testing.T, filter *searchFilter) { assert.True(t, filter.matchesNothing) },
+			},
+			{
+				name:  "excluding success reads only failures",
+				input: &EventFilter{Exclude: EventExclusions{OutcomeResults: []audit.OutcomeResult{audit.OutcomeResultSuccess}}},
+				expect: func(t *testing.T, filter *searchFilter) {
+					assert.Equal(t, []string{"failure", "denied"}, filter.OutcomeResults)
+				},
+			},
+			{
+				name: "excluded actor types are removed from the included ones",
+				input: &EventFilter{
+					ActorTypes: []audit.ActorType{audit.ActorTypeUser, audit.ActorTypeJob},
+					Exclude:    EventExclusions{ActorTypes: []audit.ActorType{audit.ActorTypeJob}},
+				},
+				expect: func(t *testing.T, filter *searchFilter) { assert.Equal(t, []string{"user"}, filter.ActorTypes) },
+			},
+			{
+				name:  "excluding every result matches nothing",
+				input: &EventFilter{Exclude: EventExclusions{OutcomeResults: audit.OutcomeResults()}},
+				expect: func(t *testing.T, filter *searchFilter) {
+					assert.Empty(t, filter.OutcomeResults)
+					assert.True(t, filter.matchesNothing)
+				},
+			},
+			{
+				name:  "an excluded actor is left for the query",
+				input: &EventFilter{Exclude: EventExclusions{ActorID: &actor}},
+				expect: func(t *testing.T, filter *searchFilter) {
+					assert.Equal(t, actor, *filter.ExcludedActorID)
+				},
+			},
+			{
+				name:  "excluding another actor than the one searched for changes nothing",
+				input: &EventFilter{ActorID: &actor, Exclude: EventExclusions{ActorID: &other}},
+				expect: func(t *testing.T, filter *searchFilter) {
+					assert.Nil(t, filter.ExcludedActorID)
+					assert.False(t, filter.matchesNothing)
+				},
+			},
+			{
+				name:   "excluding the actor searched for matches nothing",
+				input:  &EventFilter{ActorID: &actor, Exclude: EventExclusions{ActorID: &actor}},
+				expect: func(t *testing.T, filter *searchFilter) { assert.True(t, filter.matchesNothing) },
+			},
+		}
+
+		for _, test := range testCases {
+			t.Run(test.name, func(t *testing.T) {
+				filter, err := buildFilter(test.input, MaxNamespaceTimeRange, now)
+				require.NoError(t, err)
+				test.expect(t, filter)
+			})
+		}
+
+		for name, exclude := range map[string]EventExclusions{
+			"actor ID":       {ActorID: ptr("not-a-uuid")},
+			"action":         {Actions: []audit.Action{"run.explode"}},
+			"actor type":     {ActorTypes: []audit.ActorType{"robot"}},
+			"outcome result": {OutcomeResults: []audit.OutcomeResult{"maybe"}},
+		} {
+			_, err := buildFilter(&EventFilter{Exclude: exclude}, MaxNamespaceTimeRange, now)
+			assert.Equal(t, errors.EInvalid, errors.ErrorCode(err), name)
+		}
+	})
 }
 
 func TestGetAuditEvents_NamespaceOnly(t *testing.T) {
@@ -435,7 +590,7 @@ func TestGetAuditEvents_NamespaceOnly(t *testing.T) {
 		m.logs.On("GetAuditLogForRoot", mock.Anything, ptr(rootID)).Return(openLog, nil)
 
 		result, err := svc.GetAuditEvents(ctx, &GetAuditEventsInput{NamespacePath: ptr("root/sub"), Filter: &EventFilter{
-			ResourceTypes: []audit.TargetType{audit.TargetTypeUser},
+			ResourceTypes: []trn.Type{trn.TypeUser},
 			Actions:       []audit.Action{audit.ActionNamespaceMembershipUpdate},
 		}})
 		require.NoError(t, err)
@@ -693,6 +848,52 @@ func TestGetAuditLogByID(t *testing.T) {
 	}
 }
 
+func TestGetAuditLogsByIDs(t *testing.T) {
+	viewable := models.AuditLog{Metadata: models.ResourceMetadata{ID: "11111111-1111-1111-1111-111111111111"}, RootGroupID: ptr(rootID)}
+	hidden := models.AuditLog{Metadata: models.ResourceMetadata{ID: "33333333-3333-3333-3333-333333333333"}, RootGroupID: ptr(rootID)}
+	system := models.AuditLog{Metadata: models.ResourceMetadata{ID: "44444444-4444-4444-4444-444444444444"}}
+	ids := []string{viewable.Metadata.ID, hidden.Metadata.ID, system.Metadata.ID}
+
+	tests := []struct {
+		// hiddenErr is the permission check's result for the second log; the first always passes.
+		hiddenErr error
+		name      string
+		wantLogs  []models.AuditLog
+		wantErr   bool
+		adminMode bool
+	}{
+		{name: "a system admin in admin mode reads every log", adminMode: true, wantLogs: []models.AuditLog{viewable, hidden, system}},
+		{
+			name:      "logs the caller can't read are left out",
+			hiddenErr: errors.New("forbidden", errors.WithErrorCode(errors.EForbidden)),
+			wantLogs:  []models.AuditLog{viewable},
+		},
+		{name: "a permission check that fails for another reason fails the call", hiddenErr: errors.New("db down"), wantErr: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			svc, m, ctx := newTestService(t)
+
+			m.logs.On("GetAuditLogsByIDs", mock.Anything, ids).Return([]models.AuditLog{viewable, hidden, system}, nil)
+			m.caller.On("IsAdminModeActivated", mock.Anything).Return(test.adminMode)
+			if !test.adminMode {
+				m.caller.On("RequirePermission", mock.Anything, models.ViewGroupPermission, mock.Anything).Return(nil).Once()
+				m.caller.On("RequirePermission", mock.Anything, models.ViewGroupPermission, mock.Anything).Return(test.hiddenErr).Once()
+			}
+
+			logs, err := svc.GetAuditLogsByIDs(ctx, ids)
+
+			if test.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, test.wantLogs, logs)
+		})
+	}
+}
+
 func TestDecryptActorPII(t *testing.T) {
 	const (
 		eventID = "019a6b5e-0000-7000-8000-000000000001"
@@ -741,12 +942,29 @@ func TestDecryptActorPII(t *testing.T) {
 		assert.Nil(t, pii)
 	})
 
-	t.Run("decrypts the actor's personal data for a system admin in admin mode", func(t *testing.T) {
-		svc, m, ctx := newTestService(t)
-		m.caller.On("IsAdminModeActivated", mock.Anything).Return(true)
+	// expectRead expects the read to be recorded in the system log, naming the user and the event but none of the
+	// data, and returns the outbox call so a test can fail it.
+	expectRead := func(m *mocks) *mock.Call {
+		return m.outbox.On("CreateOutboxEvent", mock.Anything, mock.MatchedBy(func(record *db.AuditOutboxEvent) bool {
+			event, err := audit.ParseEvent(record.Payload)
+			if err != nil || record.RootGroupID != nil {
+				return false
+			}
+			details, err := audit.ParseDetails(event.DetailsSchema, event.Details)
+			return err == nil && event.Action == audit.ActionUserAuditPIIDecrypt && event.Actor.ID == adminID &&
+				assert.ObjectsAreEqual([]audit.Target{{Type: trn.TypeUser, ID: actorID}}, event.Targets) &&
+				assert.ObjectsAreEqual(&audit.UserAuditPIIDecryptDetails{EventID: eventID}, details) &&
+				!strings.Contains(string(record.Payload), "jane")
+		})).Return(&db.AuditOutboxEvent{}, nil).Once()
+	}
+
+	t.Run("decrypts the actor's personal data for a system admin in admin mode, and records the read", func(t *testing.T) {
+		svc, m, _ := newTestService(t)
+		ctx := adminContext(m)
 		event, stored := sealedEvent(t, m)
 		m.events.On("GetAuditEventByID", mock.Anything, eventID).Return(event, nil).Once()
 		m.piiKeys.On("GetKeyByID", mock.Anything, kid).Return(&stored, nil).Once()
+		expectRead(m)
 
 		pii, err := svc.DecryptActorPII(ctx, eventID)
 		require.NoError(t, err)
@@ -756,24 +974,63 @@ func TestDecryptActorPII(t *testing.T) {
 		assert.Equal(t, "curl/8", pii.UserAgent)
 	})
 
-	t.Run("is nil once the user's key is destroyed", func(t *testing.T) {
-		svc, m, ctx := newTestService(t)
-		m.caller.On("IsAdminModeActivated", mock.Anything).Return(true)
+	t.Run("doesn't decrypt when the read can't be recorded", func(t *testing.T) {
+		svc, m, _ := newTestService(t)
+		ctx := adminContext(m)
+		event, _ := sealedEvent(t, m)
+		m.events.On("GetAuditEventByID", mock.Anything, eventID).Return(event, nil).Once()
+		m.outbox.On("CreateOutboxEvent", mock.Anything, mock.Anything).Return(nil, errors.New("outbox unavailable")).Once()
+
+		pii, err := svc.DecryptActorPII(ctx, eventID)
+		assert.Error(t, err)
+		assert.Nil(t, pii)
+	})
+
+	t.Run("records a read that fails to decrypt", func(t *testing.T) {
+		svc, m, _ := newTestService(t)
+		ctx := adminContext(m)
+		event, _ := sealedEvent(t, m)
+		m.events.On("GetAuditEventByID", mock.Anything, eventID).Return(event, nil).Once()
+		expectRead(m)
+		m.piiKeys.On("GetKeyByID", mock.Anything, kid).Return(nil, errors.New("database unavailable")).Once()
+
+		pii, err := svc.DecryptActorPII(ctx, eventID)
+		assert.Error(t, err)
+		assert.Nil(t, pii)
+	})
+
+	t.Run("is nil once the user's key is destroyed, and still records the read", func(t *testing.T) {
+		svc, m, _ := newTestService(t)
+		ctx := adminContext(m)
 		event, stored := sealedEvent(t, m)
 		m.events.On("GetAuditEventByID", mock.Anything, eventID).Return(event, nil).Once()
 		destroyed := db.AuditPIIKey{ID: kid, UserID: actorID, IntermediateDataKeyID: stored.IntermediateDataKeyID, DestroyedAt: ptr(time.Now())}
 		m.piiKeys.On("GetKeyByID", mock.Anything, kid).Return(&destroyed, nil).Once()
+		expectRead(m)
 
 		pii, err := svc.DecryptActorPII(ctx, eventID)
 		require.NoError(t, err)
 		assert.Nil(t, pii)
 	})
 
-	t.Run("is nil without reading keys for an event with no envelope", func(t *testing.T) {
-		svc, m, ctx := newTestService(t)
-		m.caller.On("IsAdminModeActivated", mock.Anything).Return(true)
+	t.Run("is nil without reading keys for an event with no envelope, and still records the read", func(t *testing.T) {
+		svc, m, _ := newTestService(t)
+		ctx := adminContext(m)
 		m.events.On("GetAuditEventByID", mock.Anything, eventID).
 			Return(&models.AuditEvent{Metadata: models.ResourceMetadata{ID: eventID}, EventBytes: payload}, nil).Once()
+		expectRead(m)
+
+		pii, err := svc.DecryptActorPII(ctx, eventID)
+		require.NoError(t, err)
+		assert.Nil(t, pii)
+	})
+
+	t.Run("records nothing for a machine actor, which has no personal data", func(t *testing.T) {
+		svc, m, _ := newTestService(t)
+		ctx := adminContext(m)
+		machine := []byte(`{"actor":{"auth":{"method":"service_account_token"},"id":"` + actorID + `","type":"service_account"},"outcome":{"result":"success"}}`)
+		m.events.On("GetAuditEventByID", mock.Anything, eventID).
+			Return(&models.AuditEvent{Metadata: models.ResourceMetadata{ID: eventID}, EventBytes: machine}, nil).Once()
 
 		pii, err := svc.DecryptActorPII(ctx, eventID)
 		require.NoError(t, err)
@@ -782,18 +1039,7 @@ func TestDecryptActorPII(t *testing.T) {
 }
 
 func TestEraseUserPII(t *testing.T) {
-	const (
-		adminID = "0193a1b2-0000-7000-8000-0000000000ad"
-		kid     = "88888888-8888-8888-8888-888888888888"
-	)
-
-	// adminContext returns a context whose caller is a system admin in admin mode, as a real user caller, so the
-	// erasure's audit event resolves its actor as it does in production.
-	adminContext := func(m *mocks) context.Context {
-		admin := &models.User{Metadata: models.ResourceMetadata{ID: adminID}, Admin: true, AdminModeExpiration: ptr(time.Now().Add(time.Hour))}
-		m.users.On("GetUserByID", mock.Anything, adminID).Return(admin, nil).Maybe()
-		return auth.WithCaller(context.Background(), auth.NewUserCaller(admin, nil, m.dbClient, nil, nil))
-	}
+	const kid = "88888888-8888-8888-8888-888888888888"
 
 	expectTransaction := func(m *mocks, commit bool) {
 		m.transactions.On("BeginTx", mock.Anything).Return(func(ctx context.Context) (context.Context, error) { return ctx, nil }).Once()

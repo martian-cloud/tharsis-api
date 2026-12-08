@@ -10,16 +10,20 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/store"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
 const (
 	approverID = "11111111-1111-1111-1111-111111111111"
 	outsiderID = "22222222-2222-2222-2222-222222222222"
+	gateTestID = "0193a1b2-0000-7000-8000-000000000002"
 )
 
 // eligibleUserCtx returns a context whose caller is a user with the given ID.
@@ -38,7 +42,7 @@ func eligibleUserCtx(dbClient *db.Client, userID string) context.Context {
 // policy check, the state every gate decision acts on.
 func awaitingOverrideRun() *models.Run {
 	return &models.Run{
-		Metadata: models.ResourceMetadata{ID: "run-1"},
+		Metadata: models.ResourceMetadata{ID: auditTestRunID, TRN: trn.TypeRun.Build("groupA", "ws", auditTestRunID)},
 		Status:   models.RunPostPlanAwaitingDecision,
 		Plan:     models.Plan{ID: "plan-1", Status: models.PlanFinished, HasChanges: true},
 		Apply:    &models.Apply{ID: "apply-1", Status: models.ApplyCreated},
@@ -54,8 +58,8 @@ func awaitingOverrideRun() *models.Run {
 // pendingGateWith returns a pending gate with a single approval rule allowing the given user.
 func pendingGateWith(ruleName, userID string, requiredApprovals int) *models.RunGate {
 	return &models.RunGate{
-		Metadata:      models.ResourceMetadata{ID: "gate-1"},
-		RunID:         "run-1",
+		Metadata:      models.ResourceMetadata{ID: gateTestID},
+		RunID:         auditTestRunID,
 		PolicyCheckID: "stage-1",
 		Type:          models.RunGateTypeOPAPolicy,
 		Status:        models.RunGatePending,
@@ -79,13 +83,15 @@ func TestSetRunGateDecision_Approve_GateSatisfied(t *testing.T) {
 	run := awaitingOverrideRun()
 
 	approvedGate := &models.RunGate{
-		Metadata: models.ResourceMetadata{ID: "gate-1"},
-		RunID:    "run-1",
-		Status:   models.RunGateApproved,
+		Metadata:      models.ResourceMetadata{ID: gateTestID},
+		RunID:         auditTestRunID,
+		PolicyCheckID: "stage-1",
+		Type:          models.RunGateTypeOPAPolicy,
+		Status:        models.RunGateApproved,
 	}
 
 	mockGates := db.NewMockRunGates(t)
-	mockGates.On("GetRunGateByID", mock.Anything, "gate-1").Return(gate, nil)
+	mockGates.On("GetRunGateByID", mock.Anything, gateTestID).Return(gate, nil)
 	mockGates.On("UpdateRunGate", mock.Anything, mock.MatchedBy(func(g *models.RunGate) bool {
 		// A gate cleared by collecting its approvals was overridden by nobody — that distinction is
 		// what the run screen keys on to tell an approved gate from a bypassed one.
@@ -93,20 +99,21 @@ func TestSetRunGateDecision_Approve_GateSatisfied(t *testing.T) {
 	})).Return(approvedGate, nil)
 
 	mockApprovals := db.NewMockRunGateApprovals(t)
-	mockApprovals.On("GetRunGateApprovalsByGateID", mock.Anything, "gate-1").Return([]models.RunGateApproval{}, nil).Once()
+	mockApprovals.On("GetRunGateApprovalsByGateID", mock.Anything, gateTestID).Return([]models.RunGateApproval{}, nil).Once()
 	mockApprovals.On("CreateRunGateApproval", mock.Anything, mock.MatchedBy(func(a *models.RunGateApproval) bool {
 		return a.Decision == models.RunGateDecisionApprove && contains(a.CoveredRules, "p1")
 	})).Return(&models.RunGateApproval{}, nil)
-	mockApprovals.On("GetRunGateApprovalsByGateID", mock.Anything, "gate-1").Return([]models.RunGateApproval{
+	mockApprovals.On("GetRunGateApprovalsByGateID", mock.Anything, gateTestID).Return([]models.RunGateApproval{
 		{Decision: models.RunGateDecisionApprove, CoveredRules: []string{"p1"}},
 	}, nil)
 
 	dbClient := &db.Client{RunGates: mockGates, RunGateApprovals: mockApprovals}
+	rec := audittest.Stub(t, dbClient)
 	runStore := store.NewRunStore(&db.Client{})
 	runStore.AddRun(run)
 
 	cmd := &SetRunGateDecision{dbClient: dbClient, in: &SetRunGateDecisionInput{
-		GateID:   "gate-1",
+		GateID:   gateTestID,
 		Decision: GateDecisionApprove,
 		Comment:  ptr.String("lgtm"),
 		Caller:   callerFromCtx(ctx),
@@ -117,6 +124,8 @@ func TestSetRunGateDecision_Approve_GateSatisfied(t *testing.T) {
 	assert.Equal(t, models.RunGateApproved, cmd.UpdatedGate.Status)
 	assert.Equal(t, models.PolicyCheckOverridden, run.AllPolicyChecks()[0].Status)
 	assert.Equal(t, models.RunPlanned, run.Status)
+	assertGateEvent(t, rec, audit.ActionRunGateApprove, `{"type":"approve","comment":"lgtm"}`,
+		`{"gate_type":"opa_policy","policy_check_id":"stage-1","status":"approved","policy_ids":["p1"]}`)
 }
 
 func TestSetRunGateDecision_Approve_GateNotSatisfied(t *testing.T) {
@@ -125,27 +134,30 @@ func TestSetRunGateDecision_Approve_GateNotSatisfied(t *testing.T) {
 	run := awaitingOverrideRun()
 
 	mockGates := db.NewMockRunGates(t)
-	mockGates.On("GetRunGateByID", mock.Anything, "gate-1").Return(gate, nil)
+	mockGates.On("GetRunGateByID", mock.Anything, gateTestID).Return(gate, nil)
 
 	mockApprovals := db.NewMockRunGateApprovals(t)
-	mockApprovals.On("GetRunGateApprovalsByGateID", mock.Anything, "gate-1").Return([]models.RunGateApproval{}, nil).Once()
+	mockApprovals.On("GetRunGateApprovalsByGateID", mock.Anything, gateTestID).Return([]models.RunGateApproval{}, nil).Once()
 	mockApprovals.On("CreateRunGateApproval", mock.Anything, mock.Anything).Return(&models.RunGateApproval{}, nil)
-	mockApprovals.On("GetRunGateApprovalsByGateID", mock.Anything, "gate-1").Return([]models.RunGateApproval{
+	mockApprovals.On("GetRunGateApprovalsByGateID", mock.Anything, gateTestID).Return([]models.RunGateApproval{
 		{Decision: models.RunGateDecisionApprove, CoveredRules: []string{"p1"}},
 	}, nil)
 
 	dbClient := &db.Client{RunGates: mockGates, RunGateApprovals: mockApprovals}
+	rec := audittest.Stub(t, dbClient)
 	runStore := store.NewRunStore(&db.Client{})
 	runStore.AddRun(run)
 
 	cmd := &SetRunGateDecision{dbClient: dbClient, in: &SetRunGateDecisionInput{
-		GateID: "gate-1", Decision: GateDecisionApprove, Caller: callerFromCtx(ctx),
+		GateID: gateTestID, Decision: GateDecisionApprove, Caller: callerFromCtx(ctx),
 	}}
 	require.NoError(t, cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore}))
 
 	require.NotNil(t, cmd.UpdatedGate)
 	assert.Equal(t, models.RunGatePending, cmd.UpdatedGate.Status)
 	assert.Equal(t, models.PolicyCheckSoftFailed, run.AllPolicyChecks()[0].Status)
+	assertGateEvent(t, rec, audit.ActionRunGateApprove, `{"type":"approve"}`,
+		`{"gate_type":"opa_policy","policy_check_id":"stage-1","status":"pending","policy_ids":["p1"]}`)
 }
 
 func TestSetRunGateDecision_Approve_IneligibleCaller(t *testing.T) {
@@ -154,14 +166,14 @@ func TestSetRunGateDecision_Approve_IneligibleCaller(t *testing.T) {
 	run := awaitingOverrideRun()
 
 	mockGates := db.NewMockRunGates(t)
-	mockGates.On("GetRunGateByID", mock.Anything, "gate-1").Return(gate, nil)
+	mockGates.On("GetRunGateByID", mock.Anything, gateTestID).Return(gate, nil)
 
 	dbClient := &db.Client{RunGates: mockGates}
 	runStore := store.NewRunStore(&db.Client{})
 	runStore.AddRun(run)
 
 	cmd := &SetRunGateDecision{dbClient: dbClient, in: &SetRunGateDecisionInput{
-		GateID: "gate-1", Decision: GateDecisionApprove, Caller: callerFromCtx(ctx),
+		GateID: gateTestID, Decision: GateDecisionApprove, Caller: callerFromCtx(ctx),
 	}}
 	err := cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore})
 	require.Error(t, err)
@@ -176,26 +188,29 @@ func TestSetRunGateDecision_Reject_RecordedGateStaysPending(t *testing.T) {
 	run := awaitingOverrideRun()
 
 	mockGates := db.NewMockRunGates(t)
-	mockGates.On("GetRunGateByID", mock.Anything, "gate-1").Return(gate, nil)
+	mockGates.On("GetRunGateByID", mock.Anything, gateTestID).Return(gate, nil)
 
 	mockApprovals := db.NewMockRunGateApprovals(t)
-	mockApprovals.On("GetRunGateApprovalsByGateID", mock.Anything, "gate-1").Return([]models.RunGateApproval{}, nil)
+	mockApprovals.On("GetRunGateApprovalsByGateID", mock.Anything, gateTestID).Return([]models.RunGateApproval{}, nil)
 	mockApprovals.On("CreateRunGateApproval", mock.Anything, mock.MatchedBy(func(a *models.RunGateApproval) bool {
 		return a.Decision == models.RunGateDecisionReject
 	})).Return(&models.RunGateApproval{}, nil)
 
 	dbClient := &db.Client{RunGates: mockGates, RunGateApprovals: mockApprovals}
+	rec := audittest.Stub(t, dbClient)
 	runStore := store.NewRunStore(&db.Client{})
 	runStore.AddRun(run)
 
 	cmd := &SetRunGateDecision{dbClient: dbClient, in: &SetRunGateDecisionInput{
-		GateID: "gate-1", Decision: GateDecisionReject, Comment: ptr.String("nope"), Caller: callerFromCtx(ctx),
+		GateID: gateTestID, Decision: GateDecisionReject, Comment: ptr.String("nope"), Caller: callerFromCtx(ctx),
 	}}
 	require.NoError(t, cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore}))
 
 	require.NotNil(t, cmd.UpdatedGate)
 	assert.Equal(t, models.RunGatePending, cmd.UpdatedGate.Status)
 	assert.Equal(t, models.PolicyCheckSoftFailed, run.AllPolicyChecks()[0].Status)
+	assertGateEvent(t, rec, audit.ActionRunGateReject, `{"type":"reject","comment":"nope"}`,
+		`{"gate_type":"opa_policy","policy_check_id":"stage-1","status":"pending","policy_ids":["p1"]}`)
 }
 
 func TestSetRunGateDecision_Reject_IneligibleCaller(t *testing.T) {
@@ -204,14 +219,14 @@ func TestSetRunGateDecision_Reject_IneligibleCaller(t *testing.T) {
 	run := awaitingOverrideRun()
 
 	mockGates := db.NewMockRunGates(t)
-	mockGates.On("GetRunGateByID", mock.Anything, "gate-1").Return(gate, nil)
+	mockGates.On("GetRunGateByID", mock.Anything, gateTestID).Return(gate, nil)
 
 	dbClient := &db.Client{RunGates: mockGates}
 	runStore := store.NewRunStore(&db.Client{})
 	runStore.AddRun(run)
 
 	cmd := &SetRunGateDecision{dbClient: dbClient, in: &SetRunGateDecisionInput{
-		GateID: "gate-1", Decision: GateDecisionReject, Caller: callerFromCtx(ctx),
+		GateID: gateTestID, Decision: GateDecisionReject, Caller: callerFromCtx(ctx),
 	}}
 	err := cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore})
 	require.Error(t, err)
@@ -226,19 +241,22 @@ func TestSetRunGateDecision_Reject_IneligibleCaller(t *testing.T) {
 // and happens before the command is dispatched; the command does not check permissions.
 func TestSetRunGateDecision_Override(t *testing.T) {
 	tests := []struct {
-		name        string
-		comment     *string
-		wantComment *string
+		name         string
+		comment      *string
+		wantComment  *string
+		wantActivity string
 	}{
 		{
-			name:        "with a reason",
-			comment:     ptr.String("hotfix window"),
-			wantComment: ptr.String("hotfix window"),
+			name:         "with a reason",
+			comment:      ptr.String("hotfix window"),
+			wantComment:  ptr.String("hotfix window"),
+			wantActivity: `{"type":"override","comment":"hotfix window"}`,
 		},
 		{
-			name:        "without a reason",
-			comment:     nil,
-			wantComment: nil,
+			name:         "without a reason",
+			comment:      nil,
+			wantComment:  nil,
+			wantActivity: `{"type":"override"}`,
 		},
 	}
 
@@ -247,8 +265,8 @@ func TestSetRunGateDecision_Override(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			gate := &models.RunGate{
-				Metadata:      models.ResourceMetadata{ID: "gate-1"},
-				RunID:         "run-1",
+				Metadata:      models.ResourceMetadata{ID: gateTestID},
+				RunID:         auditTestRunID,
 				Type:          models.RunGateTypeOPAPolicy,
 				PolicyCheckID: "stage-1",
 				Status:        models.RunGatePending,
@@ -256,7 +274,11 @@ func TestSetRunGateDecision_Override(t *testing.T) {
 			run := awaitingOverrideRun()
 
 			overriddenGate := &models.RunGate{
-				Metadata:        models.ResourceMetadata{ID: "gate-1"},
+				Metadata:        models.ResourceMetadata{ID: gateTestID},
+				RunID:           auditTestRunID,
+				Type:            models.RunGateTypeOPAPolicy,
+				PolicyCheckID:   "stage-1",
+				ApprovalRules:   []*models.RunGateApprovalRule{{Name: "p1"}, {Name: "p2"}},
 				Status:          models.RunGateOverridden,
 				OverriddenBy:    new(models.NewUserActor(overriderID).WithSubject("admin@example.com")),
 				OverrideComment: tt.wantComment,
@@ -266,7 +288,7 @@ func TestSetRunGateDecision_Override(t *testing.T) {
 			mockCaller.On("GetActor").Return(models.NewUserActor(overriderID).WithSubject("admin@example.com"))
 
 			mockGates := db.NewMockRunGates(t)
-			mockGates.On("GetRunGateByID", mock.Anything, "gate-1").Return(gate, nil)
+			mockGates.On("GetRunGateByID", mock.Anything, gateTestID).Return(gate, nil)
 			mockGates.On("UpdateRunGate", mock.Anything, mock.MatchedBy(func(g *models.RunGate) bool {
 				return g.Status == models.RunGateOverridden &&
 					assert.ObjectsAreEqual(new(models.NewUserActor(overriderID).WithSubject("admin@example.com")), g.OverriddenBy) &&
@@ -274,19 +296,25 @@ func TestSetRunGateDecision_Override(t *testing.T) {
 			})).Return(overriddenGate, nil)
 
 			dbClient := &db.Client{RunGates: mockGates}
+			rec := audittest.Stub(t, dbClient)
 			runStore := store.NewRunStore(&db.Client{})
 			runStore.AddRun(run)
 
 			cmd := &SetRunGateDecision{dbClient: dbClient, in: &SetRunGateDecisionInput{
-				GateID: "gate-1", Decision: GateDecisionOverride, Comment: tt.comment, Caller: mockCaller,
+				GateID: gateTestID, Decision: GateDecisionOverride, Comment: tt.comment, Caller: mockCaller,
 			}}
-			require.NoError(t, cmd.Execute(context.Background(), &types.ExecuteInput{RunStore: runStore}))
+			// The audit write resolves the actor from the context's caller.
+			ctx := eligibleUserCtx(&db.Client{}, overriderID)
+			require.NoError(t, cmd.Execute(ctx, &types.ExecuteInput{RunStore: runStore}))
 
 			require.NotNil(t, cmd.UpdatedGate)
 			assert.Equal(t, models.RunGateOverridden, cmd.UpdatedGate.Status)
 			assert.Equal(t, new(models.NewUserActor(overriderID).WithSubject("admin@example.com")), cmd.UpdatedGate.OverriddenBy)
 			assert.Equal(t, tt.wantComment, cmd.UpdatedGate.OverrideComment)
 			assert.Equal(t, models.PolicyCheckOverridden, run.AllPolicyChecks()[0].Status)
+			// An override bypasses the approvals of every policy on the gate.
+			assertGateEvent(t, rec, audit.ActionRunGateOverride, tt.wantActivity,
+				`{"gate_type":"opa_policy","policy_check_id":"stage-1","status":"overridden","policy_ids":["p1","p2"]}`)
 		})
 	}
 }
@@ -299,17 +327,17 @@ func TestSetRunGateDecision_NotPending(t *testing.T) {
 			mockCaller := auth.NewMockCaller(t)
 
 			gate := &models.RunGate{
-				Metadata: models.ResourceMetadata{ID: "gate-1"},
+				Metadata: models.ResourceMetadata{ID: gateTestID},
 				Status:   models.RunGateApproved,
 			}
 
 			mockGates := db.NewMockRunGates(t)
-			mockGates.On("GetRunGateByID", mock.Anything, "gate-1").Return(gate, nil)
+			mockGates.On("GetRunGateByID", mock.Anything, gateTestID).Return(gate, nil)
 
 			cmd := &SetRunGateDecision{
 				dbClient: &db.Client{RunGates: mockGates},
 				in: &SetRunGateDecisionInput{
-					GateID: "gate-1", Decision: decision, Caller: mockCaller,
+					GateID: gateTestID, Decision: decision, Caller: mockCaller,
 				},
 			}
 			err := cmd.Execute(context.Background(), &types.ExecuteInput{RunStore: store.NewRunStore(&db.Client{})})
@@ -317,6 +345,28 @@ func TestSetRunGateDecision_NotPending(t *testing.T) {
 			assert.Equal(t, errors.EConflict, errors.ErrorCode(err))
 		})
 	}
+}
+
+// assertGateEvent asserts the command recorded exactly one audit event, the given gate decision with its details,
+// and its activity event, whose payload is the only place the comment is kept.
+func assertGateEvent(t *testing.T, rec *audittest.Recorder, action audit.Action, activityPayload, details string) {
+	t.Helper()
+	require.Equal(t, []audit.Action{action}, rec.Actions())
+	event := rec.Event(action)
+	assert.Equal(t, []audit.Target{
+		{Type: trn.TypeRunGate, ID: gateTestID},
+		{Type: trn.TypeRun, ID: auditTestRunID},
+	}, event.Targets)
+	assert.Equal(t, "groupA/ws", event.NamespacePathSnapshot)
+	assert.JSONEq(t, details, string(event.Details))
+
+	activityEvents := rec.ActivityEvents()
+	require.Len(t, activityEvents, 1)
+	assert.Equal(t, models.ActionUpdate, activityEvents[0].Action)
+	assert.Equal(t, models.TargetRunGate, activityEvents[0].TargetType)
+	assert.Equal(t, gateTestID, activityEvents[0].TargetID)
+	assert.Equal(t, "groupA/ws", *activityEvents[0].NamespacePath)
+	assert.JSONEq(t, activityPayload, string(activityEvents[0].Payload))
 }
 
 func callerFromCtx(ctx context.Context) auth.Caller {

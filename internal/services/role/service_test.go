@@ -2,6 +2,7 @@ package role
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -395,13 +398,11 @@ func TestCreateRole(t *testing.T) {
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
 				test.expectRole.SetPermissions(test.input.Permissions)
-				mockRoles.On("CreateRole", mock.Anything, test.expectRole).Return(test.expectRole, nil)
-
-				mockActivityEventsDB.On("CreateActivityEvent", mock.Anything, mock.MatchedBy(func(in *models.ActivityEvent) bool {
-					return in.Action == models.ActionCreate &&
-						in.TargetType == models.TargetRole &&
-						in.TargetID == test.expectRole.Metadata.ID
-				})).Return(&models.ActivityEvent{}, nil)
+				mockRoles.On("CreateRole", mock.Anything, test.expectRole).Return(func(_ context.Context, role *models.Role) (*models.Role, error) {
+					created := *role
+					created.Metadata.ID = roleTestRoleID
+					return &created, nil
+				})
 			}
 
 			dbClient := &db.Client{
@@ -409,6 +410,7 @@ func TestCreateRole(t *testing.T) {
 				Transactions:   mockTransactions,
 				ActivityEvents: mockActivityEventsDB,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient)
@@ -417,6 +419,7 @@ func TestCreateRole(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
@@ -424,8 +427,12 @@ func TestCreateRole(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			test.expectRole.Metadata.ID = roleTestRoleID
 			assert.Equal(t, test.expectRole, actualRole)
 			assert.Equal(t, test.expectRole.GetPermissions(), actualRole.GetPermissions())
+
+			roleTestAssertActivity(t, rec, audit.ActionRoleCreate, models.ActionCreate)
+			assert.JSONEq(t, `{"permissions":["configuration_version:create"]}`, string(rec.Event(audit.ActionRoleCreate).Details))
 		})
 	}
 }
@@ -444,6 +451,7 @@ func TestUpdateRole(t *testing.T) {
 			name: "successfully update a role",
 			caller: &auth.UserCaller{
 				User: &models.User{
+					Metadata:            models.ResourceMetadata{ID: testRoleCreatorUserID},
 					Admin:               true,
 					AdminModeExpiration: func() *time.Time { t := time.Now().Add(time.Hour); return &t }(),
 					Email:               "user@email",
@@ -452,7 +460,7 @@ func TestUpdateRole(t *testing.T) {
 			input: &UpdateRoleInput{
 				Role: &models.Role{
 					Metadata: models.ResourceMetadata{
-						ID: "role-1",
+						ID: roleTestRoleID,
 					},
 					Name: "role",
 				},
@@ -463,7 +471,7 @@ func TestUpdateRole(t *testing.T) {
 			},
 			expectRole: &models.Role{
 				Metadata: models.ResourceMetadata{
-					ID: "role-1",
+					ID: roleTestRoleID,
 				},
 				Name: "role",
 			},
@@ -480,7 +488,7 @@ func TestUpdateRole(t *testing.T) {
 			input: &UpdateRoleInput{
 				Role: &models.Role{
 					Metadata: models.ResourceMetadata{
-						ID: "role-1",
+						ID: roleTestRoleID,
 					},
 					Name: "role",
 				},
@@ -561,13 +569,11 @@ func TestUpdateRole(t *testing.T) {
 				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
 				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
 
-				mockRoles.On("UpdateRole", mock.Anything, test.expectRole).Return(test.expectRole, nil)
+				previous := &models.Role{Metadata: test.expectRole.Metadata, Name: test.expectRole.Name, Description: "old description"}
+				previous.SetPermissions([]models.Permission{models.ViewGroupPermission})
+				mockRoles.On("GetRoleByID", mock.Anything, test.expectRole.Metadata.ID).Return(previous, nil)
 
-				mockActivityEventsDB.On("CreateActivityEvent", mock.Anything, mock.MatchedBy(func(in *models.ActivityEvent) bool {
-					return in.Action == models.ActionUpdate &&
-						in.TargetType == models.TargetRole &&
-						in.TargetID == test.expectRole.Metadata.ID
-				})).Return(&models.ActivityEvent{}, nil)
+				mockRoles.On("UpdateRole", mock.Anything, test.expectRole).Return(test.expectRole, nil)
 			}
 
 			dbClient := &db.Client{
@@ -575,6 +581,7 @@ func TestUpdateRole(t *testing.T) {
 				Transactions:   mockTransactions,
 				ActivityEvents: mockActivityEventsDB,
 			}
+			rec := audittest.Stub(t, dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, dbClient)
@@ -592,6 +599,10 @@ func TestUpdateRole(t *testing.T) {
 
 			assert.Equal(t, test.expectRole, actualRole)
 			assert.Equal(t, test.expectPerms, actualRole.GetPermissions())
+
+			roleTestAssertActivity(t, rec, audit.ActionRoleUpdate, models.ActionUpdate)
+			assert.JSONEq(t, `{"changed_fields":["description","permissions"],"permissions_added":["group:create"],"permissions_removed":["group:view"]}`,
+				string(rec.Event(audit.ActionRoleUpdate).Details))
 		})
 	}
 }
@@ -608,6 +619,7 @@ func TestDeleteRole(t *testing.T) {
 			name: "successfully delete a role without force option",
 			caller: &auth.UserCaller{
 				User: &models.User{
+					Metadata:            models.ResourceMetadata{ID: testRoleCreatorUserID},
 					Admin:               true,
 					AdminModeExpiration: func() *time.Time { t := time.Now().Add(time.Hour); return &t }(),
 					Email:               "user@email",
@@ -616,7 +628,7 @@ func TestDeleteRole(t *testing.T) {
 			input: &DeleteRoleInput{
 				Role: &models.Role{
 					Metadata: models.ResourceMetadata{
-						ID: "role-1",
+						ID: roleTestRoleID,
 					},
 				},
 			},
@@ -625,6 +637,7 @@ func TestDeleteRole(t *testing.T) {
 			name: "successfully deleting a role associated with namespace memberships with force option",
 			caller: &auth.UserCaller{
 				User: &models.User{
+					Metadata:            models.ResourceMetadata{ID: testRoleCreatorUserID},
 					Admin:               true,
 					AdminModeExpiration: func() *time.Time { t := time.Now().Add(time.Hour); return &t }(),
 					Email:               "user@email",
@@ -634,7 +647,7 @@ func TestDeleteRole(t *testing.T) {
 			input: &DeleteRoleInput{
 				Role: &models.Role{
 					Metadata: models.ResourceMetadata{
-						ID: "role-1",
+						ID: roleTestRoleID,
 					},
 				},
 				Force: true,
@@ -644,6 +657,7 @@ func TestDeleteRole(t *testing.T) {
 			name: "deleting a role associated with namespace memberships without force option",
 			caller: &auth.UserCaller{
 				User: &models.User{
+					Metadata:            models.ResourceMetadata{ID: testRoleCreatorUserID},
 					Admin:               true,
 					AdminModeExpiration: func() *time.Time { t := time.Now().Add(time.Hour); return &t }(),
 					Email:               "user@email",
@@ -653,7 +667,7 @@ func TestDeleteRole(t *testing.T) {
 			input: &DeleteRoleInput{
 				Role: &models.Role{
 					Metadata: models.ResourceMetadata{
-						ID: "role-1",
+						ID: roleTestRoleID,
 					},
 				},
 			},
@@ -716,14 +730,22 @@ func TestDeleteRole(t *testing.T) {
 			membershipsResult := &db.NamespaceMembershipResult{NamespaceMemberships: test.memberships}
 			mockMemberships.On("GetNamespaceMemberships", mock.Anything, membershipsInput).Return(membershipsResult, nil).Maybe()
 
+			mockTransactions := db.NewMockTransactions(t)
+
 			if test.expectErrorCode == "" {
+				mockTransactions.On("BeginTx", mock.Anything).Return(func(ctx context.Context) (context.Context, error) { return ctx, nil })
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+
 				mockRoles.On("DeleteRole", mock.Anything, test.input.Role).Return(nil)
 			}
 
 			dbClient := db.Client{
 				NamespaceMemberships: mockMemberships,
 				Roles:                mockRoles,
+				Transactions:         mockTransactions,
 			}
+			rec := audittest.Stub(t, &dbClient)
 
 			logger, _ := logger.NewForTest()
 			service := NewService(logger, &dbClient)
@@ -739,12 +761,25 @@ func TestDeleteRole(t *testing.T) {
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, rec.Actions())
 				return
 			}
 
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			// A role delete writes no activity event, as before.
+			assert.Equal(t, []audit.Action{audit.ActionRoleDelete}, rec.Actions())
+			assert.Empty(t, rec.ActivityEvents())
+			expectDetails := `{}`
+			if test.input.Force {
+				expectDetails = fmt.Sprintf(`{"force":true,"deleted_membership_count":%d}`, len(test.memberships))
+				if len(test.memberships) == 0 {
+					expectDetails = `{"force":true}`
+				}
+			}
+			assert.JSONEq(t, expectDetails, string(rec.Event(audit.ActionRoleDelete).Details))
 		})
 	}
 }
@@ -756,4 +791,20 @@ const testRoleCreatorUserID = "9c8b7a6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d"
 // mockCallerActor returns the actor reported by the create-role test's caller.
 func mockCallerActor() models.Actor {
 	return models.NewUserActor(testRoleCreatorUserID)
+}
+
+// roleTestRoleID is the ID of the role the tests create, update and delete.
+const roleTestRoleID = "0193a1b2-0000-7000-8000-000000000201"
+
+// roleTestAssertActivity asserts the audit action written and that its activity event is attributed to the caller.
+func roleTestAssertActivity(t *testing.T, rec *audittest.Recorder, action audit.Action, activityAction models.ActivityEventAction) {
+	t.Helper()
+	assert.Equal(t, []audit.Action{action}, rec.Actions())
+	activityEvents := rec.ActivityEvents()
+	require.Len(t, activityEvents, 1)
+	assert.Equal(t, activityAction, activityEvents[0].Action)
+	assert.Equal(t, models.TargetRole, activityEvents[0].TargetType)
+	assert.Equal(t, roleTestRoleID, activityEvents[0].TargetID)
+	assert.Equal(t, testRoleCreatorUserID, *activityEvents[0].UserID)
+	assert.Nil(t, activityEvents[0].NamespacePath)
 }

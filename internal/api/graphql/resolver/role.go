@@ -375,23 +375,32 @@ func RegisterRoleLoader(collection *loader.Collection) {
 	collection.Register(roleLoaderKey, roleBatchFunc)
 }
 
-func loadRole(ctx context.Context, id string) (*models.Role, error) {
+// queueRole adds a role to the data loader's next batch and returns a function that waits for it, so
+// several can be queued before waiting and go in one batch.
+func queueRole(ctx context.Context, id string) func() (*models.Role, error) {
 	ldr, err := loader.Extract(ctx, roleLoaderKey)
 	if err != nil {
-		return nil, err
+		return func() (*models.Role, error) { return nil, err }
 	}
 
-	data, err := ldr.Load(ctx, dataloader.StringKey(id))()
-	if err != nil {
-		return nil, err
-	}
+	thunk := ldr.Load(ctx, dataloader.StringKey(id))
+	return func() (*models.Role, error) {
+		data, err := thunk()
+		if err != nil {
+			return nil, err
+		}
 
-	vp, ok := data.(models.Role)
-	if !ok {
-		return nil, errors.New("Wrong type")
-	}
+		vp, ok := data.(models.Role)
+		if !ok {
+			return nil, errors.New("Wrong type")
+		}
 
-	return &vp, nil
+		return &vp, nil
+	}
+}
+
+func loadRole(ctx context.Context, id string) (*models.Role, error) {
+	return queueRole(ctx, id)()
 }
 
 func roleBatchFunc(ctx context.Context, ids []string) (loader.DataBatch, error) {

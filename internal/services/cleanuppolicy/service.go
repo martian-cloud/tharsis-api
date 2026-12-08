@@ -7,7 +7,7 @@ import (
 	"context"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/activity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
@@ -136,13 +136,20 @@ func (s *service) GetCleanupPoliciesByIDs(ctx context.Context, ids []string) ([]
 		return nil, errors.Wrap(err, "failed to get cleanup policies", errors.WithSpan(span))
 	}
 
+	// Policies the caller can't view are left out rather than failing the whole request, so one inaccessible ID in
+	// a batch doesn't hide the rest.
+	var policies []*models.CleanupPolicy
 	for _, p := range result {
-		if err = caller.RequireAccessToInheritableResource(ctx, types.CleanupPolicyModelType, auth.WithNamespacePath(p.NamespacePath())); err != nil {
+		err = caller.RequireAccessToInheritableResource(ctx, types.CleanupPolicyModelType, auth.WithNamespacePath(p.NamespacePath()))
+		if code := errors.ErrorCode(err); err != nil && code != errors.EForbidden && code != errors.ENotFound {
 			return nil, errors.Wrap(err, "permission check failed", errors.WithSpan(span))
+		}
+		if err == nil {
+			policies = append(policies, p)
 		}
 	}
 
-	return result, nil
+	return policies, nil
 }
 
 func (s *service) GetEffectiveCleanupPolicies(ctx context.Context, namespacePath string) ([]*models.CleanupPolicy, error) {
@@ -240,20 +247,13 @@ func (s *service) CreateCleanupPolicy(ctx context.Context, input *CreateCleanupP
 		return nil, errors.Wrap(err, "failed to create cleanup policy", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient, &activity.CreateActivityEventInput{
-		NamespacePath: &input.NamespacePath,
-		Action:        models.ActionCreate,
-		TargetType:    models.TargetCleanupPolicy,
-		TargetID:      created.Metadata.ID,
-	}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.CleanupPolicyCreate(created, input.NamespacePath)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Created a cleanup policy.", "policyTRN", created.Metadata.TRN)
 
 	return created, nil
 }
@@ -280,6 +280,9 @@ func (s *service) UpdateCleanupPolicy(ctx context.Context, input *UpdateCleanupP
 		return nil, errors.Wrap(err, "permission check failed", errors.WithSpan(span))
 	}
 
+	// The update replaces fields of policy, so the audit event's changed fields compare against a copy.
+	previous := *policy
+
 	if input.Version != nil {
 		policy.Metadata.Version = *input.Version
 	}
@@ -288,13 +291,20 @@ func (s *service) UpdateCleanupPolicy(ctx context.Context, input *UpdateCleanupP
 		policy.Disabled = *input.Disabled
 	}
 
+	// Omitted rules are kept, so an update can change only disabled.
 	switch policy.Kind {
 	case models.CleanupRuleKindTerraformModules:
-		policy.TerraformModulePolicyData = input.TerraformModulePolicyData
+		if input.TerraformModulePolicyData != nil {
+			policy.TerraformModulePolicyData = input.TerraformModulePolicyData
+		}
 	case models.CleanupRuleKindTerraformProviders:
-		policy.TerraformProviderPolicyData = input.TerraformProviderPolicyData
+		if input.TerraformProviderPolicyData != nil {
+			policy.TerraformProviderPolicyData = input.TerraformProviderPolicyData
+		}
 	case models.CleanupRuleKindRuns:
-		policy.RunPolicyData = input.RunPolicyData
+		if input.RunPolicyData != nil {
+			policy.RunPolicyData = input.RunPolicyData
+		}
 	}
 
 	if vErr := policy.Validate(); vErr != nil {
@@ -317,20 +327,13 @@ func (s *service) UpdateCleanupPolicy(ctx context.Context, input *UpdateCleanupP
 		return nil, errors.Wrap(err, "failed to update cleanup policy", errors.WithSpan(span))
 	}
 
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient, &activity.CreateActivityEventInput{
-		NamespacePath: new(policy.NamespacePath()),
-		Action:        models.ActionUpdate,
-		TargetType:    models.TargetCleanupPolicy,
-		TargetID:      updated.Metadata.ID,
-	}); err != nil {
-		return nil, errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.CleanupPolicyUpdate(&previous, updated, policy.NamespacePath())); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	if err = s.dbClient.Transactions.CommitTx(txContext); err != nil {
 		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
 	}
-
-	s.logger.WithContextFields(ctx).Infow("Updated a cleanup policy.", "policyTRN", updated.Metadata.TRN)
 
 	return updated, nil
 }
@@ -376,28 +379,8 @@ func (s *service) DeleteCleanupPolicy(ctx context.Context, input *DeleteCleanupP
 		return errors.Wrap(err, "failed to delete cleanup policy", errors.WithSpan(span))
 	}
 
-	var ownerTargetType models.ActivityEventTargetType
-	var ownerTargetID string
-	if policy.GroupID != nil {
-		ownerTargetType = models.TargetGroup
-		ownerTargetID = *policy.GroupID
-	} else {
-		ownerTargetType = models.TargetWorkspace
-		ownerTargetID = *policy.WorkspaceID
-	}
-
-	if _, err = activity.CreateActivityEvent(txContext, s.dbClient, &activity.CreateActivityEventInput{
-		NamespacePath: new(policy.NamespacePath()),
-		Action:        models.ActionDeleteChildResource,
-		TargetType:    ownerTargetType,
-		TargetID:      ownerTargetID,
-		Payload: &models.ActivityEventDeleteChildResourcePayload{
-			Name: string(policy.Kind),
-			ID:   policy.Metadata.ID,
-			Type: string(models.TargetCleanupPolicy),
-		},
-	}); err != nil {
-		return errors.Wrap(err, "failed to create activity event", errors.WithSpan(span))
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.CleanupPolicyDelete(policy, policy.NamespacePath())); err != nil {
+		return errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
 	}
 
 	return s.dbClient.Transactions.CommitTx(txContext)
