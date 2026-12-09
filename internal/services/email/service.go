@@ -22,15 +22,12 @@ var recipientClicks = metric.NewCounter("email_recipient_clicks_total", "Number 
 // Service is the interface for the email delivery subsystem.
 type Service interface {
 	GetOutboxItemByID(ctx context.Context, id string) (*models.EmailOutboxItem, error)
-	GetOutboxItemByTRN(ctx context.Context, trn string) (*models.EmailOutboxItem, error)
 	GetOutboxItemsByIDs(ctx context.Context, ids []string) ([]models.EmailOutboxItem, error)
 	GetOutboxItems(ctx context.Context, input *db.GetEmailOutboxItemsInput) (*db.EmailOutboxItemsResult, error)
 	GetRecipientByID(ctx context.Context, id string) (*models.EmailRecipient, error)
-	GetRecipientByTRN(ctx context.Context, trn string) (*models.EmailRecipient, error)
 	GetRecipients(ctx context.Context, input *db.GetEmailRecipientsInput) (*db.EmailRecipientsResult, error)
 	GetRecipientStats(ctx context.Context, emailOutboxItemID string) (*db.EmailRecipientStatsResult, error)
 	GetSuppressionByID(ctx context.Context, id string) (*models.EmailSuppression, error)
-	GetSuppressionByTRN(ctx context.Context, trn string) (*models.EmailSuppression, error)
 	GetSuppressions(ctx context.Context, input *db.GetEmailSuppressionsInput) (*db.EmailSuppressionsResult, error)
 	DeleteSuppression(ctx context.Context, input *DeleteSuppressionInput) error
 	MarkRecipientClicked(ctx context.Context, id string) (*models.EmailRecipient, error)
@@ -70,26 +67,6 @@ func (s *service) GetOutboxItemByID(ctx context.Context, id string) (*models.Ema
 
 	if outbox == nil {
 		return nil, errors.New("email outbox with id %s not found", id, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	return outbox, nil
-}
-
-func (s *service) GetOutboxItemByTRN(ctx context.Context, trn string) (*models.EmailOutboxItem, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetOutboxItemByTRN")
-	defer span.End()
-
-	if err := s.requireAdmin(ctx); err != nil {
-		return nil, errors.Wrap(err, "permission check failed", errors.WithSpan(span))
-	}
-
-	outbox, err := s.dbClient.EmailOutboxItems.GetOutboxItemByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get email outbox", errors.WithSpan(span))
-	}
-
-	if outbox == nil {
-		return nil, errors.New("email outbox with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
 	}
 
 	return outbox, nil
@@ -171,12 +148,8 @@ func (s *service) MarkRecipientClicked(ctx context.Context, id string) (*models.
 		return nil, errors.Wrap(err, "failed to get email recipient", errors.WithSpan(span))
 	}
 
-	if recipient == nil {
-		return nil, errors.New("email recipient with id %s not found", id, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	if !strings.EqualFold(recipient.Address, userCaller.User.Email) {
-		return nil, errors.New("caller is not the recipient", errors.WithErrorCode(errors.EForbidden), errors.WithSpan(span))
+	if recipient == nil || !strings.EqualFold(recipient.Address, userCaller.User.Email) {
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if !recipient.MarkClicked() {
@@ -191,26 +164,6 @@ func (s *service) MarkRecipientClicked(ctx context.Context, id string) (*models.
 	recipientClicks.Inc()
 
 	return updated, nil
-}
-
-func (s *service) GetRecipientByTRN(ctx context.Context, trn string) (*models.EmailRecipient, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetRecipientByTRN")
-	defer span.End()
-
-	if err := s.requireAdmin(ctx); err != nil {
-		return nil, errors.Wrap(err, "permission check failed", errors.WithSpan(span))
-	}
-
-	recipient, err := s.dbClient.EmailRecipients.GetRecipientByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get email recipient", errors.WithSpan(span))
-	}
-
-	if recipient == nil {
-		return nil, errors.New("email recipient with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	return recipient, nil
 }
 
 func (s *service) GetRecipients(ctx context.Context, input *db.GetEmailRecipientsInput) (*db.EmailRecipientsResult, error) {
@@ -260,26 +213,6 @@ func (s *service) GetSuppressionByID(ctx context.Context, id string) (*models.Em
 
 	if suppression == nil {
 		return nil, errors.New("email suppression with id %s not found", id, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	return suppression, nil
-}
-
-func (s *service) GetSuppressionByTRN(ctx context.Context, trn string) (*models.EmailSuppression, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetSuppressionByTRN")
-	defer span.End()
-
-	if err := s.requireAdmin(ctx); err != nil {
-		return nil, errors.Wrap(err, "permission check failed", errors.WithSpan(span))
-	}
-
-	suppression, err := s.dbClient.EmailSuppressions.GetSuppressionByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get email suppression", errors.WithSpan(span))
-	}
-
-	if suppression == nil {
-		return nil, errors.New("email suppression with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
 	}
 
 	return suppression, nil

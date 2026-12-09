@@ -476,36 +476,6 @@ func (_m *MockService) GetRunByNodeID(ctx context.Context, nodeID string) (*mode
 	return r0, r1
 }
 
-// GetRunByTRN provides a mock function with given fields: ctx, trn
-func (_m *MockService) GetRunByTRN(ctx context.Context, trn string) (*models.Run, error) {
-	ret := _m.Called(ctx, trn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetRunByTRN")
-	}
-
-	var r0 *models.Run
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.Run, error)); ok {
-		return rf(ctx, trn)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) *models.Run); ok {
-		r0 = rf(ctx, trn)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.Run)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, trn)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
 // GetRunGateApprovalByID provides a mock function with given fields: ctx, id
 func (_m *MockService) GetRunGateApprovalByID(ctx context.Context, id string) (*models.RunGateApproval, error) {
 	ret := _m.Called(ctx, id)
@@ -529,36 +499,6 @@ func (_m *MockService) GetRunGateApprovalByID(ctx context.Context, id string) (*
 
 	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
 		r1 = rf(ctx, id)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
-// GetRunGateApprovalByTRN provides a mock function with given fields: ctx, trn
-func (_m *MockService) GetRunGateApprovalByTRN(ctx context.Context, trn string) (*models.RunGateApproval, error) {
-	ret := _m.Called(ctx, trn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetRunGateApprovalByTRN")
-	}
-
-	var r0 *models.RunGateApproval
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.RunGateApproval, error)); ok {
-		return rf(ctx, trn)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) *models.RunGateApproval); ok {
-		r0 = rf(ctx, trn)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.RunGateApproval)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, trn)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -619,36 +559,6 @@ func (_m *MockService) GetRunGateByID(ctx context.Context, id string) (*models.R
 
 	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
 		r1 = rf(ctx, id)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
-// GetRunGateByTRN provides a mock function with given fields: ctx, trn
-func (_m *MockService) GetRunGateByTRN(ctx context.Context, trn string) (*models.RunGate, error) {
-	ret := _m.Called(ctx, trn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetRunGateByTRN")
-	}
-
-	var r0 *models.RunGate
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.RunGate, error)); ok {
-		return rf(ctx, trn)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) *models.RunGate); ok {
-		r0 = rf(ctx, trn)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.RunGate)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, trn)
 	} else {
 		r1 = ret.Error(1)
 	}

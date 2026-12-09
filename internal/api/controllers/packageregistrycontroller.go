@@ -9,7 +9,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/middleware"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/packageregistry"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	terrors "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
@@ -22,7 +22,7 @@ type packageRegistryController struct {
 	respWriter        response.Writer
 	jwtAuthMiddleware middleware.Handler
 	logger            logger.Logger
-	packageService    packageregistry.Service
+	serviceCatalog    *services.Catalog
 }
 
 // NewPackageRegistryController creates an instance of packageRegistryController
@@ -30,13 +30,13 @@ func NewPackageRegistryController(
 	logger logger.Logger,
 	respWriter response.Writer,
 	jwtAuthMiddleware middleware.Handler,
-	packageService packageregistry.Service,
+	serviceCatalog *services.Catalog,
 ) Controller {
 	return &packageRegistryController{
 		respWriter,
 		jwtAuthMiddleware,
 		logger,
-		packageService,
+		serviceCatalog,
 	}
 }
 
@@ -52,7 +52,7 @@ func (c *packageRegistryController) RegisterRoutes(router chi.Router) {
 func (c *packageRegistryController) UploadPackageVersion(w http.ResponseWriter, r *http.Request) {
 	packageVersionID := gid.FromGlobalID(chi.URLParam(r, "packageVersionId"))
 
-	packageVersion, err := c.packageService.GetPackageVersionByID(r.Context(), packageVersionID)
+	packageVersion, err := c.serviceCatalog.PackageService.GetPackageVersionByID(r.Context(), packageVersionID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -62,7 +62,7 @@ func (c *packageRegistryController) UploadPackageVersion(w http.ResponseWriter, 
 	limitReader := http.MaxBytesReader(w, r.Body, int64(packageRegistryMaxUploadSize))
 	defer limitReader.Close()
 
-	if err := c.packageService.UploadPackageVersion(r.Context(), packageVersion, limitReader); err != nil {
+	if err := c.serviceCatalog.PackageService.UploadPackageVersion(r.Context(), packageVersion, limitReader); err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if stderrors.As(err, &maxBytesErr) {
 			c.respWriter.RespondWithError(r.Context(), w, terrors.New("upload failed, package size exceeds maximum size of %d bytes", packageRegistryMaxUploadSize, terrors.WithErrorCode(errors.ETooLarge)))
@@ -78,13 +78,13 @@ func (c *packageRegistryController) UploadPackageVersion(w http.ResponseWriter, 
 func (c *packageRegistryController) DownloadPackageVersion(w http.ResponseWriter, r *http.Request) {
 	packageVersionID := gid.FromGlobalID(chi.URLParam(r, "packageVersionId"))
 
-	packageVersion, err := c.packageService.GetPackageVersionByID(r.Context(), packageVersionID)
+	packageVersion, err := c.serviceCatalog.PackageService.GetPackageVersionByID(r.Context(), packageVersionID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}
 
-	downloadURL, err := c.packageService.DownloadPackageVersion(r.Context(), packageVersion)
+	downloadURL, err := c.serviceCatalog.PackageService.DownloadPackageVersion(r.Context(), packageVersion)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return

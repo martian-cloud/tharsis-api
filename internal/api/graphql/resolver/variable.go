@@ -284,18 +284,25 @@ func (r *VariableMutationPayloadResolver) Namespace(ctx context.Context) (*Names
 
 	serviceCatalog := getServiceCatalog(ctx)
 
-	group, err := serviceCatalog.GroupService.GetGroupByTRN(ctx, trn.TypeGroup.Build(*r.NamespacePath))
+	groupModel, err := serviceCatalog.FetchModel(ctx, trn.TypeGroup.Build(*r.NamespacePath))
 	if err != nil && errors.ErrorCode(err) != errors.ENotFound {
 		return nil, err
 	}
-	if group != nil {
+
+	if group, ok := groupModel.(*models.Group); err == nil && ok {
 		return &NamespaceResolver{result: &GroupResolver{group: group}}, nil
 	}
 
-	ws, err := serviceCatalog.WorkspaceService.GetWorkspaceByTRN(ctx, trn.TypeWorkspace.Build(*r.NamespacePath))
+	wsModel, err := serviceCatalog.FetchModel(ctx, trn.TypeWorkspace.Build(*r.NamespacePath))
 	if err != nil {
 		return nil, err
 	}
+
+	ws, ok := wsModel.(*models.Workspace)
+	if !ok {
+		return nil, errors.New("expected workspace model type, got %T", wsModel)
+	}
+
 	return &NamespaceResolver{result: &WorkspaceResolver{workspace: ws}}, nil
 }
 

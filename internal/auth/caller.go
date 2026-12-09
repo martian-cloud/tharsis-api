@@ -259,11 +259,15 @@ func (s *SystemCaller) RequireAccessToInheritableResource(_ context.Context, _ t
 }
 
 // UnauthorizedError returns the unauthorized error for this specific caller type
-func (s *SystemCaller) UnauthorizedError(_ context.Context, _ bool) error {
-	return errors.New(
-		"system caller is not authorized to perform this action",
-		errors.WithErrorCode(errors.EForbidden),
-	)
+func (s *SystemCaller) UnauthorizedError(_ context.Context, hasViewerAccess bool) error {
+	forbiddenMsg := "system caller is not authorized to perform this action"
+
+	// The system caller is never denied, so without viewer access the resource doesn't exist.
+	if hasViewerAccess {
+		return errors.New(forbiddenMsg, errors.WithErrorCode(errors.EForbidden))
+	}
+
+	return errors.New("either the requested resource does not exist or the %s", forbiddenMsg, errors.WithErrorCode(errors.ENotFound))
 }
 
 // GetNamespacePermissions returns an empty set. The system caller is always authorized via

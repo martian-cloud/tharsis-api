@@ -11,8 +11,9 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/group"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/run"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
@@ -36,8 +37,7 @@ type orgController struct {
 	respWriter        response.Writer
 	jwtAuthMiddleware middleware.Handler
 	logger            logger.Logger
-	runService        run.Service
-	groupService      group.Service
+	serviceCatalog    *services.Catalog
 }
 
 // NewOrgController creates an instance of orgController
@@ -45,10 +45,9 @@ func NewOrgController(
 	logger logger.Logger,
 	respWriter response.Writer,
 	jwtAuthMiddleware middleware.Handler,
-	runService run.Service,
-	groupService group.Service,
+	serviceCatalog *services.Catalog,
 ) controllers.Controller {
-	return &orgController{respWriter, jwtAuthMiddleware, logger, runService, groupService}
+	return &orgController{respWriter, jwtAuthMiddleware, logger, serviceCatalog}
 }
 
 // RegisterRoutes adds health routes to the router
@@ -69,14 +68,20 @@ func (c *orgController) GetRunQueue(w http.ResponseWriter, r *http.Request) {
 
 	groupPath := convertOrgToGroupPath(org)
 
-	group, err := c.groupService.GetGroupByTRN(r.Context(), trn.TypeGroup.Build(groupPath))
+	model, err := c.serviceCatalog.FetchModel(r.Context(), trn.TypeGroup.Build(groupPath))
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}
 
+	group, ok := model.(*models.Group)
+	if !ok {
+		c.respWriter.RespondWithError(r.Context(), w, errors.New("expected group model type, got %T", model))
+		return
+	}
+
 	sortBy := db.RunSortableFieldCreatedAtDesc
-	result, err := c.runService.GetRuns(r.Context(), &run.GetRunsInput{
+	result, err := c.serviceCatalog.RunService.GetRuns(r.Context(), &run.GetRunsInput{
 		Sort:  &sortBy,
 		Group: group,
 	})

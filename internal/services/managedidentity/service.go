@@ -83,7 +83,6 @@ type MoveManagedIdentityInput struct {
 // Service implements managed identity functionality
 type Service interface {
 	GetManagedIdentityByID(ctx context.Context, id string) (*models.ManagedIdentity, error)
-	GetManagedIdentityByTRN(ctx context.Context, trn string) (*models.ManagedIdentity, error)
 	GetManagedIdentities(ctx context.Context, input *GetManagedIdentitiesInput) (*db.ManagedIdentitiesResult, error)
 	GetManagedIdentitiesByIDs(ctx context.Context, ids []string) ([]models.ManagedIdentity, error)
 	CreateManagedIdentity(ctx context.Context, input *CreateManagedIdentityInput) (*models.ManagedIdentity, error)
@@ -96,7 +95,6 @@ type Service interface {
 	GetManagedIdentityAccessRules(ctx context.Context, managedIdentity *models.ManagedIdentity) ([]models.ManagedIdentityAccessRule, error)
 	GetManagedIdentityAccessRulesByIDs(ctx context.Context, ids []string) ([]models.ManagedIdentityAccessRule, error)
 	GetManagedIdentityAccessRuleByID(ctx context.Context, ruleID string) (*models.ManagedIdentityAccessRule, error)
-	GetManagedIdentityAccessRuleByTRN(ctx context.Context, trn string) (*models.ManagedIdentityAccessRule, error)
 	CreateManagedIdentityAccessRule(ctx context.Context, input *models.ManagedIdentityAccessRule) (*models.ManagedIdentityAccessRule, error)
 	UpdateManagedIdentityAccessRule(ctx context.Context, input *models.ManagedIdentityAccessRule) (*models.ManagedIdentityAccessRule, error)
 	DeleteManagedIdentityAccessRule(ctx context.Context, rule *models.ManagedIdentityAccessRule) error
@@ -147,6 +145,9 @@ func (s *service) GetManagedIdentities(ctx context.Context, input *GetManagedIde
 	} else if input.AliasSourceID != nil {
 		sourceIdentity, gErr := s.getManagedIdentityByID(ctx, *input.AliasSourceID)
 		if gErr != nil {
+			if errors.ErrorCode(gErr) == errors.ENotFound {
+				return nil, caller.UnauthorizedError(ctx, false)
+			}
 			return nil, gErr
 		}
 
@@ -291,6 +292,9 @@ func (s *service) AddManagedIdentityToWorkspace(ctx context.Context, managedIden
 	// Get managed identity that will be added
 	identity, err := s.getManagedIdentityByID(ctx, managedIdentityID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
 		return err
 	}
 
@@ -386,6 +390,9 @@ func (s *service) RemoveManagedIdentityFromWorkspace(ctx context.Context, manage
 	// Get managed identity that will be removed
 	identity, err := s.getManagedIdentityByID(ctx, managedIdentityID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
 		return err
 	}
 
@@ -435,35 +442,10 @@ func (s *service) GetManagedIdentityByID(ctx context.Context, id string) (*model
 	// Get identity from DB
 	identity, err := s.getManagedIdentityByID(ctx, id)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
-	}
-
-	err = caller.RequireAccessToInheritableResource(ctx, types.ManagedIdentityModelType, auth.WithGroupID(identity.GroupID))
-	if err != nil {
-		return nil, err
-	}
-
-	return identity, nil
-}
-
-func (s *service) GetManagedIdentityByTRN(ctx context.Context, trn string) (*models.ManagedIdentity, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetManagedIdentityByTRN")
-	// TODO: Consider setting trace/span attributes for the input.
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	// Get identity from DB
-	identity, err := s.dbClient.ManagedIdentities.GetManagedIdentityByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get managed identity by TRN", errors.WithSpan(span))
-	}
-
-	if identity == nil {
-		return nil, errors.New("managed identity with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound))
 	}
 
 	err = caller.RequireAccessToInheritableResource(ctx, types.ManagedIdentityModelType, auth.WithGroupID(identity.GroupID))
@@ -492,12 +474,10 @@ func (s *service) CreateManagedIdentityAlias(ctx context.Context, input *CreateM
 
 	aliasSourceIdentity, err := s.getManagedIdentityByID(ctx, input.AliasSourceID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
-	}
-
-	// Make sure an alias isn't being aliased.
-	if aliasSourceIdentity.IsAlias() {
-		return nil, errors.New("An alias managed identity must not be created from another alias", errors.WithErrorCode(errors.EInvalid))
 	}
 
 	sourceGroup, err := s.dbClient.Groups.GetGroupByID(ctx, aliasSourceIdentity.GroupID)
@@ -514,6 +494,11 @@ func (s *service) CreateManagedIdentityAlias(ctx context.Context, input *CreateM
 	err = caller.RequirePermission(ctx, models.CreateManagedIdentityPermission, auth.WithGroupID(sourceGroup.Metadata.ID))
 	if err != nil {
 		return nil, err
+	}
+
+	// Make sure an alias isn't being aliased.
+	if aliasSourceIdentity.IsAlias() {
+		return nil, errors.New("An alias managed identity must not be created from another alias", errors.WithErrorCode(errors.EInvalid))
 	}
 
 	newGroup, err := s.dbClient.Groups.GetGroupByID(ctx, input.GroupID)
@@ -625,6 +610,9 @@ func (s *service) DeleteManagedIdentityAlias(ctx context.Context, input *DeleteM
 	if err = caller.RequirePermission(ctx, perm, auth.WithGroupID(input.ManagedIdentity.GroupID)); err != nil {
 		aliasSource, gErr := s.getManagedIdentityByID(ctx, *input.ManagedIdentity.AliasSourceID)
 		if gErr != nil {
+			if errors.ErrorCode(gErr) == errors.ENotFound {
+				return caller.UnauthorizedError(ctx, false)
+			}
 			return gErr
 		}
 
@@ -871,17 +859,20 @@ func (s *service) UpdateManagedIdentity(ctx context.Context, input *UpdateManage
 
 	managedIdentity, err := s.getManagedIdentityByID(ctx, input.ID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
+	}
+
+	err = caller.RequirePermission(ctx, models.UpdateManagedIdentityPermission, auth.WithGroupID(managedIdentity.GroupID))
+	if err != nil {
 		return nil, err
 	}
 
 	// Don't allow updates to a managed identity alias.
 	if managedIdentity.IsAlias() {
 		return nil, errors.New("Only a source managed identity can be updated, not an alias", errors.WithErrorCode(errors.EInvalid))
-	}
-
-	err = caller.RequirePermission(ctx, models.UpdateManagedIdentityPermission, auth.WithGroupID(managedIdentity.GroupID))
-	if err != nil {
-		return nil, err
 	}
 
 	delegate, err := s.getDelegate(managedIdentity.Type)
@@ -1031,42 +1022,14 @@ func (s *service) GetManagedIdentityAccessRuleByID(ctx context.Context, ruleID s
 	}
 
 	if rule == nil {
-		return nil, errors.New("managed identity access rule with ID %s not found", ruleID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	managedIdentity, err := s.getManagedIdentityByID(ctx, rule.ManagedIdentityID)
 	if err != nil {
-		return nil, err
-	}
-
-	err = caller.RequireAccessToInheritableResource(ctx, types.ManagedIdentityModelType, auth.WithGroupID(managedIdentity.GroupID))
-	if err != nil {
-		return nil, err
-	}
-
-	return rule, nil
-}
-
-func (s *service) GetManagedIdentityAccessRuleByTRN(ctx context.Context, trn string) (*models.ManagedIdentityAccessRule, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetManagedIdentityAccessRuleByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	rule, err := s.dbClient.ManagedIdentities.GetManagedIdentityAccessRuleByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get managed identity access rule", errors.WithSpan(span))
-	}
-
-	if rule == nil {
-		return nil, errors.New("managed identity access rule with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound))
-	}
-
-	managedIdentity, err := s.getManagedIdentityByID(ctx, rule.ManagedIdentityID)
-	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
@@ -1094,17 +1057,20 @@ func (s *service) CreateManagedIdentityAccessRule(ctx context.Context, input *mo
 
 	managedIdentity, err := s.getManagedIdentityByID(ctx, input.ManagedIdentityID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
+	}
+
+	err = caller.RequirePermission(ctx, models.UpdateManagedIdentityPermission, auth.WithGroupID(managedIdentity.GroupID))
+	if err != nil {
 		return nil, err
 	}
 
 	// Don't allow creating access rules for an aliased identity.
 	if managedIdentity.IsAlias() {
 		return nil, errors.New("Access rules can be created only for source managed identities, not for aliases", errors.WithErrorCode(errors.EInvalid))
-	}
-
-	err = caller.RequirePermission(ctx, models.UpdateManagedIdentityPermission, auth.WithGroupID(managedIdentity.GroupID))
-	if err != nil {
-		return nil, err
 	}
 
 	if err = s.verifyServiceAccountAccessForGroup(ctx, input.AllowedServiceAccountIDs, managedIdentity.GetGroupPath()); err != nil {
@@ -1173,17 +1139,20 @@ func (s *service) UpdateManagedIdentityAccessRule(ctx context.Context, input *mo
 
 	managedIdentity, err := s.getManagedIdentityByID(ctx, input.ManagedIdentityID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
+	}
+
+	err = caller.RequirePermission(ctx, models.UpdateManagedIdentityPermission, auth.WithGroupID(managedIdentity.GroupID))
+	if err != nil {
 		return nil, err
 	}
 
 	// Don't allow updating access rules for managed identity aliases.
 	if managedIdentity.IsAlias() {
 		return nil, errors.New("Access rules can be updated only for source managed identities, not for aliases", errors.WithErrorCode(errors.EInvalid))
-	}
-
-	err = caller.RequirePermission(ctx, models.UpdateManagedIdentityPermission, auth.WithGroupID(managedIdentity.GroupID))
-	if err != nil {
-		return nil, err
 	}
 
 	if err = s.verifyServiceAccountAccessForGroup(ctx, input.AllowedServiceAccountIDs, managedIdentity.GetGroupPath()); err != nil {
@@ -1230,6 +1199,9 @@ func (s *service) DeleteManagedIdentityAccessRule(ctx context.Context, rule *mod
 
 	managedIdentity, err := s.getManagedIdentityByID(ctx, rule.ManagedIdentityID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
 		return err
 	}
 
@@ -1395,7 +1367,10 @@ func (s *service) MoveManagedIdentity(ctx context.Context, input *MoveManagedIde
 
 	managedIdentity, err := s.getManagedIdentityByID(ctx, input.ManagedIdentityID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get managed identity", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	// Caller must be an owner of both the old group and the new group.
@@ -1575,14 +1550,10 @@ func (s *service) verifyServiceAccountAccessForGroup(ctx context.Context, servic
 			return err
 		}
 
-		if sa == nil {
-			return errors.New("service account with ID %s not found", id, errors.WithErrorCode(errors.ENotFound))
-		}
-
-		saGroupPath := sa.GetGroupPath()
-
-		if groupPath != saGroupPath && !utils.IsDescendantOfPath(groupPath, saGroupPath) {
-			return errors.New("service account %s is outside the scope of group %s", sa.GetResourcePath(), groupPath, errors.WithErrorCode(errors.EInvalid))
+		// A service account outside the group's scope gets the same error as a missing one, so the error
+		// doesn't reveal that it exists somewhere the caller may not be able to see.
+		if sa == nil || (groupPath != sa.GetGroupPath() && !utils.IsDescendantOfPath(groupPath, sa.GetGroupPath())) {
+			return errors.New("service account with ID %s not found in group %s or its parent groups", id, groupPath, errors.WithErrorCode(errors.ENotFound))
 		}
 	}
 	return nil

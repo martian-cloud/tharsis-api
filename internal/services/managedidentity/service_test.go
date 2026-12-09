@@ -14,6 +14,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/namespace/utils"
@@ -189,6 +190,7 @@ func TestGetManagedIdentities(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockManagedIdentities := db.NewMockManagedIdentities(t)
 
 			if test.input.NamespacePath != "" {
@@ -549,6 +551,8 @@ func TestAddManagedIdentityToWorkspace(t *testing.T) {
 			mockWorkspaces := workspace.NewMockService(t)
 			mockTransactions := db.NewMockTransactions(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
+			mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.ManagedIdentityModelType, mock.Anything).Return(nil).Maybe()
 			mockResourceLimits := db.NewMockResourceLimits(t)
 
 			mockCaller.On("RequirePermission", mock.Anything, models.UpdateWorkspacePermission, mock.Anything).Return(test.authError)
@@ -698,6 +702,7 @@ func TestRemoveManagedIdentityFromWorkspace(t *testing.T) {
 			mockWorkspaces := workspace.NewMockService(t)
 			mockTransactions := db.NewMockTransactions(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			mockCaller.On("RequirePermission", mock.Anything, models.UpdateWorkspacePermission, mock.Anything).Return(test.authError)
 
@@ -796,6 +801,7 @@ func TestGetManagedIdentityByID(t *testing.T) {
 
 			mockManagedIdentities := db.NewMockManagedIdentities(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			mockManagedIdentities.On("GetManagedIdentityByID", mock.Anything, test.searchID).Return(test.expectManagedIdentity, nil)
 
@@ -819,78 +825,6 @@ func TestGetManagedIdentityByID(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectManagedIdentity, identity)
-		})
-	}
-}
-
-func TestGetManagedIdentityByTRN(t *testing.T) {
-	sampleManagedIdentity := &models.ManagedIdentity{
-		Metadata: models.ResourceMetadata{
-			ID:  "managed-identity-id-1",
-			TRN: trn.TypeManagedIdentity.Build("managed-identity-gid-1"),
-		},
-		GroupID: "group-1",
-	}
-
-	type testCase struct {
-		name            string
-		trn             string
-		authError       error
-		managedIdentity *models.ManagedIdentity
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:            "successfully get managed identity by trn",
-			trn:             sampleManagedIdentity.Metadata.TRN,
-			managedIdentity: sampleManagedIdentity,
-		},
-		{
-			name:            "managed identity not found",
-			trn:             sampleManagedIdentity.Metadata.TRN,
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "subject is not authorized to view managed identity",
-			trn:             sampleManagedIdentity.Metadata.TRN,
-			managedIdentity: sampleManagedIdentity,
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockManagedIdentities := db.NewMockManagedIdentities(t)
-
-			mockManagedIdentities.On("GetManagedIdentityByTRN", mock.Anything, test.trn).Return(test.managedIdentity, nil)
-
-			if test.managedIdentity != nil {
-				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.ManagedIdentityModelType, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				ManagedIdentities: mockManagedIdentities,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualManagedIdentity, err := service.GetManagedIdentityByTRN(auth.WithCaller(ctx, mockCaller), test.trn)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			require.NotNil(t, actualManagedIdentity)
-			assert.Equal(t, test.managedIdentity, actualManagedIdentity)
 		})
 	}
 }
@@ -1032,10 +966,12 @@ func TestCreateManagedIdentityAlias(t *testing.T) {
 				Name:          sampleAliasName,
 			},
 			existingManagedIdentity: &models.ManagedIdentity{
+				GroupID:       sampleGroup.Metadata.ID,
 				AliasSourceID: &sampleManagedIdentity.Metadata.ID, // Only populated for aliases.
 			},
-			aliasGroup:      sampleAliasGroup,
-			expectErrorCode: errors.EInvalid,
+			aliasGroup:          sampleAliasGroup,
+			sourceIdentityGroup: sampleGroup,
+			expectErrorCode:     errors.EInvalid,
 		},
 		{
 			name: "negative: invalid name",
@@ -1165,6 +1101,7 @@ func TestCreateManagedIdentityAlias(t *testing.T) {
 			mockGroups := db.NewMockGroups(t)
 			mockTransactions := db.NewMockTransactions(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockResourceLimits := db.NewMockResourceLimits(t)
 
 			if test.authError == nil {
@@ -1529,7 +1466,7 @@ func TestCreateManagedIdentity(t *testing.T) {
 				},
 			},
 			expectErrorCode:  errors.ENotFound,
-			expectError:      "service account with ID non-existent-service-account not found",
+			expectError:      "service account with ID non-existent-service-account not found in group some/resource or its parent groups",
 			limit:            5, // enables mock On calls
 			injectMIPerGroup: 5,
 		},
@@ -1565,8 +1502,8 @@ func TestCreateManagedIdentity(t *testing.T) {
 					TRN: trn.TypeServiceAccount.Build("outside/scope/service-account"),
 				},
 			},
-			expectErrorCode:  errors.EInvalid,
-			expectError:      "service account outside/scope/service-account is outside the scope of group some/resource",
+			expectErrorCode:  errors.ENotFound,
+			expectError:      "service account with ID outside-scope-1 not found in group some/resource or its parent groups",
 			limit:            5, // enables mock On calls
 			injectMIPerGroup: 5,
 		},
@@ -1661,6 +1598,8 @@ func TestCreateManagedIdentity(t *testing.T) {
 			mockTransactions := db.NewMockTransactions(t)
 			mockDelegate := NewMockDelegate(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
+			mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.ServiceAccountModelType, mock.Anything).Return(nil).Maybe()
 			mockResourceLimits := db.NewMockResourceLimits(t)
 
 			mockManagedIdentities.On("CreateManagedIdentity", mock.Anything, createIdentityInput).Return(sampleManagedIdentity, nil).Maybe()
@@ -1920,7 +1859,7 @@ func TestUpdateManagedIdentity(t *testing.T) {
 				Data:        []byte("this is new data"),
 			},
 			expectErrorCode: errors.ENotFound,
-			expectError:     "managed identity with ID non-existent-id not found",
+			expectError:     "not found",
 		},
 		{
 			name: "negative: attempting to update a managed identity alias",
@@ -1958,6 +1897,7 @@ func TestUpdateManagedIdentity(t *testing.T) {
 			mockTransactions := db.NewMockTransactions(t)
 			mockDelegate := NewMockDelegate(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			if test.expectErrorCode == "" || test.setManagedIdentityDataError != nil {
 				mockDelegate.On("SetManagedIdentityData", mock.Anything, test.existingManagedIdentity, test.input.Data).
@@ -1981,7 +1921,7 @@ func TestUpdateManagedIdentity(t *testing.T) {
 
 			mockManagedIdentities.On("GetManagedIdentityByID", mock.Anything, test.input.ID).Return(test.existingManagedIdentity, nil)
 
-			if test.existingManagedIdentity != nil && !test.existingManagedIdentity.IsAlias() {
+			if test.existingManagedIdentity != nil {
 				mockCaller.On("RequirePermission", mock.Anything, models.UpdateManagedIdentityPermission, mock.Anything).Return(test.authError)
 			}
 
@@ -2295,6 +2235,7 @@ func TestGetManagedIdentityAccessRule(t *testing.T) {
 
 			mockManagedIdentities := db.NewMockManagedIdentities(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			mockManagedIdentities.On("GetManagedIdentityAccessRuleByID", mock.Anything, test.searchID).Return(test.expectAccessRule, nil)
 			mockManagedIdentities.On("GetManagedIdentityByID", mock.Anything, sampleManagedIdentity.Metadata.ID).Return(sampleManagedIdentity, nil).Maybe()
@@ -2319,89 +2260,6 @@ func TestGetManagedIdentityAccessRule(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectAccessRule, rule)
-		})
-	}
-}
-
-func TestGetManagedIdentityAccessRuleByTRN(t *testing.T) {
-	sampleAccessRule := &models.ManagedIdentityAccessRule{
-		Metadata: models.ResourceMetadata{
-			ID:  "access-rule-id-1",
-			TRN: trn.TypeManagedIdentityAccessRule.Build("access-rule-gid-1"),
-		},
-		ManagedIdentityID: "managed-identity-id-1",
-		Type:              models.ManagedIdentityAccessRuleEligiblePrincipals,
-		RunStage:          models.JobPlanType,
-	}
-
-	type testCase struct {
-		name            string
-		trn             string
-		authError       error
-		accessRule      *models.ManagedIdentityAccessRule
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:       "successfully get managed identity access rule by trn",
-			trn:        sampleAccessRule.Metadata.TRN,
-			accessRule: sampleAccessRule,
-		},
-		{
-			name:            "managed identity access rule not found",
-			trn:             sampleAccessRule.Metadata.TRN,
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "subject is not authorized to view managed identity access rule",
-			trn:             sampleAccessRule.Metadata.TRN,
-			accessRule:      sampleAccessRule,
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockManagedIdentities := db.NewMockManagedIdentities(t)
-
-			mockManagedIdentities.On("GetManagedIdentityAccessRuleByTRN", mock.Anything, test.trn).Return(test.accessRule, nil)
-
-			if test.accessRule != nil {
-				mockManagedIdentities.On("GetManagedIdentityByID", mock.Anything, test.accessRule.ManagedIdentityID).Return(&models.ManagedIdentity{
-					Metadata: models.ResourceMetadata{
-						ID: test.accessRule.ManagedIdentityID,
-					},
-					GroupID: "some-group-id",
-				}, nil)
-			}
-
-			if test.accessRule != nil {
-				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.ManagedIdentityModelType, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				ManagedIdentities: mockManagedIdentities,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualAccessRule, err := service.GetManagedIdentityAccessRuleByTRN(auth.WithCaller(ctx, mockCaller), test.trn)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			require.NotNil(t, actualAccessRule)
-			assert.Equal(t, test.accessRule, actualAccessRule)
 		})
 	}
 }
@@ -2479,7 +2337,7 @@ func TestCreateManagedIdentityAccessRule(t *testing.T) {
 					TRN: trn.TypeServiceAccount.Build("out/of/scope/service-account"),
 				},
 			},
-			expectErrorCode: errors.EInvalid,
+			expectErrorCode: errors.ENotFound,
 		},
 		{
 			name:  "negative: attempting to create access rule for a managed identity alias",
@@ -2518,6 +2376,8 @@ func TestCreateManagedIdentityAccessRule(t *testing.T) {
 			mockServiceAccounts := db.NewMockServiceAccounts(t)
 			mockTransactions := db.NewMockTransactions(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
+			mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.ServiceAccountModelType, mock.Anything).Return(nil).Maybe()
 			mockResourceLimits := db.NewMockResourceLimits(t)
 
 			if (test.expectErrorCode == "") || test.exceedsLimit {
@@ -2534,7 +2394,7 @@ func TestCreateManagedIdentityAccessRule(t *testing.T) {
 
 			mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, sampleServiceAccount.Metadata.ID).Return(test.existingServiceAccount, nil).Maybe()
 
-			if test.existingManagedIdentity != nil && !test.existingManagedIdentity.IsAlias() {
+			if test.existingManagedIdentity != nil {
 				mockCaller.On("RequirePermission", mock.Anything, models.UpdateManagedIdentityPermission, mock.Anything).Return(test.authError)
 			}
 
@@ -2665,7 +2525,7 @@ func TestUpdateManagedIdentityAccessRule(t *testing.T) {
 					TRN: trn.TypeServiceAccount.Build("out/of/scope/service-account"),
 				},
 			},
-			expectErrorCode: errors.EInvalid,
+			expectErrorCode: errors.ENotFound,
 		},
 		{
 			name:  "negative: attempting to update access rules for a managed identity alias",
@@ -2693,6 +2553,8 @@ func TestUpdateManagedIdentityAccessRule(t *testing.T) {
 			mockServiceAccounts := db.NewMockServiceAccounts(t)
 			mockTransactions := db.NewMockTransactions(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
+			mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.ServiceAccountModelType, mock.Anything).Return(nil).Maybe()
 
 			if test.expectErrorCode == "" {
 				mockManagedIdentities.On("UpdateManagedIdentityAccessRule", mock.Anything, test.input).Return(test.expectAccessRule, nil)
@@ -2706,7 +2568,7 @@ func TestUpdateManagedIdentityAccessRule(t *testing.T) {
 
 			mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, sampleServiceAccount.Metadata.ID).Return(test.existingServiceAccount, nil).Maybe()
 
-			if test.existingManagedIdentity != nil && !test.existingManagedIdentity.IsAlias() {
+			if test.existingManagedIdentity != nil {
 				mockCaller.On("RequirePermission", mock.Anything, models.UpdateManagedIdentityPermission, mock.Anything).Return(test.authError)
 			}
 
@@ -2814,6 +2676,7 @@ func TestDeleteManagedIdentityAccessRule(t *testing.T) {
 			mockManagedIdentities := db.NewMockManagedIdentities(t)
 			mockTransactions := db.NewMockTransactions(t)
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			if test.expectErrorCode == "" {
 				mockManagedIdentities.On("DeleteManagedIdentityAccessRule", mock.Anything, test.input).Return(nil)
@@ -3499,4 +3362,100 @@ func TestMoveManagedIdentity(t *testing.T) {
 // mockCallerActor returns a valid user actor for mock caller GetActor stubs.
 func mockCallerActor() models.Actor {
 	return models.NewUserActor("9c8b7a6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d")
+}
+
+// A caller with no access to a managed identity gets the caller's denial for a missing ID and for an
+// existing one.
+func TestManagedIdentityIDMethodsMissingMatchesDenied(t *testing.T) {
+	const (
+		identityID  = "identity-1"
+		workspaceID = "workspace-1"
+	)
+
+	existingIdentity := &models.ManagedIdentity{
+		Metadata:      models.ResourceMetadata{ID: identityID},
+		GroupID:       "group-1",
+		AliasSourceID: ptr.String("source-identity"),
+	}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc *service) error
+	}{
+		{
+			name: "GetManagedIdentityByID",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetManagedIdentityByID(ctx, identityID)
+
+				return err
+			},
+		},
+		{
+			name: "UpdateManagedIdentity",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.UpdateManagedIdentity(ctx, &UpdateManagedIdentityInput{ID: identityID})
+
+				return err
+			},
+		},
+		{
+			name: "MoveManagedIdentity",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.MoveManagedIdentity(ctx, &MoveManagedIdentityInput{ManagedIdentityID: identityID, NewGroupID: "group-2"})
+
+				return err
+			},
+		},
+		{
+			name: "CreateManagedIdentityAccessRule",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.CreateManagedIdentityAccessRule(ctx, &models.ManagedIdentityAccessRule{
+					ManagedIdentityID: identityID,
+					Type:              models.ManagedIdentityAccessRuleEligiblePrincipals,
+					RunStage:          models.JobPlanType,
+				})
+				return err
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(exists bool) error {
+				mockIdentities := db.NewMockManagedIdentities(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				var found *models.ManagedIdentity
+				if exists {
+					found = existingIdentity
+				}
+
+				mockIdentities.On("GetManagedIdentityByID", mock.Anything, identityID).Return(found, nil)
+
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+
+				// The caller can update the target workspace, but nothing else.
+				mockAuthorizer.On("RequireAccess", mock.Anything, []models.Permission{models.UpdateWorkspacePermission}, mock.Anything).Return(nil).Maybe()
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				mockAuthorizer.On("RequireAccessToInheritableResource", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+
+				svc := &service{dbClient: &db.Client{ManagedIdentities: mockIdentities}}
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
+		})
+	}
 }

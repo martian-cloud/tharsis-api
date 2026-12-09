@@ -10,6 +10,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/vcs"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
@@ -115,10 +116,10 @@ type gitHubWebhookRequest struct {
 }
 
 type vcsController struct {
-	logger        logger.Logger
-	respWriter    response.Writer
-	authenticator auth.Authenticator
-	vcsService    vcs.Service
+	logger         logger.Logger
+	respWriter     response.Writer
+	authenticator  auth.Authenticator
+	serviceCatalog *services.Catalog
 }
 
 // NewVCSController creates an instance of vcsController.
@@ -126,13 +127,13 @@ func NewVCSController(
 	logger logger.Logger,
 	respWriter response.Writer,
 	authenticator auth.Authenticator,
-	vcsService vcs.Service,
+	serviceCatalog *services.Catalog,
 ) Controller {
 	return &vcsController{
 		logger,
 		respWriter,
 		authenticator,
-		vcsService,
+		serviceCatalog,
 	}
 }
 
@@ -157,7 +158,7 @@ func (c *vcsController) OAuthHandler(w http.ResponseWriter, r *http.Request) {
 	// Use the system caller.
 	request := r.WithContext(auth.WithCaller(r.Context(), &auth.SystemCaller{}))
 
-	if err := c.vcsService.ProcessOAuth(request.Context(), &vcs.ProcessOAuthInput{
+	if err := c.serviceCatalog.VCSService.ProcessOAuth(request.Context(), &vcs.ProcessOAuthInput{
 		AuthorizationCode: queries.Get("code"),
 		State:             queries.Get("state"),
 	}); err != nil {
@@ -226,7 +227,7 @@ func (c *vcsController) gitLabHandler(r *http.Request) error {
 		sender = req.User.Username
 	}
 
-	return c.vcsService.ProcessWebhookEvent(r.Context(), &vcs.ProcessWebhookEventInput{
+	return c.serviceCatalog.VCSService.ProcessWebhookEvent(r.Context(), &vcs.ProcessWebhookEventInput{
 		Action:             req.ObjectAttributes.Action,
 		HeadCommitID:       req.ObjectAttributes.LastCommit.ID,
 		EventHeader:        r.Header.Get(gitLabEventHeader),
@@ -248,7 +249,7 @@ func (c *vcsController) gitHubHandler(r *http.Request) error {
 		return err
 	}
 
-	return c.vcsService.ProcessWebhookEvent(r.Context(), &vcs.ProcessWebhookEventInput{
+	return c.serviceCatalog.VCSService.ProcessWebhookEvent(r.Context(), &vcs.ProcessWebhookEventInput{
 		Action:             req.Action,
 		HeadCommitID:       req.PullRequest.Head.CommitSHA,
 		EventHeader:        r.Header.Get(gitHubEventHeader),

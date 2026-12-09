@@ -158,7 +158,6 @@ type Service interface {
 	ClaimJobsForCleanup(ctx context.Context, input *ClaimJobsForCleanupInput) ([]models.Job, error)
 	MarkJobsCleanedUp(ctx context.Context, input *MarkJobsCleanedUpInput) error
 	GetJobByID(ctx context.Context, jobID string) (*models.Job, error)
-	GetJobByTRN(ctx context.Context, trn string) (*models.Job, error)
 	GetJobsByIDs(ctx context.Context, idList []string) ([]models.Job, error)
 	GetJobs(ctx context.Context, input *GetJobsInput) (*db.JobsResult, error)
 	GetLatestJobForRun(ctx context.Context, run *models.Run) (*models.Job, error)
@@ -216,40 +215,10 @@ func (s *service) GetJobByID(ctx context.Context, jobID string) (*models.Job, er
 	}
 
 	if job == nil {
-		return nil, errors.New("Job with ID %s not found", jobID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewJobPermission, auth.WithJobID(jobID), auth.WithWorkspaceID(job.WorkspaceID))
-	if err != nil {
-		return nil, err
-	}
-
-	return job, nil
-}
-
-func (s *service) GetJobByTRN(ctx context.Context, trn string) (*models.Job, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetJobByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	job, err := s.dbClient.Jobs.GetJobByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(
-			err,
-			"Failed to get job",
-			errors.WithSpan(span),
-		)
-	}
-
-	if job == nil {
-		return nil, errors.New("Job with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	err = caller.RequirePermission(ctx, models.ViewJobPermission, auth.WithJobID(job.Metadata.ID), auth.WithWorkspaceID(job.WorkspaceID))
 	if err != nil {
 		return nil, err
 	}
@@ -309,7 +278,7 @@ func (s *service) GetJobs(ctx context.Context, input *GetJobsInput) (*db.JobsRes
 			return nil, rErr
 		}
 		if runner == nil {
-			return nil, errors.New("runner not found with ID: %s", *input.RunnerID, errors.WithErrorCode(errors.ENotFound))
+			return nil, caller.UnauthorizedError(ctx, false)
 		}
 		if rErr = rnr.RequireViewerAccessToRunnerResource(ctx, runner); rErr != nil {
 			return nil, rErr
@@ -387,7 +356,7 @@ func (s *service) SetJobStatus(ctx context.Context, jobID string, status models.
 	}
 
 	if job == nil {
-		return nil, errors.New("job with ID %s not found", jobID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateJobPermission, auth.WithJobID(jobID), auth.WithWorkspaceID(job.WorkspaceID))
@@ -521,7 +490,7 @@ func (s *service) SaveJobResourceUsage(ctx context.Context, jobID string, metric
 	}
 
 	if job == nil {
-		return nil, errors.New("job with ID %s not found", jobID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateJobPermission, auth.WithJobID(jobID), auth.WithWorkspaceID(job.WorkspaceID))
@@ -559,7 +528,7 @@ func (s *service) SubscribeToJobs(ctx context.Context, options *SubscribeToJobsI
 			return nil, rErr
 		}
 		if runner == nil {
-			return nil, errors.New("runner not found with ID: %s", *options.RunnerID, errors.WithErrorCode(errors.ENotFound))
+			return nil, caller.UnauthorizedError(ctx, false)
 		}
 		if rErr = rnr.RequireViewerAccessToRunnerResource(ctx, runner); rErr != nil {
 			return nil, rErr
@@ -648,7 +617,7 @@ func (s *service) SubscribeToCancellationEvent(ctx context.Context, options *Can
 
 	job, err := s.GetJobByID(ctx, jobID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get job", errors.WithSpan(span))
+		return nil, err
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewJobPermission, auth.WithJobID(job.Metadata.ID), auth.WithWorkspaceID(job.WorkspaceID))
@@ -762,7 +731,7 @@ func (s *service) ClaimJob(ctx context.Context, runnerID string) (*ClaimJobRespo
 	}
 
 	if runner == nil {
-		return nil, errors.New("runner with id %s not found", errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.ClaimJobPermission, auth.WithRunnerID(runner.Metadata.ID))
@@ -883,11 +852,11 @@ func (s *service) JobDispatched(ctx context.Context, jobID string, dispatcherDat
 	}
 
 	if job == nil {
-		return errors.New("job with ID %s not found", jobID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return caller.UnauthorizedError(ctx, false)
 	}
 
 	if job.RunnerID == nil {
-		return errors.New("job with ID %s has no assigned runner", jobID, errors.WithErrorCode(errors.EInvalid), errors.WithSpan(span))
+		return caller.UnauthorizedError(ctx, false)
 	}
 
 	// A runner may only report dispatch for a job dispatched by a runner its service account is
@@ -923,7 +892,7 @@ func (s *service) ClaimJobsForCleanup(ctx context.Context, input *ClaimJobsForCl
 	}
 
 	if runner == nil {
-		return nil, errors.New("runner with id %s not found", input.RunnerID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	// Reuse the claim permission: a runner caller passes only when its service account is assigned to
@@ -965,7 +934,7 @@ func (s *service) MarkJobsCleanedUp(ctx context.Context, input *MarkJobsCleanedU
 	}
 
 	if runner == nil {
-		return errors.New("runner with id %s not found", input.RunnerID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return caller.UnauthorizedError(ctx, false)
 	}
 
 	// A runner may only mark jobs for a runner its service account is assigned to; the DB update is
@@ -992,7 +961,10 @@ func (s *service) SubscribeToLogStreamEvents(ctx context.Context, options *LogSt
 
 	job, err := s.getJobByID(ctx, options.JobID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get job by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewJobPermission, auth.WithJobID(job.Metadata.ID),
@@ -1028,7 +1000,10 @@ func (s *service) WriteLogs(ctx context.Context, jobID string, startOffset int, 
 
 	job, err := s.getJobByID(ctx, jobID)
 	if err != nil {
-		return 0, errors.Wrap(err, "failed to get job by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return 0, caller.UnauthorizedError(ctx, false)
+		}
+		return 0, err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateJobPermission, auth.WithJobID(jobID),
@@ -1072,7 +1047,10 @@ func (s *service) ReadLogs(ctx context.Context, jobID string, startOffset int, l
 
 	job, err := s.getJobByID(ctx, jobID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get job by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewJobPermission, auth.WithJobID(jobID),
@@ -1115,8 +1093,7 @@ func (s *service) GetRunnerAvailabilityForJob(ctx context.Context, jobID string)
 	}
 
 	if job == nil {
-		return nil, errors.New("Job with ID %s not found", jobID,
-			errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewJobPermission, auth.WithJobID(jobID), auth.WithWorkspaceID(job.WorkspaceID))

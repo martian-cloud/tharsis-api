@@ -244,18 +244,25 @@ func (r *NamespaceMembershipMutationPayloadResolver) Namespace(ctx context.Conte
 
 	serviceCatalog := getServiceCatalog(ctx)
 
-	group, err := serviceCatalog.GroupService.GetGroupByTRN(ctx, trn.TypeGroup.Build(r.NamespaceMembership.Namespace.Path))
+	groupModel, err := serviceCatalog.FetchModel(ctx, trn.TypeGroup.Build(r.NamespaceMembership.Namespace.Path))
 	if err != nil && errors.ErrorCode(err) != errors.ENotFound {
 		return nil, err
 	}
-	if group != nil {
+
+	if group, ok := groupModel.(*models.Group); err == nil && ok {
 		return &NamespaceResolver{result: &GroupResolver{group: group}}, nil
 	}
 
-	ws, err := serviceCatalog.WorkspaceService.GetWorkspaceByTRN(ctx, trn.TypeWorkspace.Build(r.NamespaceMembership.Namespace.Path))
+	wsModel, err := serviceCatalog.FetchModel(ctx, trn.TypeWorkspace.Build(r.NamespaceMembership.Namespace.Path))
 	if err != nil {
 		return nil, err
 	}
+
+	ws, ok := wsModel.(*models.Workspace)
+	if !ok {
+		return nil, errors.New("expected workspace model type, got %T", wsModel)
+	}
+
 	return &NamespaceResolver{result: &WorkspaceResolver{workspace: ws}}, nil
 }
 
@@ -309,21 +316,27 @@ func createNamespaceMembershipMutation(ctx context.Context,
 ) (*NamespaceMembershipMutationPayloadResolver, error) {
 	serviceCatalog := getServiceCatalog(ctx)
 
-	role, err := serviceCatalog.RoleService.GetRoleByTRN(ctx, trn.TypeRole.Build(input.Role))
+	roleID, err := serviceCatalog.FetchModelID(ctx, trn.TypeRole.Build(input.Role))
 	if err != nil {
 		return nil, err
 	}
 
 	createOptions := namespacemembership.CreateNamespaceMembershipInput{
 		NamespacePath: input.NamespacePath,
-		RoleID:        role.Metadata.ID,
+		RoleID:        roleID,
 	}
 
 	if input.Username != nil {
-		user, uErr := serviceCatalog.UserService.GetUserByTRN(ctx, trn.TypeUser.Build(*input.Username))
+		userModel, uErr := serviceCatalog.FetchModel(ctx, trn.TypeUser.Build(*input.Username))
 		if uErr != nil {
 			return nil, uErr
 		}
+
+		user, ok := userModel.(*models.User)
+		if !ok {
+			return nil, errors.New("expected user model type, got %T", userModel)
+		}
+
 		createOptions.User = user
 	}
 
@@ -342,10 +355,16 @@ func createNamespaceMembershipMutation(ctx context.Context,
 	}
 
 	if input.TeamName != nil {
-		team, tErr := serviceCatalog.TeamService.GetTeamByTRN(ctx, trn.TypeTeam.Build(*input.TeamName))
+		teamModel, tErr := serviceCatalog.FetchModel(ctx, trn.TypeTeam.Build(*input.TeamName))
 		if tErr != nil {
 			return nil, tErr
 		}
+
+		team, ok := teamModel.(*models.Team)
+		if !ok {
+			return nil, errors.New("expected team model type, got %T", teamModel)
+		}
+
 		createOptions.Team = team
 	}
 
@@ -387,12 +406,12 @@ func updateNamespaceMembershipMutation(ctx context.Context,
 		namespaceMembership.Metadata.Version = v
 	}
 
-	role, err := serviceCatalog.RoleService.GetRoleByTRN(ctx, trn.TypeRole.Build(input.Role))
+	roleID, err := serviceCatalog.FetchModelID(ctx, trn.TypeRole.Build(input.Role))
 	if err != nil {
 		return nil, err
 	}
 
-	namespaceMembership.RoleID = role.Metadata.ID
+	namespaceMembership.RoleID = roleID
 
 	namespaceMembership, err = serviceCatalog.NamespaceMembershipService.UpdateNamespaceMembership(ctx, namespaceMembership)
 	if err != nil {

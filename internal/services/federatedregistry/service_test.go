@@ -309,75 +309,6 @@ func TestGetFederatedRegistryByID(t *testing.T) {
 	}
 }
 
-func TestFederatedRegistryByTRN(t *testing.T) {
-	sampleFederatedRegistry := &models.FederatedRegistry{
-		Metadata: models.ResourceMetadata{
-			ID:  "federated-registry-id-1",
-			TRN: trn.TypeFederatedRegistry.Build("my-group/123341"),
-		},
-		GroupID:   "group-1",
-		Audience:  "test-audience",
-		CreatedBy: models.Actor{Subject: "test-user"},
-	}
-
-	type testCase struct {
-		name            string
-		authError       error
-		registry        *models.FederatedRegistry
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:     "successfully get federated registry by trn",
-			registry: sampleFederatedRegistry,
-		},
-		{
-			name:            "federated registry not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "subject is not authorized to view federated registry",
-			registry:        sampleFederatedRegistry,
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockFederatedRegistries := db.NewMockFederatedRegistries(t)
-
-			mockFederatedRegistries.On("GetFederatedRegistryByTRN", mock.Anything, sampleFederatedRegistry.Metadata.TRN).Return(test.registry, nil)
-
-			if test.registry != nil {
-				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.FederatedRegistryModelType, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				FederatedRegistries: mockFederatedRegistries,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualRegistry, err := service.GetFederatedRegistryByTRN(auth.WithCaller(ctx, mockCaller), sampleFederatedRegistry.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.registry, actualRegistry)
-		})
-	}
-}
-
 func TestGetFederatedRegistries(t *testing.T) {
 	groupID := "group-1"
 	groupPath := "group/path"
@@ -1294,4 +1225,66 @@ func federatedRegistryTestUserCaller() *auth.UserCaller {
 // mockCallerActor returns a valid user actor for mock caller GetActor stubs.
 func mockCallerActor() models.Actor {
 	return models.NewUserActor("9c8b7a6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d")
+}
+
+// A caller with no access to a resource gets the caller's denial for a missing ID and for an existing
+// one, so the response does not say which IDs exist.
+func TestFederatedRegistryIDMethodsMissingMatchesDenied(t *testing.T) {
+	const registryID = "registry-1"
+
+	existing := &models.FederatedRegistry{
+		Metadata: models.ResourceMetadata{ID: registryID},
+		GroupID:  "group-1",
+	}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc *service) error
+	}{
+		{
+			name: "GetFederatedRegistryByID",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetFederatedRegistryByID(ctx, registryID)
+
+				return err
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(exists bool) error {
+				mockRegistries := db.NewMockFederatedRegistries(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				var found *models.FederatedRegistry
+				if exists {
+					found = existing
+				}
+
+				mockRegistries.On("GetFederatedRegistryByID", mock.Anything, registryID).Return(found, nil)
+
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				mockAuthorizer.On("RequireAccessToInheritableResource", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+
+				svc := &service{dbClient: &db.Client{FederatedRegistries: mockRegistries}}
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
+		})
+	}
 }

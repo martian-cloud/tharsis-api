@@ -158,36 +158,6 @@ func (_m *MockService) GetConfigurationVersionByID(ctx context.Context, configur
 	return r0, r1
 }
 
-// GetConfigurationVersionByTRN provides a mock function with given fields: ctx, configurationVersionID
-func (_m *MockService) GetConfigurationVersionByTRN(ctx context.Context, configurationVersionID string) (*models.ConfigurationVersion, error) {
-	ret := _m.Called(ctx, configurationVersionID)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetConfigurationVersionByTRN")
-	}
-
-	var r0 *models.ConfigurationVersion
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.ConfigurationVersion, error)); ok {
-		return rf(ctx, configurationVersionID)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) *models.ConfigurationVersion); ok {
-		r0 = rf(ctx, configurationVersionID)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.ConfigurationVersion)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, configurationVersionID)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
 // GetConfigurationVersionContent provides a mock function with given fields: ctx, configurationVersionID
 func (_m *MockService) GetConfigurationVersionContent(ctx context.Context, configurationVersionID string) (*GetConfigurationVersionContentOutput, error) {
 	ret := _m.Called(ctx, configurationVersionID)
@@ -458,36 +428,6 @@ func (_m *MockService) GetStateVersionByID(ctx context.Context, stateVersionID s
 	return r0, r1
 }
 
-// GetStateVersionByTRN provides a mock function with given fields: ctx, trn
-func (_m *MockService) GetStateVersionByTRN(ctx context.Context, trn string) (*models.StateVersion, error) {
-	ret := _m.Called(ctx, trn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetStateVersionByTRN")
-	}
-
-	var r0 *models.StateVersion
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.StateVersion, error)); ok {
-		return rf(ctx, trn)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) *models.StateVersion); ok {
-		r0 = rf(ctx, trn)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.StateVersion)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, trn)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
 // GetStateVersionContent provides a mock function with given fields: ctx, stateVersionID
 func (_m *MockService) GetStateVersionContent(ctx context.Context, stateVersionID string) (io.ReadCloser, error) {
 	ret := _m.Called(ctx, stateVersionID)
@@ -601,36 +541,6 @@ func (_m *MockService) GetStateVersionOutputByID(ctx context.Context, id string)
 
 	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
 		r1 = rf(ctx, id)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
-// GetStateVersionOutputByTRN provides a mock function with given fields: ctx, trn
-func (_m *MockService) GetStateVersionOutputByTRN(ctx context.Context, trn string) (*models.StateVersionOutput, error) {
-	ret := _m.Called(ctx, trn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetStateVersionOutputByTRN")
-	}
-
-	var r0 *models.StateVersionOutput
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.StateVersionOutput, error)); ok {
-		return rf(ctx, trn)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) *models.StateVersionOutput); ok {
-		r0 = rf(ctx, trn)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.StateVersionOutput)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, trn)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -758,36 +668,6 @@ func (_m *MockService) GetWorkspaceAssessmentByID(ctx context.Context, id string
 	return r0, r1
 }
 
-// GetWorkspaceAssessmentByTRN provides a mock function with given fields: ctx, trn
-func (_m *MockService) GetWorkspaceAssessmentByTRN(ctx context.Context, trn string) (*models.WorkspaceAssessment, error) {
-	ret := _m.Called(ctx, trn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetWorkspaceAssessmentByTRN")
-	}
-
-	var r0 *models.WorkspaceAssessment
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.WorkspaceAssessment, error)); ok {
-		return rf(ctx, trn)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) *models.WorkspaceAssessment); ok {
-		r0 = rf(ctx, trn)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.WorkspaceAssessment)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, trn)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
 // GetWorkspaceAssessmentsByWorkspaceIDs provides a mock function with given fields: ctx, idList
 func (_m *MockService) GetWorkspaceAssessmentsByWorkspaceIDs(ctx context.Context, idList []string) ([]models.WorkspaceAssessment, error) {
 	ret := _m.Called(ctx, idList)
@@ -848,36 +728,6 @@ func (_m *MockService) GetWorkspaceByID(ctx context.Context, id string) (*models
 	return r0, r1
 }
 
-// GetWorkspaceByTRN provides a mock function with given fields: ctx, trn
-func (_m *MockService) GetWorkspaceByTRN(ctx context.Context, trn string) (*models.Workspace, error) {
-	ret := _m.Called(ctx, trn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetWorkspaceByTRN")
-	}
-
-	var r0 *models.Workspace
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.Workspace, error)); ok {
-		return rf(ctx, trn)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) *models.Workspace); ok {
-		r0 = rf(ctx, trn)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.Workspace)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, trn)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
 // GetWorkspaceRoleBindingByID provides a mock function with given fields: ctx, id
 func (_m *MockService) GetWorkspaceRoleBindingByID(ctx context.Context, id string) (*models.WorkspaceRoleBinding, error) {
 	ret := _m.Called(ctx, id)
@@ -901,36 +751,6 @@ func (_m *MockService) GetWorkspaceRoleBindingByID(ctx context.Context, id strin
 
 	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
 		r1 = rf(ctx, id)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
-// GetWorkspaceRoleBindingByTRN provides a mock function with given fields: ctx, trn
-func (_m *MockService) GetWorkspaceRoleBindingByTRN(ctx context.Context, trn string) (*models.WorkspaceRoleBinding, error) {
-	ret := _m.Called(ctx, trn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetWorkspaceRoleBindingByTRN")
-	}
-
-	var r0 *models.WorkspaceRoleBinding
-	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.WorkspaceRoleBinding, error)); ok {
-		return rf(ctx, trn)
-	}
-	if rf, ok := ret.Get(0).(func(context.Context, string) *models.WorkspaceRoleBinding); ok {
-		r0 = rf(ctx, trn)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*models.WorkspaceRoleBinding)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = rf(ctx, trn)
 	} else {
 		r1 = ret.Error(1)
 	}

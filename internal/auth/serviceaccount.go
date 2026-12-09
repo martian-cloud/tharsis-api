@@ -160,5 +160,6 @@ func (s *ServiceAccountCaller) requireRunnerAccess(ctx context.Context, _ *model
 		return nil
 	}
 
-	return s.UnauthorizedError(ctx, true)
+	// Not viewer access: Forbidden would reveal that the runner exists.
+	return s.UnauthorizedError(ctx, false)
 }

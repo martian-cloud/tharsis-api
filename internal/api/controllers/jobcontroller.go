@@ -16,8 +16,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/job"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/run"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
@@ -29,8 +28,7 @@ type jobController struct {
 	jwtAuthMiddleware middleware.Handler
 	jwtKeyManager     sign.JWTKeyManager
 	logger            logger.Logger
-	jobService        job.Service
-	runService        run.Service
+	serviceCatalog    *services.Catalog
 }
 
 // NewJobController creates an instance of jobController
@@ -39,10 +37,9 @@ func NewJobController(
 	respWriter response.Writer,
 	jwtAuthMiddleware middleware.Handler,
 	jwtKeyManager sign.JWTKeyManager,
-	jobService job.Service,
-	runService run.Service,
+	serviceCatalog *services.Catalog,
 ) Controller {
-	return &jobController{respWriter, jwtAuthMiddleware, jwtKeyManager, logger, jobService, runService}
+	return &jobController{respWriter, jwtAuthMiddleware, jwtKeyManager, logger, serviceCatalog}
 }
 
 // RegisterRoutes adds health routes to the router
@@ -86,7 +83,7 @@ func (c *jobController) GetRunNodeLogs(w http.ResponseWriter, r *http.Request) {
 	// system caller rather than depending on header-based authentication.
 	ctx := auth.WithCaller(r.Context(), &auth.SystemCaller{})
 
-	run, err := c.runService.GetRunByID(ctx, runID)
+	run, err := c.serviceCatalog.RunService.GetRunByID(ctx, runID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -127,7 +124,7 @@ func (c *jobController) writeJobLogs(w http.ResponseWriter, r *http.Request, job
 	// offset defaults to 0 if not provided
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 
-	reader, err := c.jobService.ReadLogs(auth.WithCaller(r.Context(), &auth.SystemCaller{}), jobID, offset, limit)
+	reader, err := c.serviceCatalog.JobService.ReadLogs(auth.WithCaller(r.Context(), &auth.SystemCaller{}), jobID, offset, limit)
 	if err != nil {
 		c.logger.WithContextFields(r.Context()).Infof("Failed to get logs: %v", err)
 		c.respWriter.RespondWithError(r.Context(), w, err)

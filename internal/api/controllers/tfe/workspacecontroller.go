@@ -26,10 +26,8 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/group"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/managedidentity"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/run"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/variable"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/workspace"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
@@ -38,16 +36,12 @@ import (
 )
 
 type workspaceController struct {
-	respWriter             response.Writer
-	logger                 logger.Logger
-	runService             run.Service
-	workspaceService       workspace.Service
-	groupService           group.Service
-	managedIdentityService managedidentity.Service
-	jwtKeyManager          sign.JWTKeyManager
-	variableService        variable.Service
-	tharsisAPIURL          string
-	tfeVersionedPath       string
+	respWriter       response.Writer
+	logger           logger.Logger
+	serviceCatalog   *services.Catalog
+	jwtKeyManager    sign.JWTKeyManager
+	tharsisAPIURL    string
+	tfeVersionedPath string
 	// stateVersionMaxUploadSize caps a state version create request, whose body carries the whole state.
 	stateVersionMaxUploadSize int
 }
@@ -56,12 +50,8 @@ type workspaceController struct {
 func NewWorkspaceController(
 	logger logger.Logger,
 	respWriter response.Writer,
-	runService run.Service,
-	workspaceService workspace.Service,
-	groupService group.Service,
-	managedIdentityService managedidentity.Service,
+	serviceCatalog *services.Catalog,
 	jwtKeyManager sign.JWTKeyManager,
-	variableService variable.Service,
 	tharsisAPIURL string,
 	tfeVersionedPath string,
 	stateVersionMaxUploadSize int,
@@ -69,12 +59,8 @@ func NewWorkspaceController(
 	return &workspaceController{
 		respWriter,
 		logger,
-		runService,
-		workspaceService,
-		groupService,
-		managedIdentityService,
+		serviceCatalog,
 		jwtKeyManager,
-		variableService,
 		tharsisAPIURL,
 		tfeVersionedPath,
 		stateVersionMaxUploadSize,
@@ -117,9 +103,15 @@ func (c *workspaceController) GetWorkspace(w http.ResponseWriter, r *http.Reques
 
 	path := fmt.Sprintf("%s/%s", convertOrgToGroupPath(org), workspaceName)
 
-	workspace, err := c.workspaceService.GetWorkspaceByTRN(r.Context(), trn.TypeWorkspace.Build(path))
+	model, err := c.serviceCatalog.FetchModel(r.Context(), trn.TypeWorkspace.Build(path))
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
+		return
+	}
+
+	workspace, ok := model.(*models.Workspace)
+	if !ok {
+		c.respWriter.RespondWithError(r.Context(), w, errors.New("expected workspace model type, got %T", model))
 		return
 	}
 
@@ -129,7 +121,7 @@ func (c *workspaceController) GetWorkspace(w http.ResponseWriter, r *http.Reques
 func (c *workspaceController) GetWorkspaceByID(w http.ResponseWriter, r *http.Request) {
 	workspaceID := gid.FromGlobalID(chi.URLParam(r, "workspaceId"))
 
-	workspace, err := c.workspaceService.GetWorkspaceByID(r.Context(), workspaceID)
+	workspace, err := c.serviceCatalog.WorkspaceService.GetWorkspaceByID(r.Context(), workspaceID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -141,13 +133,13 @@ func (c *workspaceController) GetWorkspaceByID(w http.ResponseWriter, r *http.Re
 func (c *workspaceController) GetWorkspaceVariables(w http.ResponseWriter, r *http.Request) {
 	workspaceID := gid.FromGlobalID(chi.URLParam(r, "workspaceId"))
 
-	workspace, err := c.workspaceService.GetWorkspaceByID(r.Context(), workspaceID)
+	workspace, err := c.serviceCatalog.WorkspaceService.GetWorkspaceByID(r.Context(), workspaceID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}
 
-	variables, err := c.variableService.GetVariables(r.Context(), workspace.FullPath)
+	variables, err := c.serviceCatalog.VariableService.GetVariables(r.Context(), workspace.FullPath)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -190,7 +182,7 @@ func (c *workspaceController) CreateWorkspace(w http.ResponseWriter, r *http.Req
 	}
 
 	// Get group
-	group, err := c.groupService.GetGroupByTRN(r.Context(), trn.TypeGroup.Build(convertOrgToGroupPath(org)))
+	groupID, err := c.serviceCatalog.FetchModelID(r.Context(), trn.TypeGroup.Build(convertOrgToGroupPath(org)))
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -198,10 +190,10 @@ func (c *workspaceController) CreateWorkspace(w http.ResponseWriter, r *http.Req
 
 	options := &models.Workspace{
 		Name:    *req.Name,
-		GroupID: group.Metadata.ID,
+		GroupID: groupID,
 	}
 
-	ws, err := c.workspaceService.CreateWorkspace(r.Context(), options)
+	ws, err := c.serviceCatalog.WorkspaceService.CreateWorkspace(r.Context(), options)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -213,7 +205,7 @@ func (c *workspaceController) CreateWorkspace(w http.ResponseWriter, r *http.Req
 func (c *workspaceController) GetWorkspaceCurrentStateVersion(w http.ResponseWriter, r *http.Request) {
 	workspaceID := gid.FromGlobalID(chi.URLParam(r, "workspaceId"))
 
-	sv, err := c.workspaceService.GetCurrentStateVersion(r.Context(), workspaceID)
+	sv, err := c.serviceCatalog.WorkspaceService.GetCurrentStateVersion(r.Context(), workspaceID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -252,7 +244,7 @@ func (c *workspaceController) GetWorkspaceRuns(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	ws, err := c.workspaceService.GetWorkspaceByID(r.Context(), workspaceID)
+	ws, err := c.serviceCatalog.WorkspaceService.GetWorkspaceByID(r.Context(), workspaceID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -267,7 +259,7 @@ func (c *workspaceController) GetWorkspaceRuns(w http.ResponseWriter, r *http.Re
 	for skip > 0 && !pastEnd {
 		n := min(skip, maxRunsPageSize)
 		first := int32(n)
-		result, err = c.runService.GetRuns(r.Context(), &run.GetRunsInput{
+		result, err = c.serviceCatalog.RunService.GetRuns(r.Context(), &run.GetRunsInput{
 			Sort:              &sortBy,
 			PaginationOptions: &pagination.Options{First: &first, After: after},
 			Workspace:         ws,
@@ -293,7 +285,7 @@ func (c *workspaceController) GetWorkspaceRuns(w http.ResponseWriter, r *http.Re
 	var pageRuns []*models.Run
 	if !pastEnd {
 		first := int32(pageSize)
-		result, err = c.runService.GetRuns(r.Context(), &run.GetRunsInput{
+		result, err = c.serviceCatalog.RunService.GetRuns(r.Context(), &run.GetRunsInput{
 			Sort:              &sortBy,
 			PaginationOptions: &pagination.Options{First: &first, After: after},
 			Workspace:         ws,
@@ -327,13 +319,13 @@ func (c *workspaceController) GetWorkspaceRuns(w http.ResponseWriter, r *http.Re
 func (c *workspaceController) LockWorkspace(w http.ResponseWriter, r *http.Request) {
 	workspaceID := gid.FromGlobalID(chi.URLParam(r, "workspaceId"))
 
-	workspace, err := c.workspaceService.GetWorkspaceByID(r.Context(), workspaceID)
+	workspace, err := c.serviceCatalog.WorkspaceService.GetWorkspaceByID(r.Context(), workspaceID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}
 
-	workspace, err = c.workspaceService.LockWorkspace(r.Context(), workspace)
+	workspace, err = c.serviceCatalog.WorkspaceService.LockWorkspace(r.Context(), workspace)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, TharsisErrorToTfeError(err))
 		return
@@ -345,13 +337,13 @@ func (c *workspaceController) LockWorkspace(w http.ResponseWriter, r *http.Reque
 func (c *workspaceController) UnlockWorkspace(w http.ResponseWriter, r *http.Request) {
 	workspaceID := gid.FromGlobalID(chi.URLParam(r, "workspaceId"))
 
-	workspace, err := c.workspaceService.GetWorkspaceByID(r.Context(), workspaceID)
+	workspace, err := c.serviceCatalog.WorkspaceService.GetWorkspaceByID(r.Context(), workspaceID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}
 
-	workspace, err = c.workspaceService.UnlockWorkspace(r.Context(), workspace)
+	workspace, err = c.serviceCatalog.WorkspaceService.UnlockWorkspace(r.Context(), workspace)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, TharsisErrorToTfeError(err))
 		return
@@ -399,7 +391,7 @@ func (c *workspaceController) CreateStateVersion(w http.ResponseWriter, r *http.
 	// passed through as-is: the service decodes it and stores it in the same transaction as the state
 	// version, so a malformed or unstorable rendering leaves nothing behind and the created state
 	// version already carries hosted-json-state-download-url in this response.
-	sv, err := c.workspaceService.CreateStateVersion(r.Context(), &options, *req.State, req.JSONState)
+	sv, err := c.serviceCatalog.WorkspaceService.CreateStateVersion(r.Context(), &options, *req.State, req.JSONState)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -482,7 +474,7 @@ func newPagination(pageNumber, pageSize, totalCount int) *gotfe.Pagination {
 func (c *workspaceController) DownloadConfigurationVersion(w http.ResponseWriter, r *http.Request) {
 	configVersionID := gid.FromGlobalID(chi.URLParam(r, "configurationVersionId"))
 
-	result, err := c.workspaceService.GetConfigurationVersionContent(r.Context(), configVersionID)
+	result, err := c.serviceCatalog.WorkspaceService.GetConfigurationVersionContent(r.Context(), configVersionID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -523,7 +515,7 @@ func (c *workspaceController) CreateConfigurationVersion(w http.ResponseWriter, 
 		options.Speculative = *req.Speculative
 	}
 
-	cv, err := c.workspaceService.CreateConfigurationVersion(r.Context(), options)
+	cv, err := c.serviceCatalog.WorkspaceService.CreateConfigurationVersion(r.Context(), options)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -549,7 +541,7 @@ func (c *workspaceController) CreateConfigurationVersion(w http.ResponseWriter, 
 func (c *workspaceController) GetConfigurationVersion(w http.ResponseWriter, r *http.Request) {
 	configurationVersionID := gid.FromGlobalID(chi.URLParam(r, "configurationVersionId"))
 
-	cv, err := c.workspaceService.GetConfigurationVersionByID(r.Context(), configurationVersionID)
+	cv, err := c.serviceCatalog.WorkspaceService.GetConfigurationVersionByID(r.Context(), configurationVersionID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -616,7 +608,7 @@ func (c *workspaceController) UploadConfigurationVersion(w http.ResponseWriter, 
 		ctx = auth.WithCaller(r.Context(), &auth.SystemCaller{})
 	}
 
-	if err := c.workspaceService.UploadConfigurationVersion(ctx, gid.FromGlobalID(configurationVersionID), r.Body); err != nil {
+	if err := c.serviceCatalog.WorkspaceService.UploadConfigurationVersion(ctx, gid.FromGlobalID(configurationVersionID), r.Body); err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}

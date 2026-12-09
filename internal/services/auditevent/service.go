@@ -130,16 +130,12 @@ type Service interface {
 	// GetAuditEventByID returns the event with the given ID, to a caller who can read it in a namespace's view
 	// or to a system admin in admin mode.
 	GetAuditEventByID(ctx context.Context, id string) (*models.AuditEvent, error)
-	// GetAuditEventByTRN returns the event with the given TRN, to the callers GetAuditEventByID allows.
-	GetAuditEventByTRN(ctx context.Context, trn string) (*models.AuditEvent, error)
 	// GetAuditLogByID returns the log with the given ID: a root group's open log to anyone who can view the root,
 	// and any log to a system admin in admin mode.
 	GetAuditLogByID(ctx context.Context, id string) (*models.AuditLog, error)
 	// GetAuditLogsByIDs returns the logs with the given IDs that GetAuditLogByID would return, in one query,
 	// leaving out the others.
 	GetAuditLogsByIDs(ctx context.Context, ids []string) ([]models.AuditLog, error)
-	// GetAuditLogByTRN returns the log with the given TRN, to the callers GetAuditLogByID allows.
-	GetAuditLogByTRN(ctx context.Context, trn string) (*models.AuditLog, error)
 	// DecryptActorPII returns the personal data recorded with a user actor's event, decrypted with the user's key,
 	// to a system admin in admin mode. It is nil when the event recorded none, as for a machine actor, or the
 	// user's key has been destroyed. Every read of a user actor's event records user.audit_pii_decrypt first, whether
@@ -358,24 +354,6 @@ func (s *service) GetAuditEventByID(ctx context.Context, id string) (*models.Aud
 	return s.requireEventAccess(ctx, caller, event)
 }
 
-func (s *service) GetAuditEventByTRN(ctx context.Context, trn string) (*models.AuditEvent, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetAuditEventByTRN")
-	span.SetAttributes(attribute.String("trn", trn))
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	event, err := s.dbClient.AuditEvents.GetAuditEventByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get audit event", errors.WithSpan(span))
-	}
-
-	return s.requireEventAccess(ctx, caller, event)
-}
-
 func (s *service) GetAuditLogByID(ctx context.Context, id string) (*models.AuditLog, error) {
 	ctx, span := tracer.Start(ctx, "svc.GetAuditLogByID")
 	span.SetAttributes(attribute.String("id", id))
@@ -420,24 +398,6 @@ func (s *service) GetAuditLogsByIDs(ctx context.Context, ids []string) ([]models
 	}
 
 	return visible, nil
-}
-
-func (s *service) GetAuditLogByTRN(ctx context.Context, trn string) (*models.AuditLog, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetAuditLogByTRN")
-	span.SetAttributes(attribute.String("trn", trn))
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	log, err := s.dbClient.AuditLogs.GetAuditLogByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get audit log", errors.WithSpan(span))
-	}
-
-	return requireLogAccess(ctx, caller, log)
 }
 
 // requireLogAccess returns the log if the caller can read it. Tenants only see their root's open log, as in

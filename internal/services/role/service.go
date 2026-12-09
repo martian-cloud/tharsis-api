@@ -47,7 +47,6 @@ type DeleteRoleInput struct {
 type Service interface {
 	GetAvailablePermissions(ctx context.Context) ([]string, error)
 	GetRoleByID(ctx context.Context, id string) (*models.Role, error)
-	GetRoleByTRN(ctx context.Context, trn string) (*models.Role, error)
 	GetRolesByIDs(ctx context.Context, idList []string) ([]models.Role, error)
 	GetRoles(ctx context.Context, input *GetRolesInput) (*db.RolesResult, error)
 	CreateRole(ctx context.Context, input *CreateRoleInput) (*models.Role, error)
@@ -95,26 +94,6 @@ func (s *service) GetRoleByID(ctx context.Context, id string) (*models.Role, err
 	role, err := s.getRoleByID(ctx, id)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get role by ID", errors.WithSpan(span))
-	}
-
-	return role, nil
-}
-
-func (s *service) GetRoleByTRN(ctx context.Context, trn string) (*models.Role, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetRoleByTRN")
-	defer span.End()
-
-	if _, err := auth.AuthorizeCaller(ctx); err != nil {
-		return nil, err
-	}
-
-	role, err := s.dbClient.Roles.GetRoleByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get role by TRN", errors.WithSpan(span))
-	}
-
-	if role == nil {
-		return nil, errors.New("role with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound))
 	}
 
 	return role, nil

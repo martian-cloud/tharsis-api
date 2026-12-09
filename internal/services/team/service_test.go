@@ -48,6 +48,7 @@ func TestGetTeamByID(t *testing.T) {
 	type testCase struct {
 		expectTeam      *models.Team
 		name            string
+		withoutCaller   bool
 		expectErrorCode errors.CodeType
 	}
 
@@ -64,6 +65,11 @@ func TestGetTeamByID(t *testing.T) {
 			name:            "team does not exist",
 			expectErrorCode: errors.ENotFound,
 		},
+		{
+			name:            "without caller",
+			withoutCaller:   true,
+			expectErrorCode: errors.EUnauthorized,
+		},
 	}
 
 	for _, test := range testCases {
@@ -74,7 +80,9 @@ func TestGetTeamByID(t *testing.T) {
 			mockCaller := auth.NewMockCaller(t)
 			mockTeams := db.NewMockTeams(t)
 
-			mockTeams.On("GetTeamByID", mock.Anything, teamID).Return(test.expectTeam, nil)
+			if !test.withoutCaller {
+				mockTeams.On("GetTeamByID", mock.Anything, teamID).Return(test.expectTeam, nil)
+			}
 
 			dbClient := &db.Client{
 				Teams: mockTeams,
@@ -82,7 +90,11 @@ func TestGetTeamByID(t *testing.T) {
 
 			service := NewService(nil, dbClient)
 
-			actualTeam, err := service.GetTeamByID(auth.WithCaller(ctx, mockCaller), teamID)
+			if !test.withoutCaller {
+				ctx = auth.WithCaller(ctx, mockCaller)
+			}
+
+			actualTeam, err := service.GetTeamByID(ctx, teamID)
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
@@ -94,72 +106,6 @@ func TestGetTeamByID(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectTeam, actualTeam)
-		})
-	}
-}
-
-func TestGetTeamByTRN(t *testing.T) {
-	sampleTeam := &models.Team{
-		Metadata: models.ResourceMetadata{
-			ID:  "team-id-1",
-			TRN: trn.TypeTeam.Build("my-team/team-1"),
-		},
-		Name:        "team-1",
-		Description: "Test team",
-	}
-
-	type testCase struct {
-		caller          auth.Caller
-		name            string
-		team            *models.Team
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:   "successfully get team by trn",
-			caller: &auth.SystemCaller{},
-			team:   sampleTeam,
-		},
-		{
-			name:            "team not found",
-			caller:          &auth.SystemCaller{},
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "without caller",
-			expectErrorCode: errors.EUnauthorized,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockTeams := db.NewMockTeams(t)
-
-			if test.caller != nil {
-				ctx = auth.WithCaller(ctx, test.caller)
-				mockTeams.On("GetTeamByTRN", mock.Anything, sampleTeam.Metadata.TRN).Return(test.team, nil)
-			}
-
-			dbClient := &db.Client{
-				Teams: mockTeams,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualTeam, err := service.GetTeamByTRN(ctx, sampleTeam.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.team, actualTeam)
 		})
 	}
 }
@@ -424,6 +370,7 @@ func TestUpdateTeam(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockTeams := db.NewMockTeams(t)
 			mockTransactions := db.NewMockTransactions(t)
 
@@ -1030,4 +977,22 @@ func TestDeleteTeamMember(t *testing.T) {
 			assert.JSONEq(t, `{"user_id":"`+teamTestUserID+`"}`, string(rec.Event(audit.ActionTeamMemberRemove).Details))
 		})
 	}
+}
+
+// A missing team ID returns the caller's standard denial, so the response does not say whether the ID
+// belongs to another type of resource.
+func TestUpdateTeamMissingReturnsDenial(t *testing.T) {
+	mockTeams := db.NewMockTeams(t)
+	mockTeams.On("GetTeamByID", mock.Anything, "team-1").Return(nil, nil)
+
+	caller := auth.NewUserCaller(&models.User{Username: "no-access"}, nil, nil, nil, nil)
+	denied := caller.UnauthorizedError(t.Context(), false)
+
+	svc := &service{dbClient: &db.Client{Teams: mockTeams}}
+
+	_, err := svc.UpdateTeam(auth.WithCaller(t.Context(), caller), &UpdateTeamInput{ID: "team-1"})
+
+	require.Error(t, err)
+	assert.Equal(t, errors.ENotFound, errors.ErrorCode(err))
+	assert.Equal(t, denied.Error(), err.Error())
 }

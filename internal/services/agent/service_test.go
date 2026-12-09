@@ -145,56 +145,6 @@ func TestGetAgentSessionByID_NotFound(t *testing.T) {
 	assert.Nil(t, result)
 }
 
-// TestGetAgentSessionByTRN tests authorization for TRN-based access.
-func TestGetAgentSessionByTRN(t *testing.T) {
-	testCases := []struct {
-		name            string
-		caller          auth.Caller
-		expectErrorCode errors.CodeType
-	}{
-		{
-			name:   "owner can access session by TRN",
-			caller: userCaller(t, sampleUser),
-		},
-		{
-			name:            "different user cannot access session by TRN",
-			caller:          userCaller(t, otherUser),
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "no caller returns unauthorized",
-			expectErrorCode: errors.EUnauthorized,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockSessions := db.NewMockAgentSessions(t)
-
-			if test.caller != nil {
-				mockSessions.On("GetAgentSessionByTRN", mock.Anything, sampleSession.Metadata.TRN).Return(sampleSession, nil)
-				mockSessions.On("GetAgentSessionByID", mock.Anything, sampleSessionID).Return(sampleSession, nil).Maybe()
-				ctx = withCaller(ctx, test.caller)
-			}
-
-			svc := &service{aiEnabled: true, dbClient: &db.Client{AgentSessions: mockSessions}}
-
-			result, err := svc.GetAgentSessionByTRN(ctx, sampleSession.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				assert.Nil(t, result)
-				return
-			}
-
-			assert.Nil(t, err)
-			assert.Equal(t, sampleSession, result)
-		})
-	}
-}
-
 // TestGetAgentSessionRunByID tests that run access requires owning the parent session.
 func TestGetAgentSessionRunByID(t *testing.T) {
 	testCases := []struct {
@@ -268,53 +218,6 @@ func TestGetAgentSessionRunByID_NotFound(t *testing.T) {
 	result, err := svc.GetAgentSessionRunByID(ctx, "nonexistent")
 	assert.Equal(t, errors.ENotFound, errors.ErrorCode(err))
 	assert.Nil(t, result)
-}
-
-// TestGetAgentSessionRunByTRN tests authorization for TRN-based run access.
-func TestGetAgentSessionRunByTRN(t *testing.T) {
-	testCases := []struct {
-		name            string
-		caller          auth.Caller
-		expectErrorCode errors.CodeType
-	}{
-		{
-			name:   "session owner can access run by TRN",
-			caller: userCaller(t, sampleUser),
-		},
-		{
-			name:            "different user cannot access run by TRN",
-			caller:          userCaller(t, otherUser),
-			expectErrorCode: errors.ENotFound,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := withCaller(t.Context(), test.caller)
-
-			mockRuns := db.NewMockAgentSessionRuns(t)
-			mockSessions := db.NewMockAgentSessions(t)
-
-			mockRuns.On("GetAgentSessionRunByTRN", mock.Anything, sampleRun.Metadata.TRN).Return(sampleRun, nil)
-			mockSessions.On("GetAgentSessionByID", mock.Anything, sampleSessionID).Return(sampleSession, nil)
-
-			svc := &service{aiEnabled: true, dbClient: &db.Client{
-				AgentSessions:    mockSessions,
-				AgentSessionRuns: mockRuns,
-			}}
-
-			result, err := svc.GetAgentSessionRunByTRN(ctx, sampleRun.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				assert.Nil(t, result)
-				return
-			}
-
-			assert.Nil(t, err)
-			assert.Equal(t, sampleRun, result)
-		})
-	}
 }
 
 // TestCreateAgentSession tests session creation authorization.
@@ -753,34 +656,6 @@ func TestGetAgentCreditUsage_NoQuota(t *testing.T) {
 	assert.Equal(t, float64(0), result)
 }
 
-// TestGetAgentSessionByTRN_NotFound tests that a non-existent session TRN returns not found.
-func TestGetAgentSessionByTRN_NotFound(t *testing.T) {
-	ctx := withCaller(t.Context(), userCaller(t, sampleUser))
-
-	mockSessions := db.NewMockAgentSessions(t)
-	mockSessions.On("GetAgentSessionByTRN", mock.Anything, "trn:tharsis:agent_session:nonexistent").Return(nil, nil)
-
-	svc := &service{aiEnabled: true, dbClient: &db.Client{AgentSessions: mockSessions}}
-
-	result, err := svc.GetAgentSessionByTRN(ctx, "trn:tharsis:agent_session:nonexistent")
-	assert.Equal(t, errors.ENotFound, errors.ErrorCode(err))
-	assert.Nil(t, result)
-}
-
-// TestGetAgentSessionRunByTRN_NotFound tests that a non-existent run TRN returns not found.
-func TestGetAgentSessionRunByTRN_NotFound(t *testing.T) {
-	ctx := withCaller(t.Context(), userCaller(t, sampleUser))
-
-	mockRuns := db.NewMockAgentSessionRuns(t)
-	mockRuns.On("GetAgentSessionRunByTRN", mock.Anything, "trn:tharsis:agent_session_run:nonexistent").Return(nil, nil)
-
-	svc := &service{aiEnabled: true, dbClient: &db.Client{AgentSessionRuns: mockRuns}}
-
-	result, err := svc.GetAgentSessionRunByTRN(ctx, "trn:tharsis:agent_session_run:nonexistent")
-	assert.Equal(t, errors.ENotFound, errors.ErrorCode(err))
-	assert.Nil(t, result)
-}
-
 // TestCancelAgentRun_NotFound tests that cancelling a non-existent run returns not found.
 func TestCancelAgentRun_NotFound(t *testing.T) {
 	ctx := withCaller(t.Context(), userCaller(t, sampleUser))
@@ -1145,4 +1020,78 @@ func TestSubscribeToAgentSession_OwnerSuccess(t *testing.T) {
 	assert.Equal(t, "something went wrong", runError.Message)
 
 	cancel()
+}
+
+// A user asking for a run or session owned by someone else gets the same error as for an ID that does
+// not exist.
+func TestAgentIDMethodsMissingMatchesNotOwner(t *testing.T) {
+	existingSession := &models.AgentSession{Metadata: models.ResourceMetadata{ID: sampleSessionID}, UserID: otherUserID}
+	existingRun := &models.AgentSessionRun{
+		Metadata:  models.ResourceMetadata{ID: sampleRunID},
+		SessionID: sampleSessionID,
+		Status:    models.AgentSessionRunRunning,
+	}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc *service) error
+	}{
+		{
+			name: "GetAgentSessionByID",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetAgentSessionByID(ctx, sampleSessionID)
+
+				return err
+			},
+		},
+		{
+			name: "GetAgentSessionRunByID",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetAgentSessionRunByID(ctx, sampleRunID)
+
+				return err
+			},
+		},
+		{
+			name: "CancelAgentRun",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.CancelAgentRun(ctx, &CancelAgentRunInput{RunID: sampleRunID})
+
+				return err
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(exists bool) error {
+				mockSessions := db.NewMockAgentSessions(t)
+				mockRuns := db.NewMockAgentSessionRuns(t)
+
+				var foundSession *models.AgentSession
+				var foundRun *models.AgentSessionRun
+				if exists {
+					foundSession = existingSession
+					foundRun = existingRun
+				}
+
+				mockSessions.On("GetAgentSessionByID", mock.Anything, sampleSessionID).Return(foundSession, nil).Maybe()
+				mockRuns.On("GetAgentSessionRunByID", mock.Anything, sampleRunID).Return(foundRun, nil).Maybe()
+
+				caller := auth.NewUserCaller(&models.User{Metadata: models.ResourceMetadata{ID: sampleUserID}}, nil, nil, nil, nil)
+				svc := &service{aiEnabled: true, dbClient: &db.Client{AgentSessions: mockSessions, AgentSessionRuns: mockRuns}}
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			assert.Error(t, missingErr)
+			assert.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
+		})
+	}
 }

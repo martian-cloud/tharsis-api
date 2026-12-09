@@ -12,6 +12,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/providerregistry"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
@@ -41,7 +42,7 @@ func (unsignedProviderVersionStub) GetProviderPlatforms(context.Context, *provid
 func TestProviderRegistryController_GetVersionWithoutSigningKey(t *testing.T) {
 	testLogger, _ := logger.NewForTest()
 	router := chi.NewRouter()
-	NewProviderRegistryController(testLogger, response.NewWriter(testLogger), passthroughMiddleware, unsignedProviderVersionStub{}).RegisterRoutes(router)
+	NewProviderRegistryController(testLogger, response.NewWriter(testLogger), passthroughMiddleware, &services.Catalog{TerraformProviderRegistryService: unsignedProviderVersionStub{}}).RegisterRoutes(router)
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/provider-registry/providers/ns/aws/1.0.0/download/linux/amd64", nil))

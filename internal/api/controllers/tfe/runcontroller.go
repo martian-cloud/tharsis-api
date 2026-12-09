@@ -21,7 +21,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/job"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/run"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
@@ -32,8 +32,7 @@ type runController struct {
 	jwtAuthMiddleware middleware.Handler
 	jwtKeyManager     sign.JWTKeyManager
 	logger            logger.Logger
-	runService        run.Service
-	jobService        job.Service
+	serviceCatalog    *services.Catalog
 	tharsisAPIURL     string
 }
 
@@ -43,8 +42,7 @@ func NewRunController(
 	respWriter response.Writer,
 	jwtAuthMiddleware middleware.Handler,
 	jwtKeyManager sign.JWTKeyManager,
-	runService run.Service,
-	jobService job.Service,
+	serviceCatalog *services.Catalog,
 	tharsisAPIURL string,
 ) controllers.Controller {
 	return &runController{
@@ -52,8 +50,7 @@ func NewRunController(
 		jwtAuthMiddleware,
 		jwtKeyManager,
 		logger,
-		runService,
-		jobService,
+		serviceCatalog,
 		tharsisAPIURL,
 	}
 }
@@ -93,7 +90,7 @@ func (c *runController) RegisterRoutes(router chi.Router) {
 func (c *runController) DownloadPlan(w http.ResponseWriter, r *http.Request) {
 	planID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	result, err := c.runService.DownloadPlan(r.Context(), planID)
+	result, err := c.serviceCatalog.RunService.DownloadPlan(r.Context(), planID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -112,7 +109,7 @@ func (c *runController) DownloadPlan(w http.ResponseWriter, r *http.Request) {
 func (c *runController) DownloadPlanJSON(w http.ResponseWriter, r *http.Request) {
 	planID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	result, err := c.runService.DownloadPlanJSON(r.Context(), planID)
+	result, err := c.serviceCatalog.RunService.DownloadPlanJSON(r.Context(), planID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -188,7 +185,7 @@ func (c *runController) CreateRun(w http.ResponseWriter, r *http.Request) {
 		options.TerraformVersion = *req.TerraformVersion
 	}
 
-	run, err := c.runService.CreateRun(r.Context(), options)
+	run, err := c.serviceCatalog.RunService.CreateRun(r.Context(), options)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -257,7 +254,7 @@ func (c *runController) ApplyRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	run, err := c.runService.ApplyRun(r.Context(), runID, req.Comment)
+	run, err := c.serviceCatalog.RunService.ApplyRun(r.Context(), runID, req.Comment)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -271,7 +268,7 @@ func (c *runController) ApplyRun(w http.ResponseWriter, r *http.Request) {
 func (c *runController) DiscardRun(w http.ResponseWriter, r *http.Request) {
 	runID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	discarded, err := c.runService.DiscardRun(r.Context(), &run.DiscardRunInput{RunID: runID})
+	discarded, err := c.serviceCatalog.RunService.DiscardRun(r.Context(), &run.DiscardRunInput{RunID: runID})
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -290,7 +287,7 @@ func (c *runController) CancelRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	run, err := c.runService.CancelRun(r.Context(), &run.CancelRunInput{
+	run, err := c.serviceCatalog.RunService.CancelRun(r.Context(), &run.CancelRunInput{
 		RunID:   runID,
 		Comment: req.Comment,
 		// The REST API does not support the force option to cancel a run.
@@ -307,7 +304,7 @@ func (c *runController) CancelRun(w http.ResponseWriter, r *http.Request) {
 func (c *runController) GetRun(w http.ResponseWriter, r *http.Request) {
 	runID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	run, err := c.runService.GetRunByID(r.Context(), runID)
+	run, err := c.serviceCatalog.RunService.GetRunByID(r.Context(), runID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -319,7 +316,7 @@ func (c *runController) GetRun(w http.ResponseWriter, r *http.Request) {
 func (c *runController) GetPlan(w http.ResponseWriter, r *http.Request) {
 	planID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	run, err := c.runService.GetRunByNodeID(r.Context(), planID)
+	run, err := c.serviceCatalog.RunService.GetRunByNodeID(r.Context(), planID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -355,7 +352,7 @@ func (c *runController) GetPlan(w http.ResponseWriter, r *http.Request) {
 func (c *runController) GetApply(w http.ResponseWriter, r *http.Request) {
 	applyID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	run, err := c.runService.GetRunByNodeID(r.Context(), applyID)
+	run, err := c.serviceCatalog.RunService.GetRunByNodeID(r.Context(), applyID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -392,7 +389,7 @@ func (c *runController) GetApply(w http.ResponseWriter, r *http.Request) {
 func (c *runController) GetPolicyCheck(w http.ResponseWriter, r *http.Request) {
 	checkID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	run, err := c.runService.GetRunByNodeID(r.Context(), checkID)
+	run, err := c.serviceCatalog.RunService.GetRunByNodeID(r.Context(), checkID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -416,7 +413,7 @@ func (c *runController) GetPolicyCheck(w http.ResponseWriter, r *http.Request) {
 func (c *runController) OverrideTaskStage(w http.ResponseWriter, r *http.Request) {
 	stageID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	run, err := c.runService.GetRunByNodeID(r.Context(), stageID)
+	run, err := c.serviceCatalog.RunService.GetRunByNodeID(r.Context(), stageID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -442,14 +439,14 @@ func (c *runController) OverrideTaskStage(w http.ResponseWriter, r *http.Request
 	// because an empty ID list is not a filter that matches nothing — it is no filter at all, and
 	// would fetch every gate in the deployment.
 	if len(checkIDs) > 0 {
-		gates, gErr := c.runService.GetRunGatesByPolicyCheckIDs(r.Context(), checkIDs)
+		gates, gErr := c.serviceCatalog.RunService.GetRunGatesByPolicyCheckIDs(r.Context(), checkIDs)
 		if gErr != nil {
 			c.respWriter.RespondWithError(r.Context(), w, gErr)
 			return
 		}
 
 		for _, gate := range gates {
-			if _, err = c.runService.OverrideRunGate(r.Context(), gate.Metadata.ID, nil); err != nil {
+			if _, err = c.serviceCatalog.RunService.OverrideRunGate(r.Context(), gate.Metadata.ID, nil); err != nil {
 				c.respWriter.RespondWithError(r.Context(), w, err)
 				return
 			}
@@ -457,7 +454,7 @@ func (c *runController) OverrideTaskStage(w http.ResponseWriter, r *http.Request
 
 		// Re-read rather than threading the run through the loop: each override returns its gate, and
 		// the stage this responds with has to reflect all of them.
-		run, err = c.runService.GetRunByID(r.Context(), run.Metadata.ID)
+		run, err = c.serviceCatalog.RunService.GetRunByID(r.Context(), run.Metadata.ID)
 		if err != nil {
 			c.respWriter.RespondWithError(r.Context(), w, err)
 			return
@@ -483,7 +480,7 @@ func (c *runController) OverrideTaskStage(w http.ResponseWriter, r *http.Request
 func (c *runController) GetPolicyCheckLogs(w http.ResponseWriter, r *http.Request) {
 	checkID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	run, err := c.runService.GetRunByNodeID(r.Context(), checkID)
+	run, err := c.serviceCatalog.RunService.GetRunByNodeID(r.Context(), checkID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -518,7 +515,7 @@ func (c *runController) streamJobLogs(w http.ResponseWriter, r *http.Request, jo
 	offset := 0
 	wrote := false
 	for {
-		reader, err := c.jobService.ReadLogs(r.Context(), jobID, offset, policyCheckLogReadChunkSize)
+		reader, err := c.serviceCatalog.JobService.ReadLogs(r.Context(), jobID, offset, policyCheckLogReadChunkSize)
 		if err != nil {
 			if !wrote {
 				c.respWriter.RespondWithError(r.Context(), w, err)
@@ -552,7 +549,7 @@ func (c *runController) streamJobLogs(w http.ResponseWriter, r *http.Request, jo
 func (c *runController) ListRunPolicyChecks(w http.ResponseWriter, r *http.Request) {
 	runID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	run, err := c.runService.GetRunByID(r.Context(), runID)
+	run, err := c.serviceCatalog.RunService.GetRunByID(r.Context(), runID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -574,7 +571,7 @@ func (c *runController) ListRunPolicyChecks(w http.ResponseWriter, r *http.Reque
 func (c *runController) ListRunTaskStages(w http.ResponseWriter, r *http.Request) {
 	runID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	run, err := c.runService.GetRunByID(r.Context(), runID)
+	run, err := c.serviceCatalog.RunService.GetRunByID(r.Context(), runID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -598,7 +595,7 @@ func (c *runController) ListRunTaskStages(w http.ResponseWriter, r *http.Request
 func (c *runController) ListRunEvents(w http.ResponseWriter, r *http.Request) {
 	runID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	if _, err := c.runService.GetRunByID(r.Context(), runID); err != nil {
+	if _, err := c.serviceCatalog.RunService.GetRunByID(r.Context(), runID); err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}
@@ -610,7 +607,7 @@ func (c *runController) ListRunEvents(w http.ResponseWriter, r *http.Request) {
 func (c *runController) GetTaskStage(w http.ResponseWriter, r *http.Request) {
 	stageID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	run, err := c.runService.GetRunByNodeID(r.Context(), stageID)
+	run, err := c.serviceCatalog.RunService.GetRunByNodeID(r.Context(), stageID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -632,7 +629,7 @@ func (c *runController) GetTaskStage(w http.ResponseWriter, r *http.Request) {
 func (c *runController) ListTaskStagePolicyEvaluations(w http.ResponseWriter, r *http.Request) {
 	stageID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	run, err := c.runService.GetRunByNodeID(r.Context(), stageID)
+	run, err := c.serviceCatalog.RunService.GetRunByNodeID(r.Context(), stageID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -654,7 +651,7 @@ func (c *runController) ListTaskStagePolicyEvaluations(w http.ResponseWriter, r 
 func (c *runController) ListPolicySetOutcomes(w http.ResponseWriter, r *http.Request) {
 	checkID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	run, err := c.runService.GetRunByNodeID(r.Context(), checkID)
+	run, err := c.serviceCatalog.RunService.GetRunByNodeID(r.Context(), checkID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -671,7 +668,7 @@ func (c *runController) ListPolicySetOutcomes(w http.ResponseWriter, r *http.Req
 	// it reports the failures in full rather than the check's capped summary.
 	messages := make(map[string][]string, len(check.Policies))
 	for _, p := range check.Policies {
-		policyMessages, mErr := c.runService.GetPolicyCheckPolicyMessages(r.Context(), checkID, p.ID)
+		policyMessages, mErr := c.serviceCatalog.RunService.GetPolicyCheckPolicyMessages(r.Context(), checkID, p.ID)
 		if mErr != nil {
 			c.respWriter.RespondWithError(r.Context(), w, mErr)
 			return
@@ -685,7 +682,7 @@ func (c *runController) ListPolicySetOutcomes(w http.ResponseWriter, r *http.Req
 func (c *runController) OverridePolicyCheck(w http.ResponseWriter, r *http.Request) {
 	checkID := gid.FromGlobalID(chi.URLParam(r, "id"))
 
-	run, err := c.runService.GetRunByNodeID(r.Context(), checkID)
+	run, err := c.serviceCatalog.RunService.GetRunByNodeID(r.Context(), checkID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -699,7 +696,7 @@ func (c *runController) OverridePolicyCheck(w http.ResponseWriter, r *http.Reque
 	}
 
 	// The check is cleared by overriding the gate blocking it; a soft-failed check always has one.
-	gates, err := c.runService.GetRunGatesByPolicyCheckIDs(r.Context(), []string{checkID})
+	gates, err := c.serviceCatalog.RunService.GetRunGatesByPolicyCheckIDs(r.Context(), []string{checkID})
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -710,12 +707,12 @@ func (c *runController) OverridePolicyCheck(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if _, err = c.runService.OverrideRunGate(r.Context(), gates[0].Metadata.ID, nil); err != nil {
+	if _, err = c.serviceCatalog.RunService.OverrideRunGate(r.Context(), gates[0].Metadata.ID, nil); err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}
 
-	updatedRun, err := c.runService.GetRunByID(r.Context(), run.Metadata.ID)
+	updatedRun, err := c.serviceCatalog.RunService.GetRunByID(r.Context(), run.Metadata.ID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return

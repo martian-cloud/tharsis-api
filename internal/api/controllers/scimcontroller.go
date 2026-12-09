@@ -16,9 +16,8 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/scim"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/team"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/user"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
@@ -146,9 +145,7 @@ type scimController struct {
 	respWriter        response.Writer
 	jwtAuthMiddleware middleware.Handler
 	logger            logger.Logger
-	userService       user.Service
-	teamService       team.Service
-	scimService       scim.Service
+	serviceCatalog    *services.Catalog
 }
 
 // NewSCIMController creates an instance of scimController
@@ -156,17 +153,13 @@ func NewSCIMController(
 	logger logger.Logger,
 	respWriter response.Writer,
 	jwtAuthMiddleware middleware.Handler,
-	userService user.Service,
-	teamService team.Service,
-	scimService scim.Service,
+	serviceCatalog *services.Catalog,
 ) Controller {
 	return &scimController{
 		respWriter,
 		jwtAuthMiddleware,
 		logger,
-		userService,
-		teamService,
-		scimService,
+		serviceCatalog,
 	}
 }
 
@@ -202,7 +195,7 @@ func (c *scimController) GetUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := c.userService.GetUserByID(r.Context(), userID)
+	user, err := c.serviceCatalog.UserService.GetUserByID(r.Context(), userID)
 	if err != nil {
 		c.respondWithSCIMError(r.Context(), w, err)
 		return
@@ -236,7 +229,7 @@ func (c *scimController) GetUsers(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	users, err := c.scimService.GetSCIMUsers(r.Context(), input)
+	users, err := c.serviceCatalog.SCIMService.GetSCIMUsers(r.Context(), input)
 	if err != nil {
 		c.respondWithSCIMError(r.Context(), w, err)
 		return
@@ -280,7 +273,7 @@ func (c *scimController) CreateUser(w http.ResponseWriter, r *http.Request) {
 		Active:         req.Active,
 	}
 
-	user, err := c.scimService.CreateSCIMUser(r.Context(), input)
+	user, err := c.serviceCatalog.SCIMService.CreateSCIMUser(r.Context(), input)
 	if err != nil {
 		c.respondWithSCIMError(r.Context(), w, err)
 		return
@@ -308,7 +301,7 @@ func (c *scimController) UpdateUser(w http.ResponseWriter, r *http.Request) {
 		Operations: toSCIMOperations(req.Operations), // Avoids having to process the operations in the controller module.
 	}
 
-	updatedUser, err := c.scimService.UpdateSCIMUser(r.Context(), input)
+	updatedUser, err := c.serviceCatalog.SCIMService.UpdateSCIMUser(r.Context(), input)
 	if err != nil {
 		c.respondWithSCIMError(r.Context(), w, err)
 		return
@@ -324,7 +317,7 @@ func (c *scimController) DeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = c.scimService.DeleteSCIMUser(r.Context(), &scim.DeleteSCIMResourceInput{ID: userID})
+	err = c.serviceCatalog.SCIMService.DeleteSCIMUser(r.Context(), &scim.DeleteSCIMResourceInput{ID: userID})
 	if err != nil {
 		c.respondWithSCIMError(r.Context(), w, err)
 		return
@@ -342,7 +335,7 @@ func (c *scimController) GetGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	team, err := c.teamService.GetTeamByID(r.Context(), teamID)
+	team, err := c.serviceCatalog.TeamService.GetTeamByID(r.Context(), teamID)
 	if err != nil {
 		c.respondWithSCIMError(r.Context(), w, err)
 		return
@@ -371,7 +364,7 @@ func (c *scimController) GetGroups(w http.ResponseWriter, r *http.Request) {
 		input.SCIMExternalID = parsedFilter.Value
 	}
 
-	groups, err := c.scimService.GetSCIMGroups(r.Context(), input)
+	groups, err := c.serviceCatalog.SCIMService.GetSCIMGroups(r.Context(), input)
 	if err != nil {
 		c.respondWithSCIMError(r.Context(), w, err)
 		return
@@ -405,7 +398,7 @@ func (c *scimController) CreateGroup(w http.ResponseWriter, r *http.Request) {
 		SCIMExternalID: req.ExternalID,
 	}
 
-	team, err := c.scimService.CreateSCIMGroup(r.Context(), input)
+	team, err := c.serviceCatalog.SCIMService.CreateSCIMGroup(r.Context(), input)
 	if err != nil {
 		c.respondWithSCIMError(r.Context(), w, err)
 		return
@@ -433,7 +426,7 @@ func (c *scimController) UpdateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Returned model is not needed since SCIM never wants it.
-	_, err = c.scimService.UpdateSCIMGroup(r.Context(), input)
+	_, err = c.serviceCatalog.SCIMService.UpdateSCIMGroup(r.Context(), input)
 	if err != nil {
 		c.respondWithSCIMError(r.Context(), w, err)
 		return
@@ -450,7 +443,7 @@ func (c *scimController) DeleteGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = c.scimService.DeleteSCIMGroup(r.Context(), &scim.DeleteSCIMResourceInput{ID: teamID})
+	err = c.serviceCatalog.SCIMService.DeleteSCIMGroup(r.Context(), &scim.DeleteSCIMResourceInput{ID: teamID})
 	if err != nil {
 		c.respondWithSCIMError(r.Context(), w, err)
 		return

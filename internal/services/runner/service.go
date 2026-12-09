@@ -90,7 +90,6 @@ type SessionEvent struct {
 // Service implements all runner related functionality
 type Service interface {
 	GetRunnerByID(ctx context.Context, id string) (*models.Runner, error)
-	GetRunnerByTRN(ctx context.Context, trn string) (*models.Runner, error)
 	GetRunners(ctx context.Context, input *GetRunnersInput) (*db.RunnersResult, error)
 	GetRunnersByIDs(ctx context.Context, idList []string) ([]models.Runner, error)
 	CreateRunner(ctx context.Context, input *CreateRunnerInput) (*models.Runner, error)
@@ -101,7 +100,6 @@ type Service interface {
 	CreateRunnerSession(ctx context.Context, input *CreateRunnerSessionInput) (*models.RunnerSession, error)
 	GetRunnerSessions(ctx context.Context, input *GetRunnerSessionsInput) (*db.RunnerSessionsResult, error)
 	GetRunnerSessionByID(ctx context.Context, id string) (*models.RunnerSession, error)
-	GetRunnerSessionByTRN(ctx context.Context, trn string) (*models.RunnerSession, error)
 	AcceptRunnerSessionHeartbeat(ctx context.Context, sessionID string) error
 	CreateRunnerSessionError(ctx context.Context, runnerSessionID string, message string) error
 	ReadRunnerSessionErrorLog(ctx context.Context, runnerSessionID string, startOffset int, limit int) (io.ReadCloser, error)
@@ -308,7 +306,8 @@ func (s *service) GetRunnerSessionByID(ctx context.Context, id string) (*models.
 	span.SetAttributes(attribute.String("runnerSessionID", id))
 	defer span.End()
 
-	if _, err := auth.AuthorizeCaller(ctx); err != nil {
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
 		return nil, err
 	}
 
@@ -318,41 +317,14 @@ func (s *service) GetRunnerSessionByID(ctx context.Context, id string) (*models.
 	}
 
 	if session == nil {
-		return nil, errors.New("runner session with ID %s not found", id, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	runner, err := s.getRunnerByID(ctx, span, session.RunnerID)
 	if err != nil {
-		return nil, err
-	}
-
-	if err := RequireViewerAccessToRunnerResource(ctx, runner); err != nil {
-		return nil, err
-	}
-
-	return session, nil
-}
-
-func (s *service) GetRunnerSessionByTRN(ctx context.Context, trn string) (*models.RunnerSession, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetRunnerSessionByTRN")
-	span.SetAttributes(attribute.String("runnerSessionTRN", trn))
-	defer span.End()
-
-	if _, err := auth.AuthorizeCaller(ctx); err != nil {
-		return nil, err
-	}
-
-	session, err := s.dbClient.RunnerSessions.GetRunnerSessionByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get runner session by TRN", errors.WithSpan(span))
-	}
-
-	if session == nil {
-		return nil, errors.New("runner session with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	runner, err := s.getRunnerByID(ctx, span, session.RunnerID)
-	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
@@ -368,12 +340,16 @@ func (s *service) GetRunnerSessions(ctx context.Context, input *GetRunnerSession
 	span.SetAttributes(attribute.String("runnerID", input.RunnerID))
 	defer span.End()
 
-	if _, err := auth.AuthorizeCaller(ctx); err != nil {
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
 		return nil, err
 	}
 
 	runner, err := s.getRunnerByID(ctx, span, input.RunnerID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
@@ -412,7 +388,7 @@ func (s *service) AcceptRunnerSessionHeartbeat(ctx context.Context, sessionID st
 		}
 
 		if session == nil {
-			return errors.New("runner session not found", errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+			return caller.UnauthorizedError(ctx, false)
 		}
 
 		err = caller.RequirePermission(ctx, models.UpdateRunnerSessionPermission, auth.WithRunnerID(session.RunnerID))
@@ -562,42 +538,7 @@ func (s *service) GetRunnerByID(ctx context.Context, id string) (*models.Runner,
 	}
 
 	if runner == nil {
-		return nil, errors.New("runner with ID %s not found", id, errors.WithErrorCode(errors.ENotFound))
-	}
-
-	switch runner.Type {
-	case models.GroupRunnerType:
-		aErr := caller.RequireAccessToInheritableResource(ctx, types.RunnerModelType,
-			auth.WithGroupID(*runner.GroupID), auth.WithRunnerID(runner.Metadata.ID))
-		if aErr != nil {
-			return nil, aErr
-		}
-	case models.SharedRunnerType:
-		// Any authenticated caller can view basic runner information.
-	default:
-		return nil, errors.New("unknown runner type %s", runner.Type)
-	}
-
-	return runner, nil
-}
-
-func (s *service) GetRunnerByTRN(ctx context.Context, trn string) (*models.Runner, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetRunnerByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	// Get runner from DB
-	runner, err := s.dbClient.Runners.GetRunnerByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get runner by TRN", errors.WithSpan(span))
-	}
-
-	if runner == nil {
-		return nil, errors.New("runner with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	switch runner.Type {
@@ -792,7 +733,7 @@ func (s *service) AssignServiceAccountToRunner(ctx context.Context, serviceAccou
 	}
 
 	if runner == nil {
-		return errors.New("runner not found", errors.WithErrorCode(errors.ENotFound))
+		return caller.UnauthorizedError(ctx, false)
 	}
 
 	// Service accounts can only be assigned to group runners
@@ -810,16 +751,12 @@ func (s *service) AssignServiceAccountToRunner(ctx context.Context, serviceAccou
 		return errors.Wrap(err, "failed to get service account by ID", errors.WithSpan(span))
 	}
 
-	if sa == nil {
-		return errors.New("service account not found", errors.WithErrorCode(errors.ENotFound))
-	}
-
-	saGroupPath := sa.GetGroupPath()
 	runnerGroupPath := runner.GetGroupPath()
 
-	// Verify that the service account is in the same group as the runner or in a parent group
-	if saGroupPath != runnerGroupPath && !strings.HasPrefix(runnerGroupPath, fmt.Sprintf("%s/", saGroupPath)) {
-		return errors.New("service account %s cannot be assigned to runner %s", sa.GetResourcePath(), runner.GetResourcePath(), errors.WithErrorCode(errors.EInvalid))
+	// The service account must be in the runner's group or a parent group. One outside it gets the same
+	// error as a missing one, so the error doesn't reveal that it exists somewhere the caller may not see.
+	if sa == nil || (sa.GetGroupPath() != runnerGroupPath && !strings.HasPrefix(runnerGroupPath, fmt.Sprintf("%s/", sa.GetGroupPath()))) {
+		return errors.New("service account with ID %s not found in group %s or its parent groups", serviceAccountID, runnerGroupPath, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
 	}
 
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
@@ -864,7 +801,7 @@ func (s *service) UnassignServiceAccountFromRunner(ctx context.Context, serviceA
 	}
 
 	if runner == nil {
-		return errors.New("runner not found", errors.WithErrorCode(errors.ENotFound))
+		return caller.UnauthorizedError(ctx, false)
 	}
 
 	// Service accounts can only be assigned to group runners
@@ -919,6 +856,9 @@ func (s *service) CreateRunnerSessionError(ctx context.Context, runnerSessionID 
 	if err = s.dbClient.RetryOnOLE(ctx, func() error {
 		session, err := s.getRunnerSessionByID(ctx, span, runnerSessionID)
 		if err != nil {
+			if errors.ErrorCode(err) == errors.ENotFound {
+				return caller.UnauthorizedError(ctx, false)
+			}
 			return err
 		}
 
@@ -935,7 +875,7 @@ func (s *service) CreateRunnerSessionError(ctx context.Context, runnerSessionID 
 	}
 
 	timestamp := runnerLogsTimestampColor.Sprintf("%s:", time.Now().UTC().Format(time.RFC3339Nano))
-	buf := []byte(fmt.Sprintf("%s %s\n", timestamp, message))
+	buf := fmt.Appendf(nil, "%s %s\n", timestamp, message)
 
 	if err = s.dbClient.RetryOnOLE(ctx, func() error {
 		// Find log stream associated with runner session
@@ -969,17 +909,24 @@ func (s *service) ReadRunnerSessionErrorLog(ctx context.Context, runnerSessionID
 	span.SetAttributes(attribute.String("runner_session_id", runnerSessionID))
 	defer span.End()
 
-	if _, err := auth.AuthorizeCaller(ctx); err != nil {
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
 		return nil, err
 	}
 
 	session, err := s.getRunnerSessionByID(ctx, span, runnerSessionID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
 	runner, err := s.getRunnerByID(ctx, span, session.RunnerID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
@@ -1003,17 +950,24 @@ func (s *service) SubscribeToRunnerSessionErrorLog(ctx context.Context, options 
 	ctx, span := tracer.Start(ctx, "svc.SubscribeToRunnerSessionErrorLog")
 	defer span.End()
 
-	if _, err := auth.AuthorizeCaller(ctx); err != nil {
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
 		return nil, err
 	}
 
 	session, err := s.getRunnerSessionByID(ctx, span, options.RunnerSessionID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
 	runner, err := s.getRunnerByID(ctx, span, session.RunnerID)
 	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
 	}
 
@@ -1112,6 +1066,9 @@ func (s *service) SubscribeToRunnerSessions(ctx context.Context, options *Subscr
 	} else if options.RunnerID != nil {
 		runner, err := s.getRunnerByID(ctx, span, *options.RunnerID)
 		if err != nil {
+			if errors.ErrorCode(err) == errors.ENotFound {
+				return nil, caller.UnauthorizedError(ctx, false)
+			}
 			return nil, err
 		}
 		if err = RequireViewerAccessToRunnerResource(ctx, runner); err != nil {

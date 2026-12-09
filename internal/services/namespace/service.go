@@ -61,7 +61,7 @@ func (s *service) GetNamespace(ctx context.Context, fullPath string) (*db.Namesp
 	}
 
 	if result == nil {
-		return nil, errors.New("namespace %s not found", fullPath, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if result.Group != nil {

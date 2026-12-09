@@ -17,6 +17,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	jobservice "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/job"
 	runservice "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/run"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -135,8 +136,7 @@ func TestGetRunNodeLogs(t *testing.T) {
 				response.NewWriter(testLogger),
 				nil, // jwtAuthMiddleware unused: this route relies on the path token
 				mockJWTKeyManager,
-				mockJobService,
-				mockRunService,
+				&services.Catalog{JobService: mockJobService, RunService: mockRunService},
 			)
 
 			router := chi.NewRouter()
@@ -197,8 +197,7 @@ func TestGetRunNodeLogs_TokenScopedToDifferentRun(t *testing.T) {
 		response.NewWriter(testLogger),
 		nil,
 		mockJWTKeyManager,
-		mockJobService,
-		mockRunService,
+		&services.Catalog{JobService: mockJobService, RunService: mockRunService},
 	)
 
 	router := chi.NewRouter()

@@ -13,7 +13,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/middleware"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/workspace"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
 
@@ -21,7 +21,7 @@ type stateController struct {
 	respWriter        response.Writer
 	jwtAuthMiddleware middleware.Handler
 	logger            logger.Logger
-	workspaceService  workspace.Service
+	serviceCatalog    *services.Catalog
 	tharsisAPIURL     string
 	tfeVersionedPath  string
 	// stateVersionMaxUploadSize caps a state rendering upload, both as sent and once decompressed.
@@ -33,7 +33,7 @@ func NewStateController(
 	logger logger.Logger,
 	respWriter response.Writer,
 	jwtAuthMiddleware middleware.Handler,
-	workspaceService workspace.Service,
+	serviceCatalog *services.Catalog,
 	tharsisAPIURL string,
 	tfeVersionedPath string,
 	stateVersionMaxUploadSize int,
@@ -42,7 +42,7 @@ func NewStateController(
 		respWriter,
 		jwtAuthMiddleware,
 		logger,
-		workspaceService,
+		serviceCatalog,
 		tharsisAPIURL,
 		tfeVersionedPath,
 		stateVersionMaxUploadSize,
@@ -63,7 +63,7 @@ func (c *stateController) RegisterRoutes(router chi.Router) {
 func (c *stateController) GetStateVersion(w http.ResponseWriter, r *http.Request) {
 	stateVersionID := gid.FromGlobalID(chi.URLParam(r, "stateVersionId"))
 
-	sv, err := c.workspaceService.GetStateVersionByID(r.Context(), stateVersionID)
+	sv, err := c.serviceCatalog.WorkspaceService.GetStateVersionByID(r.Context(), stateVersionID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -75,7 +75,7 @@ func (c *stateController) GetStateVersion(w http.ResponseWriter, r *http.Request
 func (c *stateController) DownloadStateVersion(w http.ResponseWriter, r *http.Request) {
 	stateVersionID := gid.FromGlobalID(chi.URLParam(r, "stateVersionId"))
 
-	result, err := c.workspaceService.GetStateVersionContent(r.Context(), stateVersionID)
+	result, err := c.serviceCatalog.WorkspaceService.GetStateVersionContent(r.Context(), stateVersionID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
@@ -125,7 +125,7 @@ func (c *stateController) UploadStateVersionJSON(w http.ResponseWriter, r *http.
 		reader.reader = http.MaxBytesReader(w, gzipReader, limit)
 	}
 
-	if err := c.workspaceService.UploadStateVersionJSON(r.Context(), stateVersionID, reader); err != nil {
+	if err := c.serviceCatalog.WorkspaceService.UploadStateVersionJSON(r.Context(), stateVersionID, reader); err != nil {
 		var maxBytesErr *http.MaxBytesError
 		switch {
 		case stderrors.As(err, &maxBytesErr), stderrors.As(reader.err, &maxBytesErr):
@@ -165,7 +165,7 @@ func (r *readErrRecorder) Read(p []byte) (int, error) {
 func (c *stateController) DownloadStateVersionJSON(w http.ResponseWriter, r *http.Request) {
 	stateVersionID := gid.FromGlobalID(chi.URLParam(r, "stateVersionId"))
 
-	result, err := c.workspaceService.GetStateVersionJSONContent(r.Context(), stateVersionID)
+	result, err := c.serviceCatalog.WorkspaceService.GetStateVersionJSONContent(r.Context(), stateVersionID)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return

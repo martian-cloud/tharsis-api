@@ -97,7 +97,6 @@ func (u *UpdatePolicyInput) Validate() error {
 type Service interface {
 	GetPolicies(ctx context.Context, input *GetPoliciesInput) (*db.PoliciesResult, error)
 	GetPolicyByID(ctx context.Context, id string) (*models.Policy, error)
-	GetPolicyByTRN(ctx context.Context, trn string) (*models.Policy, error)
 	// GetPoliciesByIDs returns the policies with the given IDs, in no particular order. It backs the
 	// GraphQL policy loader, so it exists to collapse a field resolved once per row into one query.
 	GetPoliciesByIDs(ctx context.Context, ids []string) ([]models.Policy, error)
@@ -191,37 +190,12 @@ func (s *service) GetPolicyByID(ctx context.Context, id string) (*models.Policy,
 		return nil, errors.Wrap(err, "failed to get policy by ID", errors.WithSpan(span))
 	}
 	if policy == nil {
-		return nil, errors.New("policy with id %s not found", id, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	// Inheritable: a member of a namespace below the owning group inherits this policy and so may read
 	// it, even without rights in the owning group itself. That is the case a run's policy check hits
 	// when the policy came from an ancestor group.
-	if err = caller.RequireAccessToInheritableResource(ctx, types.PolicyModelType,
-		auth.WithGroupID(policy.GroupID)); err != nil {
-		return nil, err
-	}
-
-	return policy, nil
-}
-
-func (s *service) GetPolicyByTRN(ctx context.Context, trnValue string) (*models.Policy, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetPolicyByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	policy, err := s.dbClient.Policies.GetPolicyByTRN(ctx, trnValue)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get policy by TRN", errors.WithSpan(span))
-	}
-	if policy == nil {
-		return nil, errors.New("policy with TRN %s not found", trnValue, errors.WithErrorCode(errors.ENotFound))
-	}
-
 	if err = caller.RequireAccessToInheritableResource(ctx, types.PolicyModelType,
 		auth.WithGroupID(policy.GroupID)); err != nil {
 		return nil, err
@@ -357,7 +331,7 @@ func (s *service) GetPoliciesReferencingManagedIdentity(ctx context.Context, man
 		return nil, errors.Wrap(err, "failed to get managed identity", errors.WithSpan(span))
 	}
 	if managedIdentity == nil {
-		return nil, errors.New("managed identity not found", errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = caller.RequirePermission(ctx, models.ViewPolicyPermission,
@@ -384,16 +358,16 @@ func (s *service) CreatePolicy(ctx context.Context, input *CreatePolicyInput) (*
 		return nil, errors.New("name is required when creating a policy", errors.WithErrorCode(errors.EInvalid))
 	}
 
+	if err = caller.RequirePermission(ctx, models.CreatePolicyPermission, auth.WithGroupID(input.GroupID)); err != nil {
+		return nil, err
+	}
+
 	ownerGroup, err := s.dbClient.Groups.GetGroupByID(ctx, input.GroupID)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get owner group", errors.WithSpan(span))
 	}
 	if ownerGroup == nil {
 		return nil, errors.New("group with id %s not found", input.GroupID, errors.WithErrorCode(errors.ENotFound))
-	}
-
-	if err = caller.RequirePermission(ctx, models.CreatePolicyPermission, auth.WithGroupID(input.GroupID)); err != nil {
-		return nil, err
 	}
 
 	switch input.Kind {
@@ -493,7 +467,7 @@ func (s *service) UpdatePolicy(ctx context.Context, input *UpdatePolicyInput) (*
 		return nil, errors.Wrap(err, "failed to get policy by ID", errors.WithSpan(span))
 	}
 	if policy == nil {
-		return nil, errors.New("policy with id %s not found", input.ID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = caller.RequirePermission(ctx, models.UpdatePolicyPermission, auth.WithGroupID(policy.GroupID)); err != nil {
@@ -708,15 +682,11 @@ func (s *service) verifyServiceAccountAccessForGroup(ctx context.Context, servic
 	// Walked in input order, not result order, so a list with more than one bad ID always reports the
 	// same one -- the query returns rows in ID order, which has nothing to do with what the caller sent.
 	for _, id := range serviceAccountIDs {
+		// A service account outside the group's scope gets the same error as a missing one, so the error
+		// doesn't reveal that it exists somewhere the caller may not be able to see.
 		sa, ok := found[id]
-		if !ok {
-			return errors.New("service account with ID %s not found", id, errors.WithErrorCode(errors.ENotFound))
-		}
-
-		saGroupPath := sa.GetGroupPath()
-
-		if groupPath != saGroupPath && !nsutils.IsDescendantOfPath(groupPath, saGroupPath) {
-			return errors.New("service account %s is outside the scope of group %s", sa.GetResourcePath(), groupPath, errors.WithErrorCode(errors.EInvalid))
+		if !ok || (groupPath != sa.GetGroupPath() && !nsutils.IsDescendantOfPath(groupPath, sa.GetGroupPath())) {
+			return errors.New("service account with ID %s not found in group %s or its parent groups", id, groupPath, errors.WithErrorCode(errors.ENotFound))
 		}
 	}
 

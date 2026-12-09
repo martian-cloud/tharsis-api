@@ -1238,15 +1238,15 @@ func moveManagedIdentityMutation(ctx context.Context, input *MoveManagedIdentity
 
 // DEPRECATED: replaced by resolveManagedIdentityAllowedPrincipalIDs
 func getManagedIdentityAllowedUserIDs(ctx context.Context, usernames []string) ([]string, error) {
-	userService := getServiceCatalog(ctx).UserService
+	serviceCatalog := getServiceCatalog(ctx)
 	response := []string{}
 
 	for _, username := range usernames {
-		user, err := userService.GetUserByTRN(ctx, trn.TypeUser.Build(username))
+		userID, err := serviceCatalog.FetchModelID(ctx, trn.TypeUser.Build(username))
 		if err != nil {
 			return nil, err
 		}
-		response = append(response, user.Metadata.ID)
+		response = append(response, userID)
 	}
 
 	return response, nil
@@ -1254,15 +1254,15 @@ func getManagedIdentityAllowedUserIDs(ctx context.Context, usernames []string) (
 
 // DEPRECATED: replaced by resolveManagedIdentityAllowedPrincipalIDs
 func getManagedIdentityAllowedServiceAccountIDs(ctx context.Context, serviceAccountPaths []string) ([]string, error) {
-	saService := getServiceCatalog(ctx).ServiceAccountService
+	serviceCatalog := getServiceCatalog(ctx)
 	response := []string{}
 
 	for _, path := range serviceAccountPaths {
-		sa, err := saService.GetServiceAccountByTRN(ctx, trn.TypeServiceAccount.Build(path))
+		saID, err := serviceCatalog.FetchModelID(ctx, trn.TypeServiceAccount.Build(path))
 		if err != nil {
 			return nil, err
 		}
-		response = append(response, sa.Metadata.ID)
+		response = append(response, saID)
 	}
 
 	return response, nil
@@ -1270,15 +1270,15 @@ func getManagedIdentityAllowedServiceAccountIDs(ctx context.Context, serviceAcco
 
 // DEPRECATED: replaced by resolveManagedIdentityAllowedPrincipalIDs
 func getManagedIdentityAllowedTeamIDs(ctx context.Context, teamNames []string) ([]string, error) {
-	teamService := getServiceCatalog(ctx).TeamService
+	serviceCatalog := getServiceCatalog(ctx)
 	response := []string{}
 
 	for _, teamName := range teamNames {
-		team, err := teamService.GetTeamByTRN(ctx, trn.TypeTeam.Build(teamName))
+		teamID, err := serviceCatalog.FetchModelID(ctx, trn.TypeTeam.Build(teamName))
 		if err != nil {
 			return nil, err
 		}
-		response = append(response, team.Metadata.ID)
+		response = append(response, teamID)
 	}
 
 	return response, nil

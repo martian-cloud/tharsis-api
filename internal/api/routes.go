@@ -228,7 +228,7 @@ func BuildRouter(
 		logger,
 		respWriter,
 		requireAuthenticatedCallerMiddleware,
-		serviceCatalog.WorkspaceService,
+		serviceCatalog,
 		cfg.TharsisAPIURL,
 		tfeBasePath+tfeVersionPath,
 		cfg.StateVersionMaxUploadSize,
@@ -238,26 +238,20 @@ func BuildRouter(
 		respWriter,
 		requireAuthenticatedCallerMiddleware,
 		jwtKeyManager,
-		serviceCatalog.RunService,
-		serviceCatalog.JobService,
+		serviceCatalog,
 		cfg.TharsisAPIURL,
 	))
 	AddRoutes(tfeVersionRouter, tfecontrollers.NewOrgController(
 		logger,
 		respWriter,
 		requireAuthenticatedCallerMiddleware,
-		serviceCatalog.RunService,
-		serviceCatalog.GroupService,
+		serviceCatalog,
 	))
 	AddRoutes(tfeVersionRouter, tfecontrollers.NewWorkspaceController(
 		logger,
 		respWriter,
-		serviceCatalog.RunService,
-		serviceCatalog.WorkspaceService,
-		serviceCatalog.GroupService,
-		serviceCatalog.ManagedIdentityService,
+		serviceCatalog,
 		jwtKeyManager,
-		serviceCatalog.VariableService,
 		cfg.TharsisAPIURL,
 		tfeBasePath+tfeVersionPath,
 		cfg.StateVersionMaxUploadSize,
@@ -280,7 +274,7 @@ func BuildRouter(
 			logger,
 			respWriter,
 			authenticator,
-			serviceCatalog.VCSService,
+			serviceCatalog,
 		))
 
 		// Object store download endpoint (for filesystem plugin presigned URLs)
@@ -300,7 +294,7 @@ func BuildRouter(
 			logger,
 			respWriter,
 			requireAuthenticatedCallerMiddleware,
-			serviceCatalog.RunService,
+			serviceCatalog,
 			cfg.PlanMaxUploadSize,
 		))
 		AddRoutes(r, controllers.NewJobController(
@@ -308,46 +302,43 @@ func BuildRouter(
 			respWriter,
 			requireAuthenticatedCallerMiddleware,
 			jwtKeyManager,
-			serviceCatalog.JobService,
-			serviceCatalog.RunService,
+			serviceCatalog,
 		))
 		AddRoutes(r, controllers.NewServiceAccountController(
 			logger,
 			respWriter,
-			serviceCatalog.ServiceAccountService,
+			serviceCatalog,
 		))
 		AddRoutes(r, controllers.NewProviderRegistryController(
 			logger,
 			respWriter,
 			requireAuthenticatedCallerMiddleware,
-			serviceCatalog.TerraformProviderRegistryService,
+			serviceCatalog,
 		))
 		AddRoutes(r, controllers.NewModuleRegistryController(
 			logger,
 			respWriter,
 			requireAuthenticatedCallerMiddleware,
-			serviceCatalog.TerraformModuleRegistryService,
+			serviceCatalog,
 			cfg.ModuleRegistryMaxUploadSize,
 		))
 		AddRoutes(r, controllers.NewPackageRegistryController(
 			logger,
 			respWriter,
 			requireAuthenticatedCallerMiddleware,
-			serviceCatalog.PackageService,
+			serviceCatalog,
 		))
 		AddRoutes(r, controllers.NewSCIMController(
 			logger,
 			respWriter,
 			requireAuthenticatedCallerMiddleware,
-			serviceCatalog.UserService,
-			serviceCatalog.TeamService,
-			serviceCatalog.SCIMService,
+			serviceCatalog,
 		))
 		AddRoutes(r, controllers.NewProviderMirrorController(
 			logger,
 			respWriter,
 			requireAuthenticatedCallerMiddleware,
-			serviceCatalog.TerraformProviderMirrorService,
+			serviceCatalog,
 		))
 	})
 

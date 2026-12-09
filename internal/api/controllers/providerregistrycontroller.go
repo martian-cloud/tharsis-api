@@ -10,6 +10,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/providerregistry"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
@@ -63,10 +64,10 @@ type RegistryProviderDownloadResponse struct {
 }
 
 type providerRegistryController struct {
-	respWriter              response.Writer
-	jwtAuthMiddleware       middleware.Handler
-	logger                  logger.Logger
-	providerRegistryService providerregistry.Service
+	respWriter        response.Writer
+	jwtAuthMiddleware middleware.Handler
+	logger            logger.Logger
+	serviceCatalog    *services.Catalog
 }
 
 // NewProviderRegistryController creates an instance of providerRegistryController
@@ -74,13 +75,13 @@ func NewProviderRegistryController(
 	logger logger.Logger,
 	respWriter response.Writer,
 	jwtAuthMiddleware middleware.Handler,
-	providerRegistryService providerregistry.Service,
+	serviceCatalog *services.Catalog,
 ) Controller {
 	return &providerRegistryController{
 		respWriter,
 		jwtAuthMiddleware,
 		logger,
-		providerRegistryService,
+		serviceCatalog,
 	}
 }
 
@@ -102,7 +103,7 @@ func (c *providerRegistryController) RegisterRoutes(router chi.Router) {
 func (c *providerRegistryController) UploadProviderVersionReadme(w http.ResponseWriter, r *http.Request) {
 	providerVersionID := gid.FromGlobalID(chi.URLParam(r, "providerVersionId"))
 
-	if err := c.providerRegistryService.UploadProviderVersionReadme(r.Context(), providerVersionID, r.Body); err != nil {
+	if err := c.serviceCatalog.TerraformProviderRegistryService.UploadProviderVersionReadme(r.Context(), providerVersionID, r.Body); err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}
@@ -114,7 +115,7 @@ func (c *providerRegistryController) UploadProviderVersionDocs(w http.ResponseWr
 	providerVersionID := gid.FromGlobalID(chi.URLParam(r, "providerVersionId"))
 
 	// The upload size cap lives in the service, so it applies to every caller, not just this route.
-	if err := c.providerRegistryService.UploadProviderVersionDocs(r.Context(), providerVersionID, r.Body); err != nil {
+	if err := c.serviceCatalog.TerraformProviderRegistryService.UploadProviderVersionDocs(r.Context(), providerVersionID, r.Body); err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}
@@ -125,7 +126,7 @@ func (c *providerRegistryController) UploadProviderVersionDocs(w http.ResponseWr
 func (c *providerRegistryController) UploadProviderVersionSHASums(w http.ResponseWriter, r *http.Request) {
 	providerVersionID := gid.FromGlobalID(chi.URLParam(r, "providerVersionId"))
 
-	if err := c.providerRegistryService.UploadProviderVersionSHA256Sums(r.Context(), providerVersionID, r.Body); err != nil {
+	if err := c.serviceCatalog.TerraformProviderRegistryService.UploadProviderVersionSHA256Sums(r.Context(), providerVersionID, r.Body); err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}
@@ -136,7 +137,7 @@ func (c *providerRegistryController) UploadProviderVersionSHASums(w http.Respons
 func (c *providerRegistryController) UploadProviderVersionSHASumsSignature(w http.ResponseWriter, r *http.Request) {
 	providerVersionID := gid.FromGlobalID(chi.URLParam(r, "providerVersionId"))
 
-	if err := c.providerRegistryService.UploadProviderVersionSHA256SumsSignature(r.Context(), providerVersionID, r.Body); err != nil {
+	if err := c.serviceCatalog.TerraformProviderRegistryService.UploadProviderVersionSHA256SumsSignature(r.Context(), providerVersionID, r.Body); err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}
@@ -147,7 +148,7 @@ func (c *providerRegistryController) UploadProviderVersionSHASumsSignature(w htt
 func (c *providerRegistryController) UploadPlatformBinary(w http.ResponseWriter, r *http.Request) {
 	platformID := gid.FromGlobalID(chi.URLParam(r, "platformId"))
 
-	if err := c.providerRegistryService.UploadProviderPlatformBinary(r.Context(), platformID, r.Body); err != nil {
+	if err := c.serviceCatalog.TerraformProviderRegistryService.UploadProviderPlatformBinary(r.Context(), platformID, r.Body); err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}
@@ -159,14 +160,14 @@ func (c *providerRegistryController) GetVersions(w http.ResponseWriter, r *http.
 	namespace := chi.URLParam(r, "namespace")
 	providerName := chi.URLParam(r, "name")
 
-	provider, err := c.providerRegistryService.GetProviderByAddress(r.Context(), namespace, providerName)
+	provider, err := c.serviceCatalog.TerraformProviderRegistryService.GetProviderByAddress(r.Context(), namespace, providerName)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}
 
 	// Only return providers that have the checksums and signature uploaded
-	versionsResponse, err := c.providerRegistryService.GetProviderVersions(r.Context(), &providerregistry.GetProviderVersionsInput{
+	versionsResponse, err := c.serviceCatalog.TerraformProviderRegistryService.GetProviderVersions(r.Context(), &providerregistry.GetProviderVersionsInput{
 		ProviderID:               provider.Metadata.ID,
 		SHASumsUploaded:          ptr.Bool(true),
 		SHASumsSignatureUploaded: ptr.Bool(true),
@@ -177,7 +178,7 @@ func (c *providerRegistryController) GetVersions(w http.ResponseWriter, r *http.
 	}
 
 	// Only return platforms that have the binary uploaded
-	platformsResponse, err := c.providerRegistryService.GetProviderPlatforms(r.Context(), &providerregistry.GetProviderPlatformsInput{
+	platformsResponse, err := c.serviceCatalog.TerraformProviderRegistryService.GetProviderPlatforms(r.Context(), &providerregistry.GetProviderPlatformsInput{
 		ProviderID:     &provider.Metadata.ID,
 		BinaryUploaded: ptr.Bool(true),
 	})
@@ -227,14 +228,14 @@ func (c *providerRegistryController) GetVersion(w http.ResponseWriter, r *http.R
 	os := chi.URLParam(r, "os")
 	arch := chi.URLParam(r, "arch")
 
-	provider, err := c.providerRegistryService.GetProviderByAddress(r.Context(), namespace, providerName)
+	provider, err := c.serviceCatalog.TerraformProviderRegistryService.GetProviderByAddress(r.Context(), namespace, providerName)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return
 	}
 
 	// Get provider version by provider ID and version
-	versionsResponse, err := c.providerRegistryService.GetProviderVersions(r.Context(), &providerregistry.GetProviderVersionsInput{
+	versionsResponse, err := c.serviceCatalog.TerraformProviderRegistryService.GetProviderVersions(r.Context(), &providerregistry.GetProviderVersionsInput{
 		PaginationOptions: &pagination.Options{
 			First: ptr.Int32(1),
 		},
@@ -255,7 +256,7 @@ func (c *providerRegistryController) GetVersion(w http.ResponseWriter, r *http.R
 
 	providerVersion := versionsResponse.ProviderVersions[0]
 
-	platformsResponse, err := c.providerRegistryService.GetProviderPlatforms(r.Context(), &providerregistry.GetProviderPlatformsInput{
+	platformsResponse, err := c.serviceCatalog.TerraformProviderRegistryService.GetProviderPlatforms(r.Context(), &providerregistry.GetProviderPlatformsInput{
 		PaginationOptions: &pagination.Options{
 			First: ptr.Int32(1),
 		},
@@ -282,7 +283,7 @@ func (c *providerRegistryController) GetVersion(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	downloadURLs, err := c.providerRegistryService.GetProviderPlatformDownloadURLs(r.Context(), &providerPlatform)
+	downloadURLs, err := c.serviceCatalog.TerraformProviderRegistryService.GetProviderPlatformDownloadURLs(r.Context(), &providerPlatform)
 	if err != nil {
 		c.respWriter.RespondWithError(r.Context(), w, err)
 		return

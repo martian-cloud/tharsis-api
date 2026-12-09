@@ -24,7 +24,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
-func TestGetNamespaceMembershipByTRN(t *testing.T) {
+func TestGetNamespaceMembershipByID(t *testing.T) {
 	sampleMembership := &models.NamespaceMembership{
 		Metadata: models.ResourceMetadata{
 			ID:  "membership-1",
@@ -47,7 +47,7 @@ func TestGetNamespaceMembershipByTRN(t *testing.T) {
 
 	testCases := []testCase{
 		{
-			name:       "get namespace membership by TRN",
+			name:       "get namespace membership by ID",
 			membership: sampleMembership,
 		},
 		{
@@ -67,9 +67,10 @@ func TestGetNamespaceMembershipByTRN(t *testing.T) {
 			ctx := t.Context()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockNamespaceMemberships := db.NewMockNamespaceMemberships(t)
 
-			mockNamespaceMemberships.On("GetNamespaceMembershipByTRN", mock.Anything, sampleMembership.Metadata.TRN).Return(test.membership, nil)
+			mockNamespaceMemberships.On("GetNamespaceMembershipByID", mock.Anything, sampleMembership.Metadata.ID).Return(test.membership, nil)
 
 			if test.membership != nil {
 				mockCaller.On("RequirePermission", mock.Anything, models.ViewNamespaceMembershipPermission, mock.Anything).Return(test.authError)
@@ -83,7 +84,7 @@ func TestGetNamespaceMembershipByTRN(t *testing.T) {
 				dbClient: dbClient,
 			}
 
-			membership, err := service.GetNamespaceMembershipByTRN(auth.WithCaller(ctx, mockCaller), sampleMembership.Metadata.TRN)
+			membership, err := service.GetNamespaceMembershipByID(auth.WithCaller(ctx, mockCaller), sampleMembership.Metadata.ID)
 
 			if test.expectErrCode != "" {
 				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
@@ -1095,4 +1096,66 @@ func TestGetNamespaceMembershipsByIDs(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, memberships, 1, "the membership the caller can't view is left out")
 	assert.Equal(t, "membership-1", memberships[0].Metadata.ID)
+}
+
+// A caller with no access to a resource gets the caller's denial for a missing ID and for an existing
+// one, so the response does not say which IDs exist.
+func TestNamespaceMembershipIDMethodsMissingMatchesDenied(t *testing.T) {
+	const membershipID = "membership-1"
+
+	existing := &models.NamespaceMembership{
+		Metadata:  models.ResourceMetadata{ID: membershipID},
+		Namespace: models.MembershipNamespace{Path: "group-1"},
+	}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc *service) error
+	}{
+		{
+			name: "GetNamespaceMembershipByID",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetNamespaceMembershipByID(ctx, membershipID)
+
+				return err
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(exists bool) error {
+				mockMemberships := db.NewMockNamespaceMemberships(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				var found *models.NamespaceMembership
+				if exists {
+					found = existing
+				}
+
+				mockMemberships.On("GetNamespaceMembershipByID", mock.Anything, membershipID).Return(found, nil)
+
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				mockAuthorizer.On("RequireAccessToInheritableResource", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+
+				svc := &service{dbClient: &db.Client{NamespaceMemberships: mockMemberships}}
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
+		})
+	}
 }

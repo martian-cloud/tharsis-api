@@ -147,12 +147,10 @@ type ActivateAdminModeInput struct {
 // Service implements all user related functionality
 type Service interface {
 	GetUserByID(ctx context.Context, userID string) (*models.User, error)
-	GetUserByTRN(ctx context.Context, trn string) (*models.User, error)
 	GetUsers(ctx context.Context, input *GetUsersInput) (*db.UsersResult, error)
 	GetUsersByIDs(ctx context.Context, idList []string) ([]models.User, error)
 	GetUserSessions(ctx context.Context, input *GetUserSessionsInput) (*db.UserSessionsResult, error)
 	GetUserSessionByID(ctx context.Context, userSessionID string) (*models.UserSession, error)
-	GetUserSessionByTRN(ctx context.Context, trn string) (*models.UserSession, error)
 	UpdateAdminStatusForUser(ctx context.Context, input *UpdateAdminStatusForUserInput) (*models.User, error)
 	RevokeUserSession(ctx context.Context, input *RevokeUserSessionInput) error
 	CreateUser(ctx context.Context, input *CreateUserInput) (*models.User, error)
@@ -161,7 +159,6 @@ type Service interface {
 	SetNotificationPreference(ctx context.Context, input *SetNotificationPreferenceInput) (*namespace.NotificationPreferenceSetting, error)
 	GetNotificationPreference(ctx context.Context, input *GetNotificationPreferenceInput) (*namespace.NotificationPreferenceSetting, error)
 	GetNamespaceFavoriteByID(ctx context.Context, id string) (*models.NamespaceFavorite, error)
-	GetNamespaceFavoriteByTRN(ctx context.Context, trn string) (*models.NamespaceFavorite, error)
 	GetNamespaceFavorites(ctx context.Context, input *GetNamespaceFavoritesInput) (*db.NamespaceFavoritesResult, error)
 	CreateNamespaceFavorite(ctx context.Context, input *CreateNamespaceFavoriteInput) (*models.NamespaceFavorite, error)
 	DeleteNamespaceFavorite(ctx context.Context, input *DeleteNamespaceFavoriteInput) error
@@ -353,32 +350,6 @@ func (s *service) GetUserByID(ctx context.Context, userID string) (*models.User,
 	return user, nil
 }
 
-func (s *service) GetUserByTRN(ctx context.Context, trn string) (*models.User, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetUserByTRN")
-	// TODO: Consider setting trace/span attributes for the input.
-	defer span.End()
-
-	// Any authenticated user can view basic user information
-	if _, err := auth.AuthorizeCaller(ctx); err != nil {
-		return nil, err
-	}
-
-	user, err := s.dbClient.Users.GetUserByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(
-			err,
-			"Failed to get user", errors.WithSpan(span))
-	}
-
-	if user == nil {
-		return nil, errors.New(
-			"User with TRN %s not found", trn,
-			errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	return user, nil
-}
-
 func (s *service) GetUsers(ctx context.Context, input *GetUsersInput) (*db.UsersResult, error) {
 	ctx, span := tracer.Start(ctx, "svc.GetUsers")
 	// TODO: Consider setting trace/span attributes for the input.
@@ -474,45 +445,9 @@ func (s *service) GetUserSessionByID(ctx context.Context, userSessionID string) 
 		return nil, errors.Wrap(err, "failed to get user session", errors.WithSpan(span))
 	}
 
-	if userSession == nil {
-		return nil, errors.New("user session with ID %s not found", userSessionID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
 	// Only admins or the session owner can access the user session
-	if !userCaller.IsAdminModeActivated(ctx) && userCaller.User.Metadata.ID != userSession.UserID {
-		return nil, errors.New("only admins or the session owner can access user sessions", errors.WithErrorCode(errors.EForbidden), errors.WithSpan(span))
-	}
-
-	return userSession, nil
-}
-
-func (s *service) GetUserSessionByTRN(ctx context.Context, trn string) (*models.UserSession, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetUserSessionByTRN")
-	span.SetAttributes(attribute.String("trn", trn))
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	userCaller, ok := caller.(*auth.UserCaller)
-	if !ok {
-		return nil, errors.New("only users can query user sessions", errors.WithErrorCode(errors.EForbidden), errors.WithSpan(span))
-	}
-
-	userSession, err := s.dbClient.UserSessions.GetUserSessionByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get user session", errors.WithSpan(span))
-	}
-
-	if userSession == nil {
-		return nil, errors.New("user session with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	// Only admins or the session owner can access the user session
-	if !userCaller.IsAdminModeActivated(ctx) && userCaller.User.Metadata.ID != userSession.UserID {
-		return nil, errors.New("only admins or the session owner can access user sessions", errors.WithErrorCode(errors.EForbidden), errors.WithSpan(span))
+	if userSession == nil || (!userCaller.IsAdminModeActivated(ctx) && userCaller.User.Metadata.ID != userSession.UserID) {
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	return userSession, nil
@@ -601,13 +536,9 @@ func (s *service) RevokeUserSession(ctx context.Context, input *RevokeUserSessio
 		return errors.Wrap(err, "failed to get user session", errors.WithSpan(span))
 	}
 
-	if userSession == nil {
-		return errors.New("user session with ID %s not found", input.UserSessionID, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
 	// Only admins or the session owner can revoke the user session
-	if !userCaller.IsAdminModeActivated(ctx) && userCaller.User.Metadata.ID != userSession.UserID {
-		return errors.New("only admins or the session owner can revoke user sessions", errors.WithErrorCode(errors.EForbidden), errors.WithSpan(span))
+	if userSession == nil || (!userCaller.IsAdminModeActivated(ctx) && userCaller.User.Metadata.ID != userSession.UserID) {
+		return caller.UnauthorizedError(ctx, false)
 	}
 
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
@@ -819,32 +750,6 @@ func (s *service) GetNamespaceFavoriteByID(ctx context.Context, id string) (*mod
 
 	if favorite == nil || favorite.UserID != userCaller.User.Metadata.ID {
 		return nil, errors.New("namespace favorite with ID %s not found", id, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	return favorite, nil
-}
-
-func (s *service) GetNamespaceFavoriteByTRN(ctx context.Context, trn string) (*models.NamespaceFavorite, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetNamespaceFavoriteByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	userCaller, ok := caller.(*auth.UserCaller)
-	if !ok {
-		return nil, errors.New("only users can access namespace favorites", errors.WithErrorCode(errors.EForbidden), errors.WithSpan(span))
-	}
-
-	favorite, err := s.dbClient.NamespaceFavorites.GetNamespaceFavoriteByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get namespace favorite", errors.WithSpan(span))
-	}
-
-	if favorite == nil || favorite.UserID != userCaller.User.Metadata.ID {
-		return nil, errors.New("namespace favorite with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
 	}
 
 	return favorite, nil

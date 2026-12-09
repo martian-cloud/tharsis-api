@@ -570,12 +570,12 @@ func jobsQuery(ctx context.Context, args *JobConnectionQueryArgs) (*JobConnectio
 		}
 		input.WorkspaceID = &workspaceID
 	case args.WorkspacePath != nil:
-		workspace, err := serviceCatalog.WorkspaceService.GetWorkspaceByTRN(ctx, trn.TypeWorkspace.Build(*args.WorkspacePath))
+		workspaceID, err := serviceCatalog.FetchModelID(ctx, trn.TypeWorkspace.Build(*args.WorkspacePath))
 		if err != nil {
 			return nil, err
 		}
 
-		input.WorkspaceID = &workspace.Metadata.ID
+		input.WorkspaceID = &workspaceID
 	}
 
 	if args.Sort != nil {

@@ -59,7 +59,6 @@ type Service interface {
 	GetNamespaceMembershipsForNamespace(ctx context.Context, namespacePath string) ([]models.NamespaceMembership, error)
 	GetNamespaceMembershipsForSubject(ctx context.Context, input *GetNamespaceMembershipsForSubjectInput) (*db.NamespaceMembershipResult, error)
 	GetNamespaceMembershipByID(ctx context.Context, id string) (*models.NamespaceMembership, error)
-	GetNamespaceMembershipByTRN(ctx context.Context, trn string) (*models.NamespaceMembership, error)
 	GetNamespaceMembershipsByIDs(ctx context.Context, ids []string) ([]models.NamespaceMembership, error)
 	CreateNamespaceMembership(ctx context.Context, input *CreateNamespaceMembershipInput) (*models.NamespaceMembership, error)
 	UpdateNamespaceMembership(ctx context.Context, namespaceMembership *models.NamespaceMembership) (*models.NamespaceMembership, error)
@@ -188,33 +187,7 @@ func (s *service) GetNamespaceMembershipByID(ctx context.Context, id string) (*m
 	}
 
 	if namespaceMembership == nil {
-		return nil, errors.New("namespace membership with id %s not found", id, errors.WithErrorCode(errors.ENotFound))
-	}
-
-	err = caller.RequirePermission(ctx, models.ViewNamespaceMembershipPermission, auth.WithNamespacePath(namespaceMembership.Namespace.Path))
-	if err != nil {
-		return nil, err
-	}
-
-	return namespaceMembership, nil
-}
-
-func (s *service) GetNamespaceMembershipByTRN(ctx context.Context, trn string) (*models.NamespaceMembership, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetNamespaceMembershipByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	namespaceMembership, err := s.dbClient.NamespaceMemberships.GetNamespaceMembershipByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get namespace membership by TRN", errors.WithSpan(span))
-	}
-
-	if namespaceMembership == nil {
-		return nil, errors.New("namespace membership with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewNamespaceMembershipPermission, auth.WithNamespacePath(namespaceMembership.Namespace.Path))

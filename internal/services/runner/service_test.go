@@ -21,6 +21,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/events"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/logstream"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -78,6 +79,7 @@ func TestGetRunnerByID(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 
 			if test.expectRunner != nil && test.expectRunner.GroupID != nil {
 				mockCaller.On("RequireAccessToInheritableResource",
@@ -109,86 +111,6 @@ func TestGetRunnerByID(t *testing.T) {
 			}
 
 			assert.Equal(t, test.expectRunner, runner)
-		})
-	}
-}
-
-func TestGetRunnerByTRN(t *testing.T) {
-	sampleRunner := &models.Runner{
-		Metadata: models.ResourceMetadata{
-			ID:  "runner-id-1",
-			TRN: trn.TypeRunner.Build("my-group/runner-1"),
-		},
-		Name:    "runner-1",
-		GroupID: ptr.String("group-1"),
-		Type:    models.GroupRunnerType,
-	}
-
-	type testCase struct {
-		name            string
-		authError       error
-		runner          *models.Runner
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:   "successfully get group runner by trn",
-			runner: sampleRunner,
-		},
-		{
-			name:            "runner not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "subject is not authorized to view group runner",
-			runner:          sampleRunner,
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-		{
-			name: "successfully get shared runner by trn",
-			runner: &models.Runner{
-				Metadata: models.ResourceMetadata{
-					ID:  "runner-id-1",
-					TRN: trn.TypeRunner.Build("runner-1"),
-				},
-				Name: "runner-1",
-				Type: models.SharedRunnerType,
-			},
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockRunners := db.NewMockRunners(t)
-
-			mockRunners.On("GetRunnerByTRN", mock.Anything, sampleRunner.Metadata.TRN).Return(test.runner, nil)
-
-			if test.runner != nil && test.runner.GroupID != nil {
-				mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.RunnerModelType, mock.Anything, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				Runners: mockRunners,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualRunner, err := service.GetRunnerByTRN(auth.WithCaller(ctx, mockCaller), sampleRunner.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.runner, actualRunner)
 		})
 	}
 }
@@ -950,7 +872,7 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 					TRN: trn.TypeServiceAccount.Build("global/sa-1"),
 				},
 			},
-			expectErrCode: errors.EInvalid,
+			expectErrCode: errors.ENotFound,
 		},
 		{
 			name: "group service account and group runner are not in the same group",
@@ -969,7 +891,7 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 				},
 				GroupID: "group456",
 			},
-			expectErrCode: errors.EInvalid,
+			expectErrCode: errors.ENotFound,
 		},
 		{
 			name:          "runner not found",
@@ -1049,6 +971,7 @@ func TestAssignServiceAccountToRunner(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockRunners := db.NewMockRunners(t)
 			mockServiceAccounts := db.NewMockServiceAccounts(t)
 
@@ -1167,6 +1090,7 @@ func TestUnassignServiceAccountFromRunner(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockRunners := db.NewMockRunners(t)
 			mockServiceAccounts := db.NewMockServiceAccounts(t)
 
@@ -1465,6 +1389,7 @@ func TestGetRunnerSessions(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockRunners := db.NewMockRunners(t)
 			mockRunnerSessions := db.NewMockRunnerSessions(t)
 
@@ -1564,6 +1489,7 @@ func TestGetRunnerSessionByID(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockRunners := db.NewMockRunners(t)
 			mockRunnerSessions := db.NewMockRunnerSessions(t)
 
@@ -1605,104 +1531,6 @@ func TestGetRunnerSessionByID(t *testing.T) {
 			}
 
 			require.NotNil(t, resp)
-		})
-	}
-}
-
-func TestGetRunnerSessionByTRN(t *testing.T) {
-	sampleRunnerSession := &models.RunnerSession{
-		Metadata: models.ResourceMetadata{
-			ID:  "session-id-1",
-			TRN: trn.TypeRunnerSession.Build("my-group/session-1"),
-		},
-		RunnerID: "runner-1",
-	}
-
-	type testCase struct {
-		name            string
-		authError       error
-		runnerSession   *models.RunnerSession
-		expectErrorCode errors.CodeType
-		runnerType      models.RunnerType
-		isAdmin         bool
-	}
-
-	testCases := []testCase{
-		{
-			name:          "successfully get runner session by trn",
-			runnerSession: sampleRunnerSession,
-			runnerType:    models.GroupRunnerType,
-		},
-		{
-			name:          "successfully get runner session by trn for a shared runner",
-			runnerSession: sampleRunnerSession,
-			runnerType:    models.SharedRunnerType,
-			isAdmin:       true,
-		},
-		{
-			name:            "runner session not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name:            "subject is not authorized to view shared runner session",
-			runnerSession:   sampleRunnerSession,
-			runnerType:      models.SharedRunnerType,
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-		{
-			name:            "subject is not authorized to view group runner session",
-			runnerSession:   sampleRunnerSession,
-			runnerType:      models.GroupRunnerType,
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockRunners := db.NewMockRunners(t)
-			mockRunnerSessions := db.NewMockRunnerSessions(t)
-
-			mockRunnerSessions.On("GetRunnerSessionByTRN", mock.Anything, sampleRunnerSession.Metadata.TRN).Return(test.runnerSession, nil)
-
-			if test.runnerSession != nil {
-				mockRunners.On("GetRunnerByID", mock.Anything, sampleRunnerSession.RunnerID).Return(&models.Runner{
-					Metadata: models.ResourceMetadata{
-						ID: sampleRunnerSession.RunnerID,
-					},
-					GroupID: ptr.String("group-1"),
-					Type:    test.runnerType,
-				}, nil).Maybe()
-
-				if test.runnerType == models.GroupRunnerType {
-					mockCaller.On("RequireAccessToInheritableResource", mock.Anything, types.RunnerModelType, mock.Anything, mock.Anything).Return(test.authError)
-				} else {
-					mockCaller.On("IsAdminModeActivated", mock.Anything).Return(test.isAdmin)
-				}
-			}
-
-			dbClient := &db.Client{
-				Runners:        mockRunners,
-				RunnerSessions: mockRunnerSessions,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualRunnerSession, err := service.GetRunnerSessionByTRN(auth.WithCaller(ctx, mockCaller), sampleRunnerSession.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.runnerSession, actualRunnerSession)
 		})
 	}
 }
@@ -1941,6 +1769,7 @@ func TestReadRunnerSessionErrorLog(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockRunners := db.NewMockRunners(t)
 			mockRunnerSessions := db.NewMockRunnerSessions(t)
 			mockLogStream := db.NewMockLogStreams(t)
@@ -2204,6 +2033,7 @@ func TestSubscribeToRunnerSessionErrorLog(t *testing.T) {
 			defer cancel()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockRunners := db.NewMockRunners(t)
 			mockRunnerSessions := db.NewMockRunnerSessions(t)
 			mockLogStream := db.NewMockLogStreams(t)
@@ -2573,4 +2403,51 @@ func runnerTestUserContext(ctx context.Context) context.Context {
 
 func mockCallerActor() models.Actor {
 	return models.NewUserActor("9c8b7a6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d")
+}
+
+// A service account that is not assigned to a runner gets the same denial as for a runner that does not
+// exist, instead of a Forbidden that would confirm the runner is there.
+func TestGetRunnerByIDMissingMatchesDeniedForServiceAccount(t *testing.T) {
+	const runnerID = "runner-1"
+
+	groupID := "group-1"
+	existingRunner := &models.Runner{
+		Metadata: models.ResourceMetadata{ID: runnerID},
+		Type:     models.GroupRunnerType,
+		GroupID:  &groupID,
+	}
+
+	run := func(exists bool) error {
+		mockRunners := db.NewMockRunners(t)
+		mockServiceAccounts := db.NewMockServiceAccounts(t)
+		mockMonitor := maintenance.NewMockMonitor(t)
+
+		mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+		var found *models.Runner
+		if exists {
+			found = existingRunner
+		}
+
+		mockRunners.On("GetRunnerByID", mock.Anything, runnerID).Return(found, nil)
+		mockServiceAccounts.On("GetServiceAccounts", mock.Anything, mock.Anything).
+			Return(&db.ServiceAccountsResult{}, nil).Maybe()
+
+		caller := auth.NewServiceAccountCaller("sa-1", "group-2/sa-1", nil, &db.Client{ServiceAccounts: mockServiceAccounts}, mockMonitor)
+
+		svc := &service{dbClient: &db.Client{Runners: mockRunners}}
+
+		_, err := svc.GetRunnerByID(auth.WithCaller(t.Context(), caller), runnerID)
+
+		return err
+	}
+
+	missingErr := run(false)
+	deniedErr := run(true)
+
+	require.Error(t, missingErr)
+	require.Error(t, deniedErr)
+	assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+	assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+	assert.Equal(t, deniedErr.Error(), missingErr.Error())
 }

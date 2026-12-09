@@ -278,18 +278,23 @@ func (r *CleanupPolicyMutationPayloadResolver) Namespace(ctx context.Context) (*
 	namespacePath := r.CleanupPolicyMutationPayload.CleanupPolicy.NamespacePath()
 	serviceCatalog := getServiceCatalog(ctx)
 
-	group, err := serviceCatalog.GroupService.GetGroupByTRN(ctx, trn.TypeGroup.Build(namespacePath))
+	groupModel, err := serviceCatalog.FetchModel(ctx, trn.TypeGroup.Build(namespacePath))
 	if err != nil && errors.ErrorCode(err) != errors.ENotFound {
 		return nil, err
 	}
 
-	if group != nil {
+	if group, ok := groupModel.(*models.Group); err == nil && ok {
 		return &NamespaceResolver{result: &GroupResolver{group: group}}, nil
 	}
 
-	ws, err := serviceCatalog.WorkspaceService.GetWorkspaceByTRN(ctx, trn.TypeWorkspace.Build(namespacePath))
+	wsModel, err := serviceCatalog.FetchModel(ctx, trn.TypeWorkspace.Build(namespacePath))
 	if err != nil {
 		return nil, err
+	}
+
+	ws, ok := wsModel.(*models.Workspace)
+	if !ok {
+		return nil, errors.New("expected workspace model type, got %T", wsModel)
 	}
 
 	return &NamespaceResolver{result: &WorkspaceResolver{workspace: ws}}, nil

@@ -80,7 +80,6 @@ type RemoveUserFromTeamInput struct {
 // Service implements all team related functionality
 type Service interface {
 	GetTeamByID(ctx context.Context, id string) (*models.Team, error)
-	GetTeamByTRN(ctx context.Context, trn string) (*models.Team, error)
 	GetTeamsByIDs(ctx context.Context, idList []string) ([]models.Team, error)
 	GetTeams(ctx context.Context, input *GetTeamsInput) (*db.TeamsResult, error)
 	CreateTeam(ctx context.Context, input *CreateTeamInput) (*models.Team, error)
@@ -128,29 +127,6 @@ func (s *service) GetTeamByID(ctx context.Context, id string) (*models.Team, err
 	if team == nil {
 		return nil, errors.New(
 			"team with id %s not found", id,
-			errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	return team, nil
-}
-
-func (s *service) GetTeamByTRN(ctx context.Context, trn string) (*models.Team, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetTeamByTRN")
-	defer span.End()
-
-	if _, err := auth.AuthorizeCaller(ctx); err != nil {
-		return nil, err
-	}
-
-	team, err := s.dbClient.Teams.GetTeamByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get team by trn", errors.WithSpan(span))
-	}
-
-	// Returned team pointer will never be nil if error is nil.
-	if team == nil {
-		return nil, errors.New(
-			"team with trn %s not found", trn,
 			errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
 	}
 
@@ -259,7 +235,7 @@ func (s *service) UpdateTeam(ctx context.Context, input *UpdateTeamInput) (*mode
 	}
 
 	if team == nil {
-		return nil, errors.New("team with id %s not found", input.ID, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTeamPermission, auth.WithTeamID(team.Metadata.ID))

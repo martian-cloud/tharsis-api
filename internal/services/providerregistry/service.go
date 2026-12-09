@@ -106,7 +106,6 @@ type ProviderPlatformDownloadURLs struct {
 // Service implements all provider registry functionality
 type Service interface {
 	GetProviderByID(ctx context.Context, id string) (*models.TerraformProvider, error)
-	GetProviderByTRN(ctx context.Context, trn string) (*models.TerraformProvider, error)
 	GetProviderByAddress(ctx context.Context, namespace string, name string) (*models.TerraformProvider, error)
 	GetProvidersByIDs(ctx context.Context, ids []string) ([]models.TerraformProvider, error)
 	GetProviders(ctx context.Context, input *GetProvidersInput) (*db.ProvidersResult, error)
@@ -114,7 +113,6 @@ type Service interface {
 	UpdateProvider(ctx context.Context, provider *models.TerraformProvider) (*models.TerraformProvider, error)
 	DeleteProvider(ctx context.Context, provider *models.TerraformProvider) error
 	GetProviderVersionByID(ctx context.Context, id string) (*models.TerraformProviderVersion, error)
-	GetProviderVersionByTRN(ctx context.Context, trn string) (*models.TerraformProviderVersion, error)
 	GetProviderVersions(ctx context.Context, input *GetProviderVersionsInput) (*db.ProviderVersionsResult, error)
 	GetProviderVersionsByIDs(ctx context.Context, ids []string) ([]models.TerraformProviderVersion, error)
 	CreateProviderVersion(ctx context.Context, input *CreateProviderVersionInput) (*models.TerraformProviderVersion, error)
@@ -123,7 +121,6 @@ type Service interface {
 	GetProviderVersionDocItems(ctx context.Context, providerVersion *models.TerraformProviderVersion) ([]*models.TerraformProviderDocItem, error)
 	GetProviderVersionDocItemData(ctx context.Context, input *GetProviderVersionDocItemDataInput) (string, error)
 	GetProviderPlatformByID(ctx context.Context, id string) (*models.TerraformProviderPlatform, error)
-	GetProviderPlatformByTRN(ctx context.Context, trn string) (*models.TerraformProviderPlatform, error)
 	GetProviderPlatforms(ctx context.Context, input *GetProviderPlatformsInput) (*db.ProviderPlatformsResult, error)
 	CreateProviderPlatform(ctx context.Context, input *CreateProviderPlatformInput) (*models.TerraformProviderPlatform, error)
 	DeleteProviderPlatform(ctx context.Context, providerPlatform *models.TerraformProviderPlatform) error
@@ -169,35 +166,10 @@ func (s *service) GetProviderByID(ctx context.Context, id string) (*models.Terra
 
 	provider, err := s.getProviderByID(ctx, id)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
-	}
-
-	if provider.Private {
-		err = caller.RequireAccessToInheritableResource(ctx, types.TerraformProviderModelType, auth.WithGroupID(provider.GroupID))
-		if err != nil {
-			return nil, err
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
 		}
-	}
-
-	return provider, nil
-}
-
-func (s *service) GetProviderByTRN(ctx context.Context, trn string) (*models.TerraformProvider, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetProviderByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
 		return nil, err
-	}
-
-	provider, err := s.dbClient.TerraformProviders.GetProviderByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider by TRN", errors.WithSpan(span))
-	}
-
-	if provider == nil {
-		return nil, errors.New("provider with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound))
 	}
 
 	if provider.Private {
@@ -553,7 +525,10 @@ func (s *service) GetProviderVersionReadme(ctx context.Context, providerVersion 
 
 	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return "", caller.UnauthorizedError(ctx, false)
+		}
+		return "", err
 	}
 
 	if provider.Private {
@@ -589,7 +564,10 @@ func (s *service) GetProviderVersionDocItems(ctx context.Context, providerVersio
 
 	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	if provider.Private {
@@ -620,7 +598,10 @@ func (s *service) GetProviderVersionDocItemData(ctx context.Context, input *GetP
 
 	provider, err := s.getProviderByID(ctx, input.ProviderVersion.ProviderID)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return "", caller.UnauthorizedError(ctx, false)
+		}
+		return "", err
 	}
 
 	if provider.Private {
@@ -670,45 +651,18 @@ func (s *service) GetProviderVersionByID(ctx context.Context, id string) (*model
 
 	providerVersion, err := s.getProviderVersionByID(ctx, id)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider version by ID", errors.WithSpan(span))
-	}
-
-	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
-	}
-
-	if provider.Private {
-		err = caller.RequireAccessToInheritableResource(ctx, types.TerraformProviderModelType, auth.WithGroupID(provider.GroupID))
-		if err != nil {
-			return nil, err
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
 		}
-	}
-
-	return providerVersion, nil
-}
-
-func (s *service) GetProviderVersionByTRN(ctx context.Context, trn string) (*models.TerraformProviderVersion, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetProviderVersionByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
 		return nil, err
 	}
 
-	providerVersion, err := s.dbClient.TerraformProviderVersions.GetProviderVersionByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider version by TRN", errors.WithSpan(span))
-	}
-
-	if providerVersion == nil {
-		return nil, errors.New("provider version with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound))
-	}
-
 	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	if provider.Private {
@@ -733,7 +687,10 @@ func (s *service) GetProviderVersions(ctx context.Context, input *GetProviderVer
 
 	provider, err := s.getProviderByID(ctx, input.ProviderID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	if provider.Private {
@@ -815,7 +772,10 @@ func (s *service) CreateProviderVersion(ctx context.Context, input *CreateProvid
 
 	provider, err := s.getProviderByID(ctx, input.ProviderID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformProviderPermission, auth.WithGroupID(provider.GroupID))
@@ -927,7 +887,10 @@ func (s *service) DeleteProviderVersion(ctx context.Context, providerVersion *mo
 
 	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformProviderPermission, auth.WithGroupID(provider.GroupID))
@@ -1028,56 +991,26 @@ func (s *service) GetProviderPlatformByID(ctx context.Context, id string) (*mode
 
 	platform, err := s.getProviderPlatformByID(ctx, id)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider platform by ID", errors.WithSpan(span))
-	}
-
-	providerVersion, err := s.getProviderVersionByID(ctx, platform.ProviderVersionID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider version by ID", errors.WithSpan(span))
-	}
-
-	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
-	}
-
-	if provider.Private {
-		err = caller.RequireAccessToInheritableResource(ctx, types.TerraformProviderModelType, auth.WithGroupID(provider.GroupID))
-		if err != nil {
-			return nil, err
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
 		}
-	}
-
-	return platform, nil
-}
-
-func (s *service) GetProviderPlatformByTRN(ctx context.Context, trn string) (*models.TerraformProviderPlatform, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetProviderPlatformByTRN")
-	// TODO: Consider setting trace/span attributes for the input.
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
 		return nil, err
 	}
 
-	platform, err := s.dbClient.TerraformProviderPlatforms.GetProviderPlatformByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider platform by TRN", errors.WithSpan(span))
-	}
-
-	if platform == nil {
-		return nil, errors.New("provider platform with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound))
-	}
-
 	providerVersion, err := s.getProviderVersionByID(ctx, platform.ProviderVersionID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider version by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	if provider.Private {
@@ -1109,17 +1042,26 @@ func (s *service) GetProviderPlatforms(ctx context.Context, input *GetProviderPl
 	if input.ProviderID != nil {
 		provider, err = s.getProviderByID(ctx, *input.ProviderID)
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+			if errors.ErrorCode(err) == errors.ENotFound {
+				return nil, caller.UnauthorizedError(ctx, false)
+			}
+			return nil, err
 		}
 	} else if input.ProviderVersionID != nil {
 		providerVersion, pvErr := s.getProviderVersionByID(ctx, *input.ProviderVersionID)
 		if pvErr != nil {
-			return nil, errors.Wrap(err, "failed to get provider version by ID", errors.WithSpan(span))
+			if errors.ErrorCode(pvErr) == errors.ENotFound {
+				return nil, caller.UnauthorizedError(ctx, false)
+			}
+			return nil, pvErr
 		}
 
 		provider, err = s.getProviderByID(ctx, providerVersion.ProviderID)
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+			if errors.ErrorCode(err) == errors.ENotFound {
+				return nil, caller.UnauthorizedError(ctx, false)
+			}
+			return nil, err
 		}
 	}
 
@@ -1160,12 +1102,18 @@ func (s *service) CreateProviderPlatform(ctx context.Context, input *CreateProvi
 
 	providerVersion, err := s.getProviderVersionByID(ctx, input.ProviderVersionID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider version by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformProviderPermission, auth.WithGroupID(provider.GroupID))
@@ -1244,12 +1192,18 @@ func (s *service) DeleteProviderPlatform(ctx context.Context, providerPlatform *
 
 	providerVersion, err := s.getProviderVersionByID(ctx, providerPlatform.ProviderVersionID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider version by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformProviderPermission, auth.WithGroupID(provider.GroupID))
@@ -1295,17 +1249,26 @@ func (s *service) UploadProviderPlatformBinary(ctx context.Context, providerPlat
 
 	providerPlatform, err := s.getProviderPlatformByID(ctx, providerPlatformID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider platform by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	providerVersion, err := s.getProviderVersionByID(ctx, providerPlatform.ProviderVersionID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider version by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformProviderPermission, auth.WithGroupID(provider.GroupID))
@@ -1374,12 +1337,18 @@ func (s *service) UploadProviderVersionReadme(ctx context.Context, providerVersi
 
 	providerVersion, err := s.getProviderVersionByID(ctx, providerVersionID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider version by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformProviderPermission, auth.WithGroupID(provider.GroupID))
@@ -1446,12 +1415,18 @@ func (s *service) UploadProviderVersionDocs(ctx context.Context, providerVersion
 
 	providerVersion, err := s.getProviderVersionByID(ctx, providerVersionID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider version by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformProviderPermission, auth.WithGroupID(provider.GroupID))
@@ -1546,12 +1521,18 @@ func (s *service) UploadProviderVersionSHA256Sums(ctx context.Context, providerV
 
 	providerVersion, err := s.getProviderVersionByID(ctx, providerVersionID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider version by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformProviderPermission, auth.WithGroupID(provider.GroupID))
@@ -1618,12 +1599,18 @@ func (s *service) UploadProviderVersionSHA256SumsSignature(ctx context.Context, 
 
 	providerVersion, err := s.getProviderVersionByID(ctx, providerVersionID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider version by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformProviderPermission, auth.WithGroupID(provider.GroupID))
@@ -1740,12 +1727,18 @@ func (s *service) GetProviderPlatformDownloadURLs(ctx context.Context, providerP
 
 	providerVersion, err := s.getProviderVersionByID(ctx, providerPlatform.ProviderVersionID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider version by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	provider, err := s.getProviderByID(ctx, providerVersion.ProviderID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get provider by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	if provider.Private {

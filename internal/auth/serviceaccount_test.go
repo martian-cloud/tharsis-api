@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
@@ -203,4 +204,52 @@ func requireInheritedAccessAuthorizerFunc(_ context.Context, modelTypes []types.
 	}
 
 	return nil
+}
+
+func TestServiceAccountCaller_RequireRunnerAccess(t *testing.T) {
+	runnerID := "runner-1"
+
+	tests := []struct {
+		name            string
+		assigned        bool
+		expectErrorCode errors.CodeType
+	}{
+		{
+			name:     "service account assigned to the runner is allowed",
+			assigned: true,
+		},
+		{
+			// Forbidden here would confirm the runner exists, so an unassigned service account gets not found.
+			name:            "service account not assigned to the runner gets not found",
+			expectErrorCode: errors.ENotFound,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			mockServiceAccounts := db.NewMockServiceAccounts(t)
+
+			result := &db.ServiceAccountsResult{}
+			if test.assigned {
+				result.ServiceAccounts = []models.ServiceAccount{{Metadata: models.ResourceMetadata{ID: "sa-1"}}}
+			}
+
+			mockServiceAccounts.On("GetServiceAccounts", mock.Anything, mock.Anything).Return(result, nil)
+
+			caller := &ServiceAccountCaller{
+				ServiceAccountID: "sa-1",
+				dbClient:         &db.Client{ServiceAccounts: mockServiceAccounts},
+			}
+
+			err := caller.requireRunnerAccess(t.Context(), nil, &constraints{runnerID: &runnerID})
+
+			if test.expectErrorCode != "" {
+				require.Error(t, err)
+				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				return
+			}
+
+			require.NoError(t, err)
+		})
+	}
 }

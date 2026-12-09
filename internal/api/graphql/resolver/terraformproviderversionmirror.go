@@ -218,12 +218,17 @@ func (r *TerraformProviderVersionMirrorResolver) PlatformMirrors(ctx context.Con
 // Deprecated: use node query instead
 func terraformProviderVersionMirrorQuery(ctx context.Context, args *TerraformProviderVersionMirrorQueryArgs) (*TerraformProviderVersionMirrorResolver, error) {
 	trn := trn.TypeTerraformProviderVersionMirror.Build(args.GroupPath, args.RegistryHostname, args.RegistryNamespace, args.Type, args.Version)
-	versionMirror, err := getServiceCatalog(ctx).TerraformProviderMirrorService.GetProviderVersionMirrorByTRN(ctx, trn)
+	model, err := getServiceCatalog(ctx).FetchModel(ctx, trn)
 	if err != nil {
 		if errors.ErrorCode(err) == errors.ENotFound {
 			return nil, nil
 		}
 		return nil, err
+	}
+
+	versionMirror, ok := model.(*models.TerraformProviderVersionMirror)
+	if !ok {
+		return nil, errors.New("expected provider version mirror model type, got %T", model)
 	}
 
 	return &TerraformProviderVersionMirrorResolver{versionMirror: versionMirror}, nil

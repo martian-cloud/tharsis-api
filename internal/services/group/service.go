@@ -49,8 +49,6 @@ type DeleteGroupInput struct {
 type Service interface {
 	// GetGroupByID returns a group by ID
 	GetGroupByID(ctx context.Context, id string) (*models.Group, error)
-	// GetGroupByTRN returns a group by TRN
-	GetGroupByTRN(ctx context.Context, trn string) (*models.Group, error)
 	// GetGroupByIDs returns a list of groups by IDs
 	GetGroupsByIDs(ctx context.Context, idList []string) ([]models.Group, error)
 	// GetHasChildrenByGroupIDs returns, keyed by group ID, whether each group contains any subgroups or workspaces
@@ -264,38 +262,7 @@ func (s *service) GetGroupByID(ctx context.Context, id string) (*models.Group, e
 	}
 
 	if group == nil {
-		return nil, errors.New(
-			"group with id %s not found", id,
-			errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	err = caller.RequirePermission(ctx, models.ViewGroupPermission, auth.WithNamespacePath(group.FullPath))
-	if err != nil {
-		return nil, err
-	}
-
-	return group, nil
-}
-
-func (s *service) GetGroupByTRN(ctx context.Context, trn string) (*models.Group, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetGroupByTRN")
-	// TODO: Consider setting trace/span attributes for the input.
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	group, err := s.dbClient.Groups.GetGroupByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get group by trn", errors.WithSpan(span))
-	}
-
-	if group == nil {
-		return nil, errors.New(
-			"Group with trn %s not found", trn,
-			errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewGroupPermission, auth.WithNamespacePath(group.FullPath))
@@ -567,9 +534,7 @@ func (s *service) MigrateGroup(ctx context.Context, groupID string, newParentID 
 		return nil, errors.Wrap(err, "failed to get a group by ID", errors.WithSpan(span))
 	}
 	if group == nil {
-		return nil, errors.New(
-			"group with id %s not found", groupID,
-			errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	// Caller must have DeleteGroupPermission in the group being moved.
@@ -587,26 +552,7 @@ func (s *service) MigrateGroup(ctx context.Context, groupID string, newParentID 
 			return nil, errors.Wrap(nErr, "failed to get a group by ID", errors.WithSpan(span))
 		}
 		if newParent == nil {
-			return nil, errors.New(
-				"group with id %s not found", *newParentID,
-				errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-		}
-
-		// In case a user gets confused or otherwise tries to do a no-op move, detect and bail out.
-		// Because nothing gets done, it's safe to do this before the authorization check on the new parent.
-		if group.ParentID == newParent.Metadata.ID {
-			// Return BadRequest.
-			return nil, errors.New("group already has the specified parent", errors.WithErrorCode(errors.EInvalid), errors.WithSpan(span))
-		}
-
-		// Make sure the group to be moved and the new parent group aren't exactly the same group.
-		if newParent.FullPath == group.FullPath {
-			return nil, errors.New("cannot move a group to be its own parent", errors.WithErrorCode(errors.EInvalid), errors.WithSpan(span))
-		}
-
-		// Make sure the group to be moved and the new parent group aren't respective ancestor and descendant.
-		if newParent.IsDescendantOfGroup(group.FullPath) {
-			return nil, errors.New("cannot move a group under one of its descendants", errors.WithErrorCode(errors.EInvalid), errors.WithSpan(span))
+			return nil, caller.UnauthorizedError(ctx, false)
 		}
 
 		// If there is a new parent, the caller must have CreateGroupPermission in the new parent.
@@ -628,6 +574,23 @@ func (s *service) MigrateGroup(ctx context.Context, groupID string, newParentID 
 		if err != nil {
 			return nil, err
 		}
+
+		// In case a user gets confused or otherwise tries to do a no-op move, detect and bail out.
+		if group.ParentID == newParent.Metadata.ID {
+			// Return BadRequest.
+			return nil, errors.New("group already has the specified parent", errors.WithErrorCode(errors.EInvalid), errors.WithSpan(span))
+		}
+
+		// Make sure the group to be moved and the new parent group aren't exactly the same group.
+		if newParent.FullPath == group.FullPath {
+			return nil, errors.New("cannot move a group to be its own parent", errors.WithErrorCode(errors.EInvalid), errors.WithSpan(span))
+		}
+
+		// Make sure the group to be moved and the new parent group aren't respective ancestor and descendant.
+		if newParent.IsDescendantOfGroup(group.FullPath) {
+			return nil, errors.New("cannot move a group under one of its descendants", errors.WithErrorCode(errors.EInvalid), errors.WithSpan(span))
+		}
+
 	} else {
 
 		// Return BadRequest if the user tries to move a root group to root.

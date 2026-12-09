@@ -171,7 +171,6 @@ func extractClaimsFromToken(token jwt.Token) (string, error) {
 
 // Service implements all service account related functionality
 type Service interface {
-	GetServiceAccountByTRN(ctx context.Context, trn string) (*models.ServiceAccount, error)
 	GetServiceAccountByID(ctx context.Context, id string) (*models.ServiceAccount, error)
 	GetServiceAccounts(ctx context.Context, input *GetServiceAccountsInput) (*db.ServiceAccountsResult, error)
 	GetServiceAccountsByIDs(ctx context.Context, idList []string) ([]models.ServiceAccount, error)
@@ -359,7 +358,7 @@ func (s *service) DeleteServiceAccount(ctx context.Context, input *DeleteService
 	}
 
 	if serviceAccount == nil {
-		return errors.New("service account not found", errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequirePermission(ctx, models.DeleteServiceAccountPermission, auth.WithGroupID(serviceAccount.GroupID))
@@ -399,33 +398,6 @@ func (s *service) DeleteServiceAccount(ctx context.Context, input *DeleteService
 	return nil
 }
 
-func (s *service) GetServiceAccountByTRN(ctx context.Context, trn string) (*models.ServiceAccount, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetServiceAccountByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	// Get serviceAccount from DB
-	serviceAccount, err := s.dbClient.ServiceAccounts.GetServiceAccountByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get service account by TRN", errors.WithSpan(span))
-	}
-
-	if serviceAccount == nil {
-		return nil, errors.New("service account with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	err = caller.RequireAccessToInheritableResource(ctx, types.ServiceAccountModelType, auth.WithGroupID(serviceAccount.GroupID))
-	if err != nil {
-		return nil, err
-	}
-
-	return serviceAccount, nil
-}
-
 func (s *service) GetServiceAccountByID(ctx context.Context, id string) (*models.ServiceAccount, error) {
 	ctx, span := tracer.Start(ctx, "svc.GetServiceAccountByID")
 	// TODO: Consider setting trace/span attributes for the input.
@@ -443,7 +415,7 @@ func (s *service) GetServiceAccountByID(ctx context.Context, id string) (*models
 	}
 
 	if serviceAccount == nil {
-		return nil, errors.New("service account with ID %s not found", id, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	err = caller.RequireAccessToInheritableResource(ctx, types.ServiceAccountModelType, auth.WithGroupID(serviceAccount.GroupID))
@@ -556,7 +528,7 @@ func (s *service) UpdateServiceAccount(ctx context.Context, input *UpdateService
 	}
 
 	if serviceAccount == nil {
-		return nil, errors.New("service account not found", errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = caller.RequirePermission(ctx, models.UpdateServiceAccountPermission, auth.WithGroupID(serviceAccount.GroupID)); err != nil {
@@ -791,7 +763,7 @@ func (s *service) ResetClientCredentials(ctx context.Context, input *ResetClient
 	}
 
 	if serviceAccount == nil {
-		return nil, errors.New("service account not found", errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	if err = caller.RequirePermission(ctx, models.UpdateServiceAccountPermission, auth.WithGroupID(serviceAccount.GroupID)); err != nil {

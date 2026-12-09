@@ -160,7 +160,7 @@ func Test_addFetchers(t *testing.T) {
 			return mockRunService.GetRunByNodeID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return mockRunService.GetRunByTRN(ctx, value)
+			return mockRunService.GetRunByID(ctx, value)
 		},
 	)
 
@@ -178,7 +178,7 @@ func Test_getModelFetcherByTRNType(t *testing.T) {
 			return mockRunService.GetRunByNodeID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return mockRunService.GetRunByTRN(ctx, value)
+			return mockRunService.GetRunByID(ctx, value)
 		},
 	)
 
@@ -200,7 +200,7 @@ func Test_getModelFetcherByGIDCode(t *testing.T) {
 			return mockRunService.GetRunByNodeID(ctx, value)
 		},
 		func(ctx context.Context, value string) (models.Model, error) {
-			return mockRunService.GetRunByTRN(ctx, value)
+			return mockRunService.GetRunByID(ctx, value)
 		},
 	)
 

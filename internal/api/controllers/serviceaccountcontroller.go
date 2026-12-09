@@ -8,6 +8,7 @@ import (
 	"github.com/hashicorp/jsonapi"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/response"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/serviceaccount"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
@@ -22,18 +23,18 @@ type clientCredentialsTokenResponse struct {
 }
 
 type serviceAccountController struct {
-	respWriter response.Writer
-	logger     logger.Logger
-	saService  serviceaccount.Service
+	respWriter     response.Writer
+	logger         logger.Logger
+	serviceCatalog *services.Catalog
 }
 
 // NewServiceAccountController handles service account REST requests
 func NewServiceAccountController(
 	logger logger.Logger,
 	respWriter response.Writer,
-	saService serviceaccount.Service,
+	serviceCatalog *services.Catalog,
 ) Controller {
-	return &serviceAccountController{respWriter, logger, saService}
+	return &serviceAccountController{respWriter, logger, serviceCatalog}
 }
 
 // RegisterRoutes adds service account routes to the router
@@ -63,7 +64,7 @@ func (c *serviceAccountController) Login(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	resp, err := c.saService.CreateOIDCToken(r.Context(), &serviceaccount.CreateOIDCTokenInput{
+	resp, err := c.serviceCatalog.ServiceAccountService.CreateOIDCToken(r.Context(), &serviceaccount.CreateOIDCTokenInput{
 		ServiceAccountPublicID: trn.TypeServiceAccount.Build(*req.ServiceAccountPath),
 		Token:                  []byte(*req.Token),
 	})
@@ -93,7 +94,7 @@ func (c *serviceAccountController) ClientCredentialsToken(w http.ResponseWriter,
 	clientID := r.PostForm.Get("client_id")
 	clientSecret := r.PostForm.Get("client_secret")
 
-	response, err := c.saService.CreateClientCredentialsToken(ctx, &serviceaccount.CreateClientCredentialsTokenInput{
+	response, err := c.serviceCatalog.ServiceAccountService.CreateClientCredentialsToken(ctx, &serviceaccount.CreateClientCredentialsTokenInput{
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
 	})

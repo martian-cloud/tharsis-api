@@ -121,7 +121,6 @@ var (
 // Service implements all module registry functionality
 type Service interface {
 	GetModuleByID(ctx context.Context, id string) (*models.TerraformModule, error)
-	GetModuleByTRN(ctx context.Context, trn string) (*models.TerraformModule, error)
 	GetModuleByAddress(ctx context.Context, namespace string, name string, system string) (*models.TerraformModule, error)
 	GetModulesByIDs(ctx context.Context, ids []string) ([]models.TerraformModule, error)
 	GetModules(ctx context.Context, input *GetModulesInput) (*db.ModulesResult, error)
@@ -129,13 +128,11 @@ type Service interface {
 	UpdateModule(ctx context.Context, module *models.TerraformModule) (*models.TerraformModule, error)
 	DeleteModule(ctx context.Context, module *models.TerraformModule) error
 	GetModuleAttestationByID(ctx context.Context, id string) (*models.TerraformModuleAttestation, error)
-	GetModuleAttestationByTRN(ctx context.Context, trn string) (*models.TerraformModuleAttestation, error)
 	GetModuleAttestations(ctx context.Context, input *GetModuleAttestationsInput) (*db.ModuleAttestationsResult, error)
 	CreateModuleAttestation(ctx context.Context, input *CreateModuleAttestationInput) (*models.TerraformModuleAttestation, error)
 	UpdateModuleAttestation(ctx context.Context, attestation *models.TerraformModuleAttestation) (*models.TerraformModuleAttestation, error)
 	DeleteModuleAttestation(ctx context.Context, attestation *models.TerraformModuleAttestation) error
 	GetModuleVersionByID(ctx context.Context, id string) (*models.TerraformModuleVersion, error)
-	GetModuleVersionByTRN(ctx context.Context, trn string) (*models.TerraformModuleVersion, error)
 	GetModuleVersions(ctx context.Context, input *GetModuleVersionsInput) (*db.ModuleVersionsResult, error)
 	GetModuleVersionsByIDs(ctx context.Context, ids []string) ([]models.TerraformModuleVersion, error)
 	CreateModuleVersion(ctx context.Context, input *CreateModuleVersionInput) (*models.TerraformModuleVersion, error)
@@ -229,36 +226,10 @@ func (s *service) GetModuleByID(ctx context.Context, id string) (*models.Terrafo
 
 	module, err := s.getModuleByID(ctx, id)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
-	}
-
-	if module.Private {
-		err = caller.RequireAccessToInheritableResource(ctx, types.TerraformModuleModelType, auth.WithGroupID(module.GroupID))
-		if err != nil {
-			return nil, err
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
 		}
-	}
-
-	return module, nil
-}
-
-func (s *service) GetModuleByTRN(ctx context.Context, trn string) (*models.TerraformModule, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetModuleByTRN")
-	// TODO: Consider setting trace/span attributes for the input.
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
 		return nil, err
-	}
-
-	module, err := s.dbClient.TerraformModules.GetModuleByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module by TRN", errors.WithSpan(span))
-	}
-
-	if module == nil {
-		return nil, errors.New("module with trn %s not found", trn, errors.WithErrorCode(errors.ENotFound))
 	}
 
 	if module.Private {
@@ -445,7 +416,10 @@ func (s *service) CreateModuleAttestation(ctx context.Context, input *CreateModu
 
 	module, err := s.getModuleByID(ctx, input.ModuleID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformModulePermission, auth.WithGroupID(module.GroupID))
@@ -596,7 +570,10 @@ func (s *service) UpdateModuleAttestation(ctx context.Context, attestation *mode
 
 	module, err := s.getModuleByID(ctx, attestation.ModuleID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformModulePermission, auth.WithGroupID(module.GroupID))
@@ -658,45 +635,15 @@ func (s *service) GetModuleAttestationByID(ctx context.Context, id string) (*mod
 	}
 
 	if moduleAttestation == nil {
-		return nil, errors.New("module with id %s not found", id, errors.WithErrorCode(errors.ENotFound))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	module, err := s.getModuleByID(ctx, moduleAttestation.ModuleID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
-	}
-
-	if module.Private {
-		err = caller.RequireAccessToInheritableResource(ctx, types.TerraformModuleModelType, auth.WithGroupID(module.GroupID))
-		if err != nil {
-			return nil, err
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
 		}
-	}
-
-	return moduleAttestation, nil
-}
-
-func (s *service) GetModuleAttestationByTRN(ctx context.Context, trn string) (*models.TerraformModuleAttestation, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetModuleAttestationByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
 		return nil, err
-	}
-
-	moduleAttestation, err := s.dbClient.TerraformModuleAttestations.GetModuleAttestationByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module attestation by TRN", errors.WithSpan(span))
-	}
-
-	if moduleAttestation == nil {
-		return nil, errors.New("module attestation with trn %s not found", trn, errors.WithErrorCode(errors.ENotFound))
-	}
-
-	module, err := s.getModuleByID(ctx, moduleAttestation.ModuleID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
 	}
 
 	if module.Private {
@@ -721,7 +668,10 @@ func (s *service) GetModuleAttestations(ctx context.Context, input *GetModuleAtt
 
 	module, err := s.getModuleByID(ctx, input.ModuleID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	if module.Private {
@@ -755,7 +705,10 @@ func (s *service) DeleteModuleAttestation(ctx context.Context, attestation *mode
 
 	module, err := s.getModuleByID(ctx, attestation.ModuleID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformModulePermission, auth.WithGroupID(module.GroupID))
@@ -1000,7 +953,10 @@ func (s *service) GetModuleConfigurationDetails(ctx context.Context, moduleVersi
 
 	module, err := s.getModuleByID(ctx, moduleVersion.ModuleID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	if module.Private {
@@ -1047,45 +1003,18 @@ func (s *service) GetModuleVersionByID(ctx context.Context, id string) (*models.
 
 	moduleVersion, err := s.getModuleVersionByID(ctx, id)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module version by ID", errors.WithSpan(span))
-	}
-
-	module, err := s.getModuleByID(ctx, moduleVersion.ModuleID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
-	}
-
-	if module.Private {
-		err = caller.RequireAccessToInheritableResource(ctx, types.TerraformModuleModelType, auth.WithGroupID(module.GroupID))
-		if err != nil {
-			return nil, err
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
 		}
-	}
-
-	return moduleVersion, nil
-}
-
-func (s *service) GetModuleVersionByTRN(ctx context.Context, trn string) (*models.TerraformModuleVersion, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetModuleVersionByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
 		return nil, err
 	}
 
-	moduleVersion, err := s.dbClient.TerraformModuleVersions.GetModuleVersionByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module version by TRN", errors.WithSpan(span))
-	}
-
-	if moduleVersion == nil {
-		return nil, errors.New("module version with trn %s not found", trn, errors.WithErrorCode(errors.ENotFound))
-	}
-
 	module, err := s.getModuleByID(ctx, moduleVersion.ModuleID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	if module.Private {
@@ -1110,7 +1039,10 @@ func (s *service) GetModuleVersions(ctx context.Context, input *GetModuleVersion
 
 	module, err := s.getModuleByID(ctx, input.ModuleID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	if module.Private {
@@ -1195,7 +1127,10 @@ func (s *service) CreateModuleVersion(ctx context.Context, input *CreateModuleVe
 
 	module, err := s.getModuleByID(ctx, input.ModuleID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformModulePermission, auth.WithGroupID(module.GroupID))
@@ -1307,7 +1242,10 @@ func (s *service) DeleteModuleVersion(ctx context.Context, moduleVersion *models
 
 	module, err := s.getModuleByID(ctx, moduleVersion.ModuleID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformModulePermission, auth.WithGroupID(module.GroupID))
@@ -1407,7 +1345,10 @@ func (s *service) UploadModuleVersionPackage(ctx context.Context, moduleVersion 
 
 	module, err := s.getModuleByID(ctx, moduleVersion.ModuleID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateTerraformModulePermission, auth.WithGroupID(module.GroupID))
@@ -1507,7 +1448,10 @@ func (s *service) GetModuleVersionPackageDownloadURL(ctx context.Context, module
 
 	module, err := s.getModuleByID(ctx, moduleVersion.ModuleID)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get module by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return "", caller.UnauthorizedError(ctx, false)
+		}
+		return "", err
 	}
 
 	if module.Private {

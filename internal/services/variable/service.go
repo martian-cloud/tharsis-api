@@ -74,9 +74,7 @@ type SetVariablesInput struct {
 type Service interface {
 	GetVariables(ctx context.Context, namespacePath string) ([]models.Variable, error)
 	GetVariableByID(ctx context.Context, id string) (*models.Variable, error)
-	GetVariableByTRN(ctx context.Context, trn string) (*models.Variable, error)
 	GetVariableVersionByID(ctx context.Context, id string, includeSensitiveValue bool) (*models.VariableVersion, error)
-	GetVariableVersionByTRN(ctx context.Context, trn string, includeSensitiveValue bool) (*models.VariableVersion, error)
 	GetVariablesByIDs(ctx context.Context, ids []string) ([]models.Variable, error)
 	SetVariables(ctx context.Context, input *SetVariablesInput) error
 	CreateVariable(ctx context.Context, input *CreateVariableInput) (*models.Variable, error)
@@ -125,57 +123,15 @@ func (s *service) GetVariableVersionByID(ctx context.Context, id string, include
 	}
 
 	if version == nil {
-		return nil, errors.New("variable version with id %s not found", id, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
 	variable, err := s.getVariableByID(ctx, version.VariableID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get variable by ID", errors.WithSpan(span))
-	}
-
-	err = caller.RequirePermission(ctx, models.ViewVariablePermission, auth.WithNamespacePath(variable.NamespacePath))
-	if err != nil {
-		return nil, err
-	}
-
-	if variable.Sensitive && includeSensitiveValue {
-		// Sensitive values are only returned to callers that are allowed to view variable values.
-		if err = caller.RequirePermission(ctx, models.ViewSensitiveVariableValuePermission, auth.WithNamespacePath(variable.NamespacePath)); err != nil {
-			return nil, err
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
 		}
-
-		// Get the secret value from the secret manager plugin
-		secret, err := s.secretManager.Get(ctx, version.Key, version.SecretData)
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to get secret value for variable version %q", version.Metadata.ID, errors.WithSpan(span))
-		}
-		version.Value = &secret
-	}
-
-	return version, nil
-}
-
-func (s *service) GetVariableVersionByTRN(ctx context.Context, trn string, includeSensitiveValue bool) (*models.VariableVersion, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetVariableVersionByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
 		return nil, err
-	}
-
-	version, err := s.dbClient.VariableVersions.GetVariableVersionByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get variable version by TRN", errors.WithSpan(span))
-	}
-
-	if version == nil {
-		return nil, errors.New("variable version with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
-	}
-
-	variable, err := s.getVariableByID(ctx, version.VariableID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get variable by ID", errors.WithSpan(span))
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewVariablePermission, auth.WithNamespacePath(variable.NamespacePath))
@@ -212,7 +168,10 @@ func (s *service) GetVariableVersions(ctx context.Context, input *GetVariableVer
 	// Get variable
 	variable, err := s.getVariableByID(ctx, input.VariableID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get variable by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	if err = caller.RequirePermission(ctx, models.ViewVariablePermission, auth.WithNamespacePath(variable.NamespacePath)); err != nil {
@@ -310,33 +269,10 @@ func (s *service) GetVariableByID(ctx context.Context, id string) (*models.Varia
 
 	variable, err := s.getVariableByID(ctx, id)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get variable by ID", errors.WithSpan(span))
-	}
-
-	err = caller.RequirePermission(ctx, models.ViewVariablePermission, auth.WithNamespacePath(variable.NamespacePath))
-	if err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
-	}
-
-	return variable, nil
-}
-
-func (s *service) GetVariableByTRN(ctx context.Context, trn string) (*models.Variable, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetVariableByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	variable, err := s.dbClient.Variables.GetVariableByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get variable by TRN", errors.WithSpan(span))
-	}
-
-	if variable == nil {
-		return nil, errors.New("variable with TRN %s not found", trn, errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
 	}
 
 	err = caller.RequirePermission(ctx, models.ViewVariablePermission, auth.WithNamespacePath(variable.NamespacePath))
@@ -685,7 +621,10 @@ func (s *service) UpdateVariable(ctx context.Context, input *UpdateVariableInput
 
 	variable, err := s.getVariableByID(ctx, input.ID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to query variable", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	err = caller.RequirePermission(ctx, models.UpdateVariablePermission, auth.WithNamespacePath(variable.NamespacePath))
@@ -785,7 +724,10 @@ func (s *service) DeleteVariable(ctx context.Context, input *DeleteVariableInput
 
 	variable, err := s.getVariableByID(ctx, input.ID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get variable by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	err = caller.RequirePermission(ctx, models.DeleteVariablePermission, auth.WithNamespacePath(variable.NamespacePath))

@@ -30,6 +30,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
+	mtypes "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/run"
 	types "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/vcs/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/workspace"
@@ -88,7 +89,7 @@ func TestGetVCSProviderByID(t *testing.T) {
 			expectedProvider: sampleProvider,
 		},
 		{
-			name:              "negative: with caller, no such provider; expect error ENotFound",
+			name:              "negative: with caller, no such provider; expect the caller's denial",
 			inputID:           resourceUUID,
 			caller:            &auth.SystemCaller{},
 			expectedErrorCode: errors.ENotFound,
@@ -125,83 +126,6 @@ func TestGetVCSProviderByID(t *testing.T) {
 			} else {
 				assert.Equal(t, test.expectedProvider, provider)
 			}
-		})
-	}
-}
-
-func TestGetVCSProviderByTRN(t *testing.T) {
-	sampleProvider := &models.VCSProvider{
-		Metadata: models.ResourceMetadata{
-			ID:  "provider-1",
-			TRN: trn.TypeVCSProvider.Build("provider-gid-1"),
-		},
-		Name:               "test-provider",
-		OAuthClientID:      "client-id",
-		OAuthClientSecret:  "client-secret",
-		Type:               models.GitHubProviderType,
-		URL:                sampleProviderURL,
-		AutoCreateWebhooks: true,
-	}
-
-	type testCase struct {
-		name            string
-		authError       error
-		provider        *models.VCSProvider
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:     "successfully get provider by trn",
-			provider: sampleProvider,
-		},
-		{
-			name:            "provider not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name: "subject is not authorized to view provider",
-			provider: &models.VCSProvider{
-				Metadata:          sampleProvider.Metadata,
-				Name:              sampleProvider.Name,
-				OAuthClientID:     sampleProvider.OAuthClientID,
-				OAuthClientSecret: sampleProvider.OAuthClientSecret,
-			},
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockVCSProviders := db.NewMockVCSProviders(t)
-
-			mockVCSProviders.On("GetProviderByTRN", mock.Anything, sampleProvider.Metadata.TRN).Return(test.provider, nil)
-
-			if test.provider != nil {
-				mockCaller.On("RequirePermission", mock.Anything, models.ViewVCSProviderPermission, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				VCSProviders: mockVCSProviders,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualProvider, err := service.GetVCSProviderByTRN(auth.WithCaller(ctx, mockCaller), sampleProvider.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.provider, actualProvider)
 		})
 	}
 }
@@ -485,6 +409,7 @@ func TestGetVCSEventByID(t *testing.T) {
 			ctx := t.Context()
 
 			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			mockVCSEvents := db.NewMockVCSEvents(t)
 
 			mockVCSEvents.On("GetEventByID", mock.Anything, sampleEvent.Metadata.ID).Return(test.event, nil)
@@ -502,77 +427,6 @@ func TestGetVCSEventByID(t *testing.T) {
 			}
 
 			actualEvent, err := service.GetVCSEventByID(auth.WithCaller(ctx, mockCaller), sampleEvent.Metadata.ID)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.event, actualEvent)
-		})
-	}
-}
-
-func TestGetVCSEventByTRN(t *testing.T) {
-	sampleEvent := &models.VCSEvent{
-		Metadata: models.ResourceMetadata{
-			ID:  "event-1",
-			TRN: trn.TypeVCSEvent.Build("event-gid-1"),
-		},
-		WorkspaceID: "workspace-1",
-	}
-
-	type testCase struct {
-		name            string
-		authError       error
-		event           *models.VCSEvent
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name:  "successfully get event by trn",
-			event: sampleEvent,
-		},
-		{
-			name:            "event not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name: "subject is not authorized to view event",
-			event: &models.VCSEvent{
-				Metadata:    sampleEvent.Metadata,
-				WorkspaceID: sampleEvent.WorkspaceID,
-				Type:        sampleEvent.Type,
-			},
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockVCSEvents := db.NewMockVCSEvents(t)
-
-			mockVCSEvents.On("GetEventByTRN", mock.Anything, sampleEvent.Metadata.TRN).Return(test.event, nil)
-
-			if test.event != nil {
-				mockCaller.On("RequirePermission", mock.Anything, models.ViewVCSProviderPermission, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				VCSEvents: mockVCSEvents,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualEvent, err := service.GetVCSEventByTRN(auth.WithCaller(ctx, mockCaller), sampleEvent.Metadata.TRN)
 
 			if test.expectErrorCode != "" {
 				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
@@ -1232,7 +1086,7 @@ func TestGetWorkspaceVCSProviderLinkByID(t *testing.T) {
 			expectedLink: sampleProviderLink,
 		},
 		{
-			name:              "negative: with caller, no such link; expect ENotFound",
+			name:              "negative: with caller, no such link; expect the caller's denial",
 			inputID:           resourceUUID,
 			caller:            &auth.SystemCaller{},
 			expectedErrorCode: errors.ENotFound,
@@ -1269,83 +1123,6 @@ func TestGetWorkspaceVCSProviderLinkByID(t *testing.T) {
 			} else {
 				assert.Equal(t, test.expectedLink, link)
 			}
-		})
-	}
-}
-
-func TestGetWorkspaceVCSProviderLinkByTRN(t *testing.T) {
-	sampleLink := &models.WorkspaceVCSProviderLink{
-		Metadata: models.ResourceMetadata{
-			ID:  "link-1",
-			TRN: trn.TypeWorkspaceVCSProviderLink.Build("link-gid-1"),
-		},
-		WorkspaceID:     "workspace-1",
-		ProviderID:      "provider-1",
-		RepositoryPath:  "owner/repo",
-		Branch:          "main",
-		WebhookID:       "webhook-1",
-		WebhookDisabled: false,
-	}
-
-	type testCase struct {
-		name            string
-		authError       error
-		link            *models.WorkspaceVCSProviderLink
-		expectErrorCode errors.CodeType
-	}
-
-	testCases := []testCase{
-		{
-			name: "successfully get link by trn",
-			link: sampleLink,
-		},
-		{
-			name:            "link not found",
-			expectErrorCode: errors.ENotFound,
-		},
-		{
-			name: "subject is not authorized to view link",
-			link: &models.WorkspaceVCSProviderLink{
-				Metadata:       sampleLink.Metadata,
-				WorkspaceID:    sampleLink.WorkspaceID,
-				ProviderID:     sampleLink.ProviderID,
-				RepositoryPath: sampleLink.RepositoryPath,
-			},
-			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
-			expectErrorCode: errors.EForbidden,
-		},
-	}
-
-	for _, test := range testCases {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-
-			mockCaller := auth.NewMockCaller(t)
-			mockWorkspaceVCSProviderLinks := db.NewMockWorkspaceVCSProviderLinks(t)
-
-			mockWorkspaceVCSProviderLinks.On("GetLinkByTRN", mock.Anything, sampleLink.Metadata.TRN).Return(test.link, nil)
-
-			if test.link != nil {
-				mockCaller.On("RequirePermission", mock.Anything, models.ViewWorkspacePermission, mock.Anything).Return(test.authError)
-			}
-
-			dbClient := &db.Client{
-				WorkspaceVCSProviderLinks: mockWorkspaceVCSProviderLinks,
-			}
-
-			service := &service{
-				dbClient: dbClient,
-			}
-
-			actualLink, err := service.GetWorkspaceVCSProviderLinkByTRN(auth.WithCaller(ctx, mockCaller), sampleLink.Metadata.TRN)
-
-			if test.expectErrorCode != "" {
-				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, test.link, actualLink)
 		})
 	}
 }
@@ -1712,6 +1489,8 @@ func TestCreateWorkspaceVCSProviderLink(t *testing.T) {
 			mockWorkspaceVCSProviderLinks.Test(t)
 			mockCaller.On("GetActor").Return(mockCallerActor().WithSubject("testsubject"))
 			mockCaller.On("RequirePermission", mock.Anything, models.CreateRunPermission, mock.Anything).Return(nil)
+			mockCaller.On("RequireAccessToInheritableResource", mock.Anything, mtypes.VCSProviderModelType, mock.Anything).Return(nil).Maybe()
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			ctx := auth.WithCaller(context.Background(), &mockCaller)
 			// The audit write can't record a mock caller, so the transaction carries a user caller.
 			txCtx := auth.WithCaller(ctx, vcsTestUserCaller())
@@ -3929,6 +3708,7 @@ func TestResetWorkspaceVCSProviderLinkWebhookToken(t *testing.T) {
 				transactions: db.NewMockTransactions(t),
 				provider:     NewMockProvider(t),
 			}
+			m.caller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			test.setup(m)
 
 			dbClient := &db.Client{VCSProviders: m.providers, WorkspaceVCSProviderLinks: m.links, Transactions: m.transactions}

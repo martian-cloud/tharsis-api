@@ -12,6 +12,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -69,7 +70,7 @@ type cleanupPolicyMocks struct {
 }
 
 func newCleanupPolicyMocks(t *testing.T) *cleanupPolicyMocks {
-	return &cleanupPolicyMocks{
+	m := &cleanupPolicyMocks{
 		caller:         auth.NewMockCaller(t),
 		policies:       db.NewMockCleanupPolicies(t),
 		groups:         db.NewMockGroups(t),
@@ -78,6 +79,10 @@ func newCleanupPolicyMocks(t *testing.T) *cleanupPolicyMocks {
 		transactions:   db.NewMockTransactions(t),
 		activityEvents: db.NewMockActivityEvents(t),
 	}
+
+	m.caller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
+
+	return m
 }
 
 func (m *cleanupPolicyMocks) dbClient() *db.Client {
@@ -677,6 +682,82 @@ func TestGetEffectiveCleanupPolicies(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Len(t, got, test.expectCount)
+		})
+	}
+}
+
+// A caller with no access to a resource gets the caller's denial for a missing ID and for an existing
+// one, so the response does not say which IDs exist.
+func TestCleanupPolicyIDMethodsMissingMatchesDenied(t *testing.T) {
+	const policyID = "policy-1"
+
+	existing := &models.CleanupPolicy{
+		Metadata: models.ResourceMetadata{ID: policyID, TRN: samplePolicy.Metadata.TRN},
+		GroupID:  samplePolicy.GroupID,
+	}
+
+	tests := []struct {
+		name string
+		call func(ctx context.Context, svc *service) error
+	}{
+		{
+			name: "GetCleanupPolicyByID",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.GetCleanupPolicyByID(ctx, policyID)
+
+				return err
+			},
+		},
+		{
+			name: "UpdateCleanupPolicy",
+			call: func(ctx context.Context, svc *service) error {
+				_, err := svc.UpdateCleanupPolicy(ctx, &UpdateCleanupPolicyInput{ID: policyID})
+
+				return err
+			},
+		},
+		{
+			name: "DeleteCleanupPolicy",
+			call: func(ctx context.Context, svc *service) error {
+				return svc.DeleteCleanupPolicy(ctx, &DeleteCleanupPolicyInput{ID: policyID})
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(exists bool) error {
+				mockPolicies := db.NewMockCleanupPolicies(t)
+				mockAuthorizer := auth.NewMockAuthorizer(t)
+				mockMonitor := maintenance.NewMockMonitor(t)
+
+				mockMonitor.On("InMaintenanceMode", mock.Anything).Return(false, nil).Maybe()
+
+				var found *models.CleanupPolicy
+				if exists {
+					found = existing
+				}
+
+				mockPolicies.On("GetCleanupPolicyByID", mock.Anything, policyID).Return(found, nil)
+
+				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
+				denied := caller.UnauthorizedError(t.Context(), false)
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				mockAuthorizer.On("RequireAccessToInheritableResource", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+
+				svc := &service{dbClient: &db.Client{CleanupPolicies: mockPolicies}}
+
+				return test.call(auth.WithCaller(t.Context(), caller), svc)
+			}
+
+			missingErr := run(false)
+			deniedErr := run(true)
+
+			require.Error(t, missingErr)
+			require.Error(t, deniedErr)
+			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
+			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
+			assert.Equal(t, deniedErr.Error(), missingErr.Error())
 		})
 	}
 }

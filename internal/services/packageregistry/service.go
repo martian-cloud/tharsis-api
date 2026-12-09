@@ -87,14 +87,13 @@ type GetPackageVersionsInput struct {
 // ResolvePackageVersionInput is the input for resolving a version constraint to a concrete uploaded
 // package version. An empty VersionConstraint resolves to the latest uploaded version.
 type ResolvePackageVersionInput struct {
-	PackageSource     string
+	PackageID         string
 	VersionConstraint string
 }
 
 // Service implements the generic package registry.
 type Service interface {
 	GetPackageByID(ctx context.Context, id string) (*models.Package, error)
-	GetPackageByTRN(ctx context.Context, trn string) (*models.Package, error)
 	GetPackagesByIDs(ctx context.Context, ids []string) ([]models.Package, error)
 	GetPackages(ctx context.Context, input *GetPackagesInput) (*db.PackagesResult, error)
 	GetVisiblePackages(ctx context.Context, input *GetVisiblePackagesInput) (*db.PackagesResult, error)
@@ -102,7 +101,6 @@ type Service interface {
 	UpdatePackage(ctx context.Context, input *UpdatePackageInput) (*models.Package, error)
 	DeletePackage(ctx context.Context, pkg *models.Package) error
 	GetPackageVersionByID(ctx context.Context, id string) (*models.PackageVersion, error)
-	GetPackageVersionByTRN(ctx context.Context, trn string) (*models.PackageVersion, error)
 	GetPackageVersionsByIDs(ctx context.Context, ids []string) ([]models.PackageVersion, error)
 	GetPackageVersions(ctx context.Context, input *GetPackageVersionsInput) (*db.PackageVersionsResult, error)
 	ResolvePackageVersion(ctx context.Context, input *ResolvePackageVersionInput) (*models.PackageVersion, error)
@@ -161,31 +159,10 @@ func (s *service) GetPackageByID(ctx context.Context, id string) (*models.Packag
 
 	pkg, err := corepkg.GetPackageByID(ctx, s.dbClient, id)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get package by ID", errors.WithSpan(span))
-	}
-
-	if err = s.authorizeViewPackage(ctx, caller, pkg); err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
-	}
-
-	return pkg, nil
-}
-
-func (s *service) GetPackageByTRN(ctx context.Context, trn string) (*models.Package, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetPackageByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	pkg, err := s.dbClient.Packages.GetPackageByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get package by TRN", errors.WithSpan(span))
-	}
-	if pkg == nil {
-		return nil, errors.New("package with trn %s not found", trn, errors.WithErrorCode(errors.ENotFound))
 	}
 
 	if err = s.authorizeViewPackage(ctx, caller, pkg); err != nil {
@@ -453,7 +430,10 @@ func (s *service) UpdatePackage(ctx context.Context, input *UpdatePackageInput) 
 
 	pkg, err := corepkg.GetPackageByID(ctx, s.dbClient, input.ID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get package by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	if err = caller.RequirePermission(ctx, models.UpdatePackagePermission, auth.WithGroupID(pkg.GroupID)); err != nil {
@@ -554,41 +534,18 @@ func (s *service) GetPackageVersionByID(ctx context.Context, id string) (*models
 
 	packageVersion, err := s.getPackageVersionByID(ctx, id)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get package version by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	pkg, err := corepkg.GetPackageByID(ctx, s.dbClient, packageVersion.PackageID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get package by ID", errors.WithSpan(span))
-	}
-
-	if err = s.authorizeViewPackage(ctx, caller, pkg); err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
 		return nil, err
-	}
-
-	return packageVersion, nil
-}
-
-func (s *service) GetPackageVersionByTRN(ctx context.Context, trn string) (*models.PackageVersion, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetPackageVersionByTRN")
-	defer span.End()
-
-	caller, err := auth.AuthorizeCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	packageVersion, err := s.dbClient.PackageVersions.GetPackageVersionByTRN(ctx, trn)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get package version by TRN", errors.WithSpan(span))
-	}
-	if packageVersion == nil {
-		return nil, errors.New("package version with trn %s not found", trn, errors.WithErrorCode(errors.ENotFound))
-	}
-
-	pkg, err := corepkg.GetPackageByID(ctx, s.dbClient, packageVersion.PackageID)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get package by ID", errors.WithSpan(span))
 	}
 
 	if err = s.authorizeViewPackage(ctx, caller, pkg); err != nil {
@@ -627,7 +584,10 @@ func (s *service) GetPackageVersionsByIDs(ctx context.Context, ids []string) ([]
 
 		pkg, pErr := corepkg.GetPackageByID(ctx, s.dbClient, packageID)
 		if pErr != nil {
-			return nil, errors.Wrap(pErr, "failed to get package by ID", errors.WithSpan(span))
+			if errors.ErrorCode(pErr) == errors.ENotFound {
+				return nil, caller.UnauthorizedError(ctx, false)
+			}
+			return nil, pErr
 		}
 
 		if err = s.authorizeViewPackage(ctx, caller, pkg); err != nil {
@@ -650,7 +610,10 @@ func (s *service) GetPackageVersions(ctx context.Context, input *GetPackageVersi
 
 	pkg, err := corepkg.GetPackageByID(ctx, s.dbClient, input.PackageID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get package by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	if err = s.authorizeViewPackage(ctx, caller, pkg); err != nil {
@@ -672,17 +635,17 @@ func (s *service) GetPackageVersions(ctx context.Context, input *GetPackageVersi
 	return s.dbClient.PackageVersions.GetPackageVersions(ctx, dbInput)
 }
 
-// ResolvePackageVersion resolves a package source and version constraint to the concrete uploaded
+// ResolvePackageVersion resolves a package and version constraint to the concrete uploaded
 // package version that satisfies it, returning ENotFound when none does. Authorization is the
-// package's own view check, applied by GetPackageByTRN.
+// package's own view check, applied by GetPackageByID.
 func (s *service) ResolvePackageVersion(ctx context.Context, input *ResolvePackageVersionInput) (*models.PackageVersion, error) {
 	ctx, span := tracer.Start(ctx, "svc.ResolvePackageVersion")
 	defer span.End()
 
-	// authz handled in GetPackageByTRN
-	pkg, err := s.GetPackageByTRN(ctx, trn.TypePackage.Build(input.PackageSource))
+	// authz handled in GetPackageByID
+	pkg, err := s.GetPackageByID(ctx, input.PackageID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get package by TRN", errors.WithSpan(span))
+		return nil, errors.Wrap(err, "failed to get package by ID", errors.WithSpan(span))
 	}
 
 	packageVersion, err := corepkg.ResolveVersionConstraint(ctx, s.dbClient, pkg.Metadata.ID, input.VersionConstraint)
@@ -691,7 +654,7 @@ func (s *service) ResolvePackageVersion(ctx context.Context, input *ResolvePacka
 	}
 	if packageVersion == nil {
 		return nil, errors.New(
-			"no uploaded version of package %s satisfies %s", input.PackageSource, versionConstraintLabel(input.VersionConstraint),
+			"no uploaded version of package %s satisfies %s", pkg.GetResourcePath(), versionConstraintLabel(input.VersionConstraint),
 			errors.WithErrorCode(errors.ENotFound),
 		)
 	}
@@ -710,7 +673,10 @@ func (s *service) CreatePackageVersion(ctx context.Context, input *CreatePackage
 
 	pkg, err := corepkg.GetPackageByID(ctx, s.dbClient, input.PackageID)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get package by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return nil, caller.UnauthorizedError(ctx, false)
+		}
+		return nil, err
 	}
 
 	if err = caller.RequirePermission(ctx, models.UpdatePackagePermission, auth.WithGroupID(pkg.GroupID)); err != nil {
@@ -826,7 +792,10 @@ func (s *service) DeletePackageVersion(ctx context.Context, packageVersion *mode
 
 	pkg, err := corepkg.GetPackageByID(ctx, s.dbClient, packageVersion.PackageID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get package by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	// A version is a child of the package, so removing one is an update to the package rather than a
@@ -932,7 +901,10 @@ func (s *service) UploadPackageVersion(ctx context.Context, packageVersion *mode
 
 	pkg, err := corepkg.GetPackageByID(ctx, s.dbClient, packageVersion.PackageID)
 	if err != nil {
-		return errors.Wrap(err, "failed to get package by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return caller.UnauthorizedError(ctx, false)
+		}
+		return err
 	}
 
 	if err = caller.RequirePermission(ctx, models.UpdatePackagePermission, auth.WithGroupID(pkg.GroupID)); err != nil {
@@ -1078,7 +1050,10 @@ func (s *service) DownloadPackageVersion(ctx context.Context, packageVersion *mo
 
 	pkg, err := corepkg.GetPackageByID(ctx, s.dbClient, packageVersion.PackageID)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get package by ID", errors.WithSpan(span))
+		if errors.ErrorCode(err) == errors.ENotFound {
+			return "", caller.UnauthorizedError(ctx, false)
+		}
+		return "", err
 	}
 
 	if err = s.authorizeViewPackage(ctx, caller, pkg); err != nil {
