@@ -8,7 +8,8 @@ interface PanelButtonProps {
 
 export const PanelButton = styled(
     'div',
-    { shouldForwardProp: (prop) => !['selected', 'disabled'].includes(prop.toString()) }
+    // sx is applied by styled itself, so it isn't passed on to the div as an HTML attribute.
+    { shouldForwardProp: (prop) => !['selected', 'disabled', 'sx'].includes(prop.toString()) }
 )<PanelButtonProps>(({ theme, selected, disabled }) => ({
     border: `1px solid ${theme.palette.divider}`,
     borderRadius: 4,

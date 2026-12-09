@@ -8,7 +8,7 @@ const monoFontFamily = 'ui-monospace,SFMono-Regular,SF Mono,Menlo,Consolas,Liber
 
 // safeHref returns the link only when it is an http(s) URL, so a malformed or javascript: link is
 // never rendered as a clickable chip. Anything else falls back to a non-clickable chip.
-function safeHref(link: string | null | undefined): string | undefined {
+export function safeHref(link: string | null | undefined): string | undefined {
     if (!link) {
         return undefined;
     }

@@ -1,4 +1,4 @@
-import { Autocomplete, Box, CircularProgress, TextField, Typography } from "@mui/material";
+import { Autocomplete, AutocompleteInputChangeReason, Box, Chip, CircularProgress, TextField, Typography } from "@mui/material";
 import match from 'autosuggest-highlight/match';
 import parse from 'autosuggest-highlight/parse';
 import graphql from 'babel-plugin-relay/macro';
@@ -22,13 +22,18 @@ function ModuleVersionAutocomplete({ registryNamespace, moduleName, system, valu
     const [options, setOptions] = useState<string[] | null>(null);
     const [loading, setLoading] = useState<boolean>(false);
     const [inputValue, setInputValue] = useState('');
+    // The text the user typed. It is kept apart from inputValue, which also holds the selected version, so
+    // that opening the list after a version is selected still shows every version.
+    const [search, setSearch] = useState('');
+    // The module's latest version, which gets a "latest" tag in the list.
+    const [latestVersion, setLatestVersion] = useState<string | null>(null);
 
     const fetch = React.useMemo(
         () =>
             throttle(
                 (
                     request: { input: string },
-                    callback: (results?: any) => void,
+                    callback: (results?: string[], latest?: string | null) => void,
                 ) => {
                     fetchQuery<ModuleVersionAutocompleteQuery>(
                         environment,
@@ -39,6 +44,7 @@ function ModuleVersionAutocomplete({ registryNamespace, moduleName, system, valu
                                         edges {
                                             node {
                                                 version
+                                                latest
                                             }
                                         }
                                     }
@@ -47,8 +53,9 @@ function ModuleVersionAutocomplete({ registryNamespace, moduleName, system, valu
                         `, { registryNamespace, moduleName, system, versionSearch: request.input },
                         { fetchPolicy: 'network-only' }
                     ).toPromise().then(async response => {
-                        const options = response?.terraformModule?.versions.edges?.map(edge => edge?.node?.version as string);
-                        callback(options)
+                        const edges = response?.terraformModule?.versions.edges ?? [];
+                        const options = edges.map(edge => edge?.node?.version as string);
+                        callback(options, edges.find(edge => edge?.node?.latest)?.node?.version ?? null)
                     });
                 },
                 300
@@ -61,9 +68,14 @@ function ModuleVersionAutocomplete({ registryNamespace, moduleName, system, valu
 
         setLoading(true);
 
-        fetch({ input: inputValue }, (results?: string[]) => {
+        fetch({ input: search }, (results?: string[], latest?: string | null) => {
             if (active) {
                 setOptions(results ?? []);
+                // An unfiltered list sets the latest version, which also clears it when the module changes. A search
+                // can leave the latest version out of the results, so then the one already known is kept.
+                if (latest || !search) {
+                    setLatestVersion(latest ?? null);
+                }
                 setLoading(false)
             }
         });
@@ -71,7 +83,7 @@ function ModuleVersionAutocomplete({ registryNamespace, moduleName, system, valu
         return () => {
             active = false;
         }
-    }, [fetch, inputValue]);
+    }, [fetch, search]);
 
     return (
         <Autocomplete
@@ -80,7 +92,10 @@ function ModuleVersionAutocomplete({ registryNamespace, moduleName, system, valu
             onChange={(event: React.SyntheticEvent, value: string | null) => onSelected(value)}
             inputValue={inputValue}
             isOptionEqualToValue={(option: string, value: string | null) => option === value}
-            onInputChange={(event: React.SyntheticEvent<Element, Event>, newValue: string) => newValue ? setInputValue(newValue) : setInputValue('')}
+            onInputChange={(event: React.SyntheticEvent<Element, Event>, newValue: string, reason: AutocompleteInputChangeReason) => {
+                setInputValue(newValue ?? '');
+                setSearch(reason === 'input' ? newValue ?? '' : '');
+            }}
             options={options ?? []}
             loading={loading}
             renderInput={(params) =>
@@ -125,6 +140,7 @@ function ModuleVersionAutocomplete({ registryNamespace, moduleName, system, valu
                                     ))}
                                 </Typography>
                             </Box>
+                            {option === latestVersion && <Chip size="small" color="secondary" sx={{ marginLeft: 1 }} label="latest" />}
                         </Box>
                     </Box>
                 );

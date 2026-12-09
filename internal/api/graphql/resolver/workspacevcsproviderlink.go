@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/aws/smithy-go/ptr"
 	graphql "github.com/graph-gophers/graphql-go"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -386,6 +387,14 @@ type CreateVCSRunInput struct {
 	IsDestroy        *bool
 	WorkspacePath    *string // DEPRECATED: use WorkspaceID instead with a TRN
 	WorkspaceID      *string
+	Speculative      *bool
+	AutoApply        *bool
+	TerraformVersion *string
+	Variables        *[]RunVariableInput
+	TargetAddresses  *[]string
+	Annotations      *[]RunAnnotationInput
+	Refresh          *bool
+	RefreshOnly      *bool
 }
 
 func handleVCSRunMutationProblem(e error, clientMutationID *string) (*CreateVCSRunMutationPayload, error) {
@@ -413,10 +422,30 @@ func createVCSRunMutation(ctx context.Context, input *CreateVCSRunInput) (*Creat
 	runOptions := &vcs.CreateVCSRunInput{
 		Workspace:     ws,
 		ReferenceName: input.ReferenceName,
+		Refresh:       input.Refresh, // nil resolves to true during run creation.
+		AutoApply:     ptr.ToBool(input.AutoApply),
+		Speculative:   ptr.ToBool(input.Speculative),
+		RefreshOnly:   ptr.ToBool(input.RefreshOnly),
 	}
 
 	if input.IsDestroy != nil {
 		runOptions.IsDestroy = *input.IsDestroy
+	}
+
+	if input.TerraformVersion != nil {
+		runOptions.TerraformVersion = *input.TerraformVersion
+	}
+
+	if input.Variables != nil {
+		runOptions.Variables = toRunVariables(*input.Variables)
+	}
+
+	if input.TargetAddresses != nil {
+		runOptions.TargetAddresses = *input.TargetAddresses
+	}
+
+	if input.Annotations != nil {
+		runOptions.Annotations = toRunAnnotations(*input.Annotations)
 	}
 
 	if err = serviceCatalog.VCSService.CreateVCSRun(ctx, runOptions); err != nil {

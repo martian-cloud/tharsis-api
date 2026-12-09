@@ -1,23 +1,17 @@
-import { Alert, Box, Divider, TextField, Typography } from "@mui/material";
+import { Alert, Box, TextField } from "@mui/material";
 import graphql from 'babel-plugin-relay/macro';
+import { ChangeEvent } from "react";
 import { useFragment } from "react-relay/hooks";
+import SectionHeader from "./SectionHeader";
+import { VCSRunDataOptions } from "./runForm";
 import { VCSWorkspaceLinkSourceFragment_workspace$key } from "./__generated__/VCSWorkspaceLinkSourceFragment_workspace.graphql";
 
-export type VCSRunDataOptions = {
-    referenceName: string | null;
-};
-
-export const DefaultVCSRunDataOptions: VCSRunDataOptions = {
-    referenceName: null
-};
-
 interface Props {
-    data: VCSRunDataOptions
-    onChange: (value: VCSRunDataOptions) => void
+    onChange: (update: (options: VCSRunDataOptions) => VCSRunDataOptions) => void
     fragmentRef: VCSWorkspaceLinkSourceFragment_workspace$key
 }
 
-function VCSWorkspaceLinkSource({ data, onChange, fragmentRef }: Props) {
+function VCSWorkspaceLinkSource({ onChange, fragmentRef }: Props) {
 
     const workspace = useFragment<VCSWorkspaceLinkSourceFragment_workspace$key>(
         graphql`
@@ -29,13 +23,10 @@ function VCSWorkspaceLinkSource({ data, onChange, fragmentRef }: Props) {
         }
     `, fragmentRef);
 
-    return (workspace.workspaceVcsProviderLink ? <Box sx={{
-        mb: 4
-    }}>
-        <Typography variant="subtitle1" gutterBottom>Select Branch</Typography>
-        <Divider sx={{
-            opacity: "0.6"
-        }} />
+    return (workspace.workspaceVcsProviderLink ? <Box>
+        <SectionHeader
+            title="Select Branch"
+            description="Optional. The branch to clone. Leave it empty to use the VCS workspace link's default branch." />
         <Box sx={{
             mt: 2
         }}>
@@ -45,13 +36,13 @@ function VCSWorkspaceLinkSource({ data, onChange, fragmentRef }: Props) {
                 fullWidth
                 label="Branch"
                 defaultValue={workspace.workspaceVcsProviderLink.branch}
-                onChange={(event: any) => onChange({ ...data, referenceName: event.target.value })}
+                onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                    const referenceName = event.target.value;
+                    onChange(options => ({ ...options, referenceName }));
+                }}
             />
-            <Typography color="textSecondary" variant="caption" sx={{
-                mt: 1
-            }}>OPTIONAL: Enter the branch name in the repository that will trigger this run. If no branch name is entered, the run will be triggered in the VCS workspace link's default branch.</Typography>
         </Box>
-    </Box> : <Alert sx={{ mb: 4 }} severity="warning">
+    </Box> : <Alert severity="warning">
         This option is not available because this workspace is not linked to a VCS Provider.
     </Alert>);
 }

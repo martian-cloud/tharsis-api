@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<4b1848707aea8971f92bdd626c1f85d7>>
+ * @generated SignedSource<<45c3ee456f041f2c3088c92ea2ee887e>>
  * @lightSyntaxTransform
  */
 
@@ -12,10 +12,11 @@ import { FragmentRefs } from "relay-runtime";
 export type CreateRunFragment_workspace$data = {
   readonly fullPath: string;
   readonly id: string;
+  readonly preventDestroyPlan: boolean;
   readonly workspaceVcsProviderLink: {
     readonly id: string;
   } | null | undefined;
-  readonly " $fragmentSpreads": FragmentRefs<"ModuleSourceFragment_workspace" | "VCSWorkspaceLinkSourceFragment_workspace">;
+  readonly " $fragmentSpreads": FragmentRefs<"CreateRunFormFragment_workspace">;
   readonly " $fragmentType": "CreateRunFragment_workspace";
 };
 export type CreateRunFragment_workspace$key = {
@@ -48,6 +49,13 @@ return {
     {
       "alias": null,
       "args": null,
+      "kind": "ScalarField",
+      "name": "preventDestroyPlan",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
       "concreteType": "WorkspaceVCSProviderLink",
       "kind": "LinkedField",
       "name": "workspaceVcsProviderLink",
@@ -60,12 +68,7 @@ return {
     {
       "args": null,
       "kind": "FragmentSpread",
-      "name": "ModuleSourceFragment_workspace"
-    },
-    {
-      "args": null,
-      "kind": "FragmentSpread",
-      "name": "VCSWorkspaceLinkSourceFragment_workspace"
+      "name": "CreateRunFormFragment_workspace"
     }
   ],
   "type": "Workspace",
@@ -73,6 +76,6 @@ return {
 };
 })();
 
-(node as any).hash = "a953ec0b7a770d26e2e69220cb02250a";
+(node as any).hash = "3ce0b8997f9781880547d1f394230aa3";
 
 export default node;

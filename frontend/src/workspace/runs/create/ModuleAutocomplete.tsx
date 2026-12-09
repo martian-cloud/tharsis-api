@@ -21,15 +21,31 @@ export interface ModuleOption {
     readonly system: string
 }
 
+// The fields of a Terraform module that a ModuleOption is built from.
+type ModuleNode = Omit<ModuleOption, 'label' | 'private'> & { readonly private?: boolean | null };
+
+export const toModuleOption = (node: ModuleNode): ModuleOption => ({
+    id: node.id,
+    label: `${node.registryNamespace}/${node.name}/${node.system}`,
+    source: node.source,
+    private: node.private ? true : false,
+    resourcePath: node.resourcePath,
+    groupPath: node.groupPath,
+    registryNamespace: node.registryNamespace,
+    name: node.name,
+    system: node.system
+});
+
 interface Props {
     workspacePath: string
+    value: ModuleOption | null
     onSelected: (value: ModuleOption | null) => void
 }
 
-function ModuleAutocomplete({ onSelected, workspacePath }: Props) {
+function ModuleAutocomplete({ onSelected, workspacePath, value: selected }: Props) {
     const [options, setOptions] = useState<any>(null);
     const [loading, setLoading] = useState<boolean>(false);
-    const [inputValue, setInputValue] = useState<string>('');
+    const [inputValue, setInputValue] = useState<string>(selected?.label ?? '');
 
     const filterModules = useCallback(((options: any) => {
         return options.filter((op: ModuleOption) => (!op.private || workspacePath.startsWith(`${op.groupPath}/`)))
@@ -68,19 +84,7 @@ function ModuleAutocomplete({ onSelected, workspacePath }: Props) {
                             `,
                         { search: request.input }, { fetchPolicy: 'network-only' }
                     ).toPromise().then(async (response: any) => {
-                        const options = response?.terraformModules?.edges?.map((edge: { node: any }) => {
-                            return {
-                                id: edge.node.id,
-                                label: `${edge.node.registryNamespace}/${edge.node.name}/${edge.node.system}`,
-                                source: edge.node.source,
-                                private: edge.node.private ? true : false,
-                                resourcePath: edge.node.resourcePath,
-                                groupPath: edge.node.groupPath,
-                                registryNamespace: edge.node.registryNamespace,
-                                name: edge.node.name,
-                                system: edge.node.system
-                            }
-                        })
+                        const options = response?.terraformModules?.edges?.map((edge: { node: any }) => toModuleOption(edge.node))
                         callback(options);
                     });
                 },
@@ -109,11 +113,13 @@ function ModuleAutocomplete({ onSelected, workspacePath }: Props) {
     return (
         <Autocomplete
             size="small"
+            value={selected}
             onChange={(event: React.SyntheticEvent, value: ModuleOption | null) => onSelected(value)}
             inputValue={inputValue}
             isOptionEqualToValue={(option: ModuleOption, value: ModuleOption) => option.id === value.id}
             onInputChange={(event: React.SyntheticEvent<Element, Event>, newValue: string) => newValue ? setInputValue(newValue) : setInputValue('')}
-            options={options ?? []}
+            // Keeps the selected module in the options when the search results don't include it.
+            options={selected && !(options ?? []).some((option: ModuleOption) => option.id === selected.id) ? [selected, ...(options ?? [])] : (options ?? [])}
             filterOptions={filterModules}
             loading={loading}
             renderInput={(params) =>

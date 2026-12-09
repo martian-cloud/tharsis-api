@@ -693,7 +693,8 @@ func (n *RunTaskStage) ShallowCompare(other RunNode) bool {
 // Annotation limits. The count matches Phobos pipeline annotations; the size limit deliberately
 // differs — Phobos caps each field individually, whereas a run's annotations share one budget.
 const (
-	maxRunAnnotations = 10
+	// MaxRunAnnotations is the most annotations a run can have.
+	MaxRunAnnotations = 10
 	// MaxRunAnnotationsSize bounds the annotations as they are actually stored: the marshalled JSON
 	// written to the run's JSONB column. A single total is enforced rather than per-field caps so
 	// callers can spend the allowance as they need — a few long values, or many short ones.
@@ -776,10 +777,10 @@ func (r *Run) ResolveMetadata(key string) (*string, error) {
 // GraphQL and gRPC both build the run model and reach core/run.Create, which calls Validate() before
 // persisting. Validating at a single service boundary would miss the gRPC path.
 func (r *Run) Validate() error {
-	return r.validateAnnotations()
+	return ValidateRunAnnotations(r.Annotations)
 }
 
-// validateAnnotations enforces the run annotation rules: at most maxRunAnnotations entries; each key
+// ValidateRunAnnotations enforces the run annotation rules: at most MaxRunAnnotations entries; each key
 // and value non-empty; each key a valid name; and the annotations as a whole no larger than
 // MaxRunAnnotationsSize once marshalled. Duplicate keys are allowed. The optional link's content is
 // not validated by design, matching Phobos — link safety is enforced at render time by the client
@@ -788,12 +789,15 @@ func (r *Run) Validate() error {
 //
 // The size is checked against the marshalled form rather than individual fields so that the limit
 // reflects what is actually stored, and so callers can distribute the allowance as they need.
-func (r *Run) validateAnnotations() error {
-	if len(r.Annotations) > maxRunAnnotations {
-		return errors.New("maximum of %d annotations allowed", maxRunAnnotations, errors.WithErrorCode(errors.EInvalid))
+//
+// It is exported so callers that only have the annotations, such as the VCS service checking a run's
+// options before it creates the run, can apply the same rules without building a whole Run.
+func ValidateRunAnnotations(annotations []*RunAnnotation) error {
+	if len(annotations) > MaxRunAnnotations {
+		return errors.New("maximum of %d annotations allowed", MaxRunAnnotations, errors.WithErrorCode(errors.EInvalid))
 	}
 
-	for _, annotation := range r.Annotations {
+	for _, annotation := range annotations {
 		if annotation.Key == "" {
 			return errors.New("annotation key cannot be empty", errors.WithErrorCode(errors.EInvalid))
 		}
@@ -805,8 +809,8 @@ func (r *Run) validateAnnotations() error {
 		}
 	}
 
-	if len(r.Annotations) > 0 {
-		marshalled, err := json.Marshal(r.Annotations)
+	if len(annotations) > 0 {
+		marshalled, err := json.Marshal(annotations)
 		if err != nil {
 			return errors.Wrap(err, "failed to measure annotations", errors.WithErrorCode(errors.EInvalid))
 		}

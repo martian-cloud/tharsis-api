@@ -25,6 +25,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth/apikey"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
+	runvariables "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/variables"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -178,6 +179,42 @@ type CreateVCSRunInput struct {
 	Workspace     *models.Workspace
 	ReferenceName *string // Optional branch, commit hash or tag name to clone.
 	IsDestroy     bool
+	// The fields below are passed through to run creation for manual runs. Their zero values
+	// match the behavior from before they existed.
+	Speculative      bool // Creates a plan-only run.
+	AutoApply        bool
+	TerraformVersion string
+	Variables        []runvariables.Variable
+	TargetAddresses  []string
+	Annotations      []*models.RunAnnotation
+	Refresh          *bool // nil resolves to true during run creation.
+	RefreshOnly      bool
+}
+
+// validate rejects invalid run options before the run is queued. The Terraform version and managed
+// identity rules are still checked only when the run is created.
+func (c *CreateVCSRunInput) validate() error {
+	if c.IsDestroy && c.Workspace.PreventDestroyPlan {
+		return errors.New("Workspace does not allow destroy plan", errors.WithErrorCode(errors.EForbidden))
+	}
+
+	// Placeholder: the configuration version is created later from the repository.
+	configurationVersionID := "pending"
+	if err := (run.CreateRunInput{
+		ConfigurationVersionID: &configurationVersionID,
+		Speculative:            &c.Speculative,
+		AutoApply:              c.AutoApply,
+		TerraformVersion:       c.TerraformVersion,
+		Variables:              c.Variables,
+		TargetAddresses:        c.TargetAddresses,
+		Annotations:            c.Annotations,
+		IsDestroy:              c.IsDestroy,
+		Refresh:                c.Refresh,
+		RefreshOnly:            c.RefreshOnly,
+	}).Validate(); err != nil {
+		return err
+	}
+	return models.ValidateRunAnnotations(c.Annotations)
 }
 
 // ResetVCSProviderOAuthTokenInput is the input for
@@ -250,7 +287,7 @@ type handleVCSRunInput struct {
 	accessToken   string
 	providerURL   url.URL
 	referenceName string
-	isDestroy     bool
+	runOptions    *CreateVCSRunInput // Destroy flag and source-independent run options requested by the caller.
 }
 
 // createUploadConfigurationVersionInput is the input for creating and uploading
@@ -1348,6 +1385,10 @@ func (s *service) CreateVCSRun(ctx context.Context, input *CreateVCSRunInput) er
 		return err
 	}
 
+	if err = input.validate(); err != nil {
+		return errors.Wrap(err, "failed to validate VCS run input", errors.WithSpan(span))
+	}
+
 	// Make sure the workspace is linked to a VCS provider.
 	link, err := s.dbClient.WorkspaceVCSProviderLinks.GetLinkByWorkspaceID(ctx, input.Workspace.Metadata.ID)
 	if err != nil {
@@ -1433,7 +1474,7 @@ func (s *service) CreateVCSRun(ctx context.Context, input *CreateVCSRunInput) er
 			link:          link,
 			workspace:     input.Workspace,
 			referenceName: referenceName,
-			isDestroy:     input.IsDestroy,
+			runOptions:    input,
 			vcsEvent:      createdEvent,
 			provider:      provider,
 		}); err != nil {
@@ -1998,8 +2039,15 @@ func (s *service) handleVCSRun(ctx context.Context, input *handleVCSRunInput) er
 	if _, err = s.runService.CreateRun(ctx, &run.CreateRunInput{
 		ConfigurationVersionID: &configurationVersionID,
 		WorkspaceID:            input.link.WorkspaceID,
-		IsDestroy:              input.isDestroy,
-		Annotations:            buildRunAnnotations(input.provider, input.link, input.vcsEvent, nil),
+		IsDestroy:              input.runOptions.IsDestroy,
+		Speculative:            &input.runOptions.Speculative,
+		AutoApply:              input.runOptions.AutoApply,
+		TerraformVersion:       input.runOptions.TerraformVersion,
+		Variables:              input.runOptions.Variables,
+		TargetAddresses:        input.runOptions.TargetAddresses,
+		Refresh:                input.runOptions.Refresh,
+		RefreshOnly:            input.runOptions.RefreshOnly,
+		Annotations:            buildRunAnnotations(input.provider, input.link, input.vcsEvent, nil, input.runOptions.Annotations),
 	}); err != nil {
 		return fmt.Errorf(
 			"failed to create a run for repository %s for workspace %s and workspace vcs provider link ID %s: %v",
@@ -2102,7 +2150,7 @@ func (s *service) handleEvent(ctx context.Context, input *handleEventInput) erro
 	if _, err = s.runService.CreateRun(ctx, &run.CreateRunInput{
 		ConfigurationVersionID: &configurationVersionID,
 		WorkspaceID:            input.link.WorkspaceID,
-		Annotations:            buildRunAnnotations(input.provider, input.link, input.vcsEvent, input.processInput),
+		Annotations:            buildRunAnnotations(input.provider, input.link, input.vcsEvent, input.processInput, nil),
 	}); err != nil {
 		return fmt.Errorf(
 			"failed to create a run for repository %s for workspace %s and workspace vcs provider link ID %s: %v",
@@ -2522,18 +2570,25 @@ func getTharsisWebhookURL(tharsisURL string, token []byte) (string, error) {
 	return endpoint.String(), nil
 }
 
-// buildRunAnnotations describes where a VCS run came from; webhookInput is nil for manual runs. An
-// annotation that doesn't fit within the size limit is skipped, so a long ref never blocks the run.
+// buildRunAnnotations describes where a VCS run came from; webhookInput is nil for manual runs. The
+// caller's own annotations come first and are always kept, since they are validated before the run is
+// queued. An annotation that doesn't fit within the count or size limit is skipped, so neither a long
+// ref nor a full set of the caller's annotations blocks the run.
 func buildRunAnnotations(
 	provider Provider,
 	link *models.WorkspaceVCSProviderLink,
 	vcsEvent *models.VCSEvent,
 	webhookInput *ProcessWebhookEventInput,
+	userAnnotations []*models.RunAnnotation,
 ) []*models.RunAnnotation {
-	annotations := []*models.RunAnnotation{}
+	annotations := append([]*models.RunAnnotation{}, userAnnotations...)
 
 	add := func(key, value string, annotationLink *string) {
 		if key == "" || value == "" {
+			return
+		}
+
+		if len(annotations) >= models.MaxRunAnnotations {
 			return
 		}
 
