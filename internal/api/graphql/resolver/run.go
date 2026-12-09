@@ -886,28 +886,64 @@ func (r *RunMutationPayloadResolver) Run() *RunResolver {
 	return &RunResolver{run: r.RunMutationPayload.Run}
 }
 
+// RunVariableInput is a run-scoped variable supplied when creating a run.
+type RunVariableInput struct {
+	Key      string
+	Value    string
+	Category string
+}
+
+// RunAnnotationInput is an annotation supplied when creating a run.
+type RunAnnotationInput struct {
+	Key   string
+	Value string
+	Link  *string
+}
+
+// toRunVariables converts run variable inputs to run variables. It returns an empty, non-nil
+// slice for an empty input.
+func toRunVariables(in []RunVariableInput) []runvariables.Variable {
+	variables := make([]runvariables.Variable, 0, len(in))
+	for _, v := range in {
+		vCopy := v
+		variables = append(variables, runvariables.Variable{
+			Key:      v.Key,
+			Value:    &vCopy.Value,
+			Category: models.VariableCategory(v.Category),
+		})
+	}
+	return variables
+}
+
+// toRunAnnotations converts run annotation inputs to run annotations. An empty list returns nil,
+// matching the gRPC path (fromPBRunAnnotations), so core/run.Create always gets the same representation.
+func toRunAnnotations(in []RunAnnotationInput) []*models.RunAnnotation {
+	if len(in) == 0 {
+		return nil
+	}
+	annotations := make([]*models.RunAnnotation, len(in))
+	for i, a := range in {
+		annotations[i] = &models.RunAnnotation{
+			Key:   a.Key,
+			Value: a.Value,
+			Link:  a.Link,
+		}
+	}
+	return annotations
+}
+
 // CreateRunInput is the input for creating a run
 type CreateRunInput struct {
-	ClientMutationID       *string
-	ConfigurationVersionID *string
-	IsDestroy              *bool
-	ModuleSource           *string
-	ModuleVersion          *string
-	Comment                *string
-	Variables              *[]struct {
-		Key      string
-		Value    string
-		Category string
-		// DEPRECATED: HCL is DEPRECATED, to be removed in a future release.
-		Hcl *bool
-	}
-	TerraformVersion *string
-	TargetAddresses  *[]string
-	Annotations      *[]struct {
-		Key   string
-		Value string
-		Link  *string
-	}
+	ClientMutationID         *string
+	ConfigurationVersionID   *string
+	IsDestroy                *bool
+	ModuleSource             *string
+	ModuleVersion            *string
+	Comment                  *string
+	Variables                *[]RunVariableInput
+	TerraformVersion         *string
+	TargetAddresses          *[]string
+	Annotations              *[]RunAnnotationInput
 	Refresh                  *bool
 	RefreshOnly              *bool
 	Speculative              *bool
@@ -1012,18 +1048,7 @@ func createRunMutation(ctx context.Context, input *CreateRunInput) (*RunMutation
 	}
 
 	if input.Variables != nil {
-		variables := []runvariables.Variable{}
-
-		for _, v := range *input.Variables {
-			vCopy := v
-			variables = append(variables, runvariables.Variable{
-				Key:      v.Key,
-				Value:    &vCopy.Value,
-				Category: models.VariableCategory(v.Category),
-			})
-		}
-
-		runOptions.Variables = variables
+		runOptions.Variables = toRunVariables(*input.Variables)
 	}
 
 	if input.IsDestroy != nil {
@@ -1034,18 +1059,8 @@ func createRunMutation(ctx context.Context, input *CreateRunInput) (*RunMutation
 		runOptions.TargetAddresses = *input.TargetAddresses
 	}
 
-	// Guard on length (not just non-nil) so an explicitly-supplied empty list normalizes to nil,
-	// matching the gRPC path (fromPBRunAnnotations) — both hand core/run.Create the same representation.
-	if input.Annotations != nil && len(*input.Annotations) > 0 {
-		annotations := make([]*models.RunAnnotation, len(*input.Annotations))
-		for i, a := range *input.Annotations {
-			annotations[i] = &models.RunAnnotation{
-				Key:   a.Key,
-				Value: a.Value,
-				Link:  a.Link,
-			}
-		}
-		runOptions.Annotations = annotations
+	if input.Annotations != nil {
+		runOptions.Annotations = toRunAnnotations(*input.Annotations)
 	}
 	// Pass the optional pointer through; run creation resolves nil to true (Terraform's default).
 	runOptions.Refresh = input.Refresh

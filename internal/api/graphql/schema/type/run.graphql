@@ -341,7 +341,6 @@ type SetVariablesIncludedInTFConfigPayload {
 
 input RunVariableInput {
   category: VariableCategory!
-  hcl: Boolean
   key: String!
   value: String!
 }

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d326d27d02035fa7cd116c6915edadc2>>
+ * @generated SignedSource<<8c20029cdd27b6283d0f8e93be58a819>>
  * @lightSyntaxTransform
  */
 
@@ -19,6 +19,7 @@ export type ModuleVersionAutocompleteQuery$data = {
     readonly versions: {
       readonly edges: ReadonlyArray<{
         readonly node: {
+          readonly latest: boolean;
           readonly version: string;
         } | null | undefined;
       } | null | undefined> | null | undefined;
@@ -96,6 +97,13 @@ v7 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "latest",
+  "storageKey": null
+},
+v8 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "id",
   "storageKey": null
 };
@@ -143,7 +151,8 @@ return {
                     "name": "node",
                     "plural": false,
                     "selections": [
-                      (v6/*:: as any*/)
+                      (v6/*:: as any*/),
+                      (v7/*:: as any*/)
                     ],
                     "storageKey": null
                   }
@@ -204,7 +213,8 @@ return {
                     "plural": false,
                     "selections": [
                       (v6/*:: as any*/),
-                      (v7/*:: as any*/)
+                      (v7/*:: as any*/),
+                      (v8/*:: as any*/)
                     ],
                     "storageKey": null
                   }
@@ -214,23 +224,23 @@ return {
             ],
             "storageKey": null
           },
-          (v7/*:: as any*/)
+          (v8/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "c7515eeb75072c11b2c2742ccedb3042",
+    "cacheID": "185239d0e1be28079977d5879dd66203",
     "id": null,
     "metadata": {},
     "name": "ModuleVersionAutocompleteQuery",
     "operationKind": "query",
-    "text": "query ModuleVersionAutocompleteQuery(\n  $registryNamespace: String!\n  $moduleName: String!\n  $system: String!\n  $versionSearch: String\n) {\n  terraformModule(registryNamespace: $registryNamespace, moduleName: $moduleName, system: $system) {\n    versions(first: 50, search: $versionSearch, sort: CREATED_AT_DESC) {\n      edges {\n        node {\n          version\n          id\n        }\n      }\n    }\n    id\n  }\n}\n"
+    "text": "query ModuleVersionAutocompleteQuery(\n  $registryNamespace: String!\n  $moduleName: String!\n  $system: String!\n  $versionSearch: String\n) {\n  terraformModule(registryNamespace: $registryNamespace, moduleName: $moduleName, system: $system) {\n    versions(first: 50, search: $versionSearch, sort: CREATED_AT_DESC) {\n      edges {\n        node {\n          version\n          latest\n          id\n        }\n      }\n    }\n    id\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "0c0c487d14612a94388a044b722fb7fb";
+(node as any).hash = "a6ce4d65c62f02fad704fa5e1acb8ebf";
 
 export default node;

@@ -26,6 +26,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
+	runvariables "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/variables"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
@@ -2035,6 +2036,66 @@ func TestCreateVCSRun(t *testing.T) {
 			existingLink: sampleLink,
 		},
 		{
+			name:   "positive: plan with run options; expect no errors",
+			caller: &auth.SystemCaller{},
+			input: &CreateVCSRunInput{
+				Workspace:        sampleWorkspace,
+				Speculative:      true,
+				TerraformVersion: "1.5.0",
+				TargetAddresses:  []string{"aws_instance.web"},
+				Refresh:          ptr.Bool(false),
+			},
+			existingLink: sampleLink,
+		},
+		{
+			name:   "negative: refresh only with destroy; expect error EInvalid",
+			caller: &auth.SystemCaller{},
+			input: &CreateVCSRunInput{
+				Workspace:   sampleWorkspace,
+				IsDestroy:   true,
+				RefreshOnly: true,
+			},
+			existingLink:      sampleLink,
+			expectedErrorCode: errors.EInvalid,
+		},
+		{
+			name:   "negative: destroy run on a workspace that prevents destroy plans; expect error EForbidden",
+			caller: &auth.SystemCaller{},
+			input: &CreateVCSRunInput{
+				Workspace: &models.Workspace{
+					Metadata:           sampleWorkspace.Metadata,
+					FullPath:           sampleWorkspace.FullPath,
+					PreventDestroyPlan: true,
+				},
+				IsDestroy: true,
+			},
+			existingLink:      sampleLink,
+			expectedErrorCode: errors.EForbidden,
+		},
+		{
+			name:   "positive: plan on a workspace that prevents destroy plans; expect no errors",
+			caller: &auth.SystemCaller{},
+			input: &CreateVCSRunInput{
+				Workspace: &models.Workspace{
+					Metadata:           sampleWorkspace.Metadata,
+					FullPath:           sampleWorkspace.FullPath,
+					PreventDestroyPlan: true,
+				},
+				Speculative: true,
+			},
+			existingLink: sampleLink,
+		},
+		{
+			name:   "negative: annotation without a value; expect error EInvalid",
+			caller: &auth.SystemCaller{},
+			input: &CreateVCSRunInput{
+				Workspace:   sampleWorkspace,
+				Annotations: []*models.RunAnnotation{{Key: "ticket"}},
+			},
+			existingLink:      sampleLink,
+			expectedErrorCode: errors.EInvalid,
+		},
+		{
 			name:   "negative: workspace is not linked to a VCS provider; expect error EInvalid",
 			caller: &auth.SystemCaller{},
 			input: &CreateVCSRunInput{
@@ -2127,11 +2188,161 @@ func TestCreateVCSRun(t *testing.T) {
 			err := service.CreateVCSRun(ctx, test.input)
 			if test.expectedErrorCode != "" {
 				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
+				// Invalid run options are rejected before any work is queued.
+				mockManager.AssertNotCalled(t, "StartTask", mock.Anything)
 			} else if err != nil {
 				t.Fatal(err)
 			} else {
 				assert.Nil(t, err)
 			}
+		})
+	}
+}
+
+func Test_handleVCSRun(t *testing.T) {
+	ctx := context.Background()
+
+	link := &models.WorkspaceVCSProviderLink{
+		Metadata:       models.ResourceMetadata{ID: "link-id"},
+		RepositoryPath: "owner/repository",
+		WorkspaceID:    "workspace-id",
+		Branch:         "main",
+	}
+
+	vcsEvent := &models.VCSEvent{
+		Metadata: models.ResourceMetadata{ID: "event-id"},
+		Type:     models.ManualEventType,
+	}
+
+	createdCV := &models.ConfigurationVersion{
+		Metadata: models.ResourceMetadata{ID: "cv-id"},
+		Status:   models.ConfigurationUploaded,
+	}
+
+	variables := []runvariables.Variable{
+		{Key: "region", Value: ptr.String("us-east-1"), Category: models.TerraformVariableCategory},
+	}
+	annotations := []*models.RunAnnotation{{Key: "ticket", Value: "abc123"}}
+	// Annotations generated from the VCS event, which every manual run gets.
+	generatedAnnotations := []*models.RunAnnotation{
+		{Key: "vcs-event", Value: "manual"},
+		{Key: "repository", Value: "owner/repository"},
+	}
+
+	testCases := []struct {
+		name             string
+		runOptions       *CreateVCSRunInput
+		expectedRunInput *run.CreateRunInput
+	}{
+		{
+			name:       "positive: default options; expect the same run input as before the options existed",
+			runOptions: &CreateVCSRunInput{},
+			expectedRunInput: &run.CreateRunInput{
+				ConfigurationVersionID: &createdCV.Metadata.ID,
+				WorkspaceID:            link.WorkspaceID,
+				Speculative:            ptr.Bool(false),
+				Annotations:            generatedAnnotations,
+			},
+		},
+		{
+			name: "positive: plan with every option; expect each option passed to run creation",
+			runOptions: &CreateVCSRunInput{
+				Speculative:      true,
+				TerraformVersion: "1.5.0",
+				Variables:        variables,
+				TargetAddresses:  []string{"aws_instance.web"},
+				Annotations:      annotations,
+				Refresh:          ptr.Bool(false),
+			},
+			expectedRunInput: &run.CreateRunInput{
+				ConfigurationVersionID: &createdCV.Metadata.ID,
+				WorkspaceID:            link.WorkspaceID,
+				Speculative:            ptr.Bool(true),
+				TerraformVersion:       "1.5.0",
+				Variables:              variables,
+				TargetAddresses:        []string{"aws_instance.web"},
+				Annotations:            append(append([]*models.RunAnnotation{}, annotations...), generatedAnnotations...),
+				Refresh:                ptr.Bool(false),
+			},
+		},
+		{
+			name:       "positive: destroy with auto apply; expect destroy and auto apply passed to run creation",
+			runOptions: &CreateVCSRunInput{IsDestroy: true, AutoApply: true},
+			expectedRunInput: &run.CreateRunInput{
+				ConfigurationVersionID: &createdCV.Metadata.ID,
+				WorkspaceID:            link.WorkspaceID,
+				Speculative:            ptr.Bool(false),
+				Annotations:            generatedAnnotations,
+				IsDestroy:              true,
+				AutoApply:              true,
+			},
+		},
+		{
+			name:       "positive: apply with refresh only; expect refresh only passed to run creation",
+			runOptions: &CreateVCSRunInput{RefreshOnly: true},
+			expectedRunInput: &run.CreateRunInput{
+				ConfigurationVersionID: &createdCV.Metadata.ID,
+				WorkspaceID:            link.WorkspaceID,
+				Speculative:            ptr.Bool(false),
+				Annotations:            generatedAnnotations,
+				RefreshOnly:            true,
+			},
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			mockProvider := MockProvider{}
+			mockRunService := run.MockService{}
+			mockWorkspaceService := workspace.MockService{}
+
+			mockProvider.Test(t)
+			mockRunService.Test(t)
+			mockWorkspaceService.Test(t)
+
+			tarFile, err := createRepositoryArchive()
+			require.Nil(t, err)
+			defer tarFile.Close()
+			defer os.Remove(tarFile.Name())
+
+			mockProvider.On("GetArchive", mock.Anything, &types.GetArchiveInput{
+				ProviderURL:    sampleProviderURL,
+				AccessToken:    "an-access-token",
+				RepositoryPath: link.RepositoryPath,
+				Ref:            "main",
+			}).Return(&http.Response{Body: io.NopCloser(tarFile)}, nil)
+
+			mockWorkspaceService.On("CreateConfigurationVersion", mock.Anything, &workspace.CreateConfigurationVersionInput{
+				WorkspaceID: link.WorkspaceID,
+				Speculative: false, // Only merge request events create speculative configuration versions.
+				VCSEventID:  &vcsEvent.Metadata.ID,
+			}).Return(createdCV, nil)
+			mockWorkspaceService.On("UploadConfigurationVersion", mock.Anything, createdCV.Metadata.ID, mock.Anything).Return(nil)
+			mockWorkspaceService.On("GetConfigurationVersionByID", mock.Anything, createdCV.Metadata.ID).Return(createdCV, nil)
+
+			mockRunService.On("CreateRun", mock.Anything, test.expectedRunInput).Return(&models.Run{}, nil)
+
+			logger, _ := logger.NewForTest()
+			s := service{
+				logger:           logger,
+				runService:       &mockRunService,
+				workspaceService: &mockWorkspaceService,
+			}
+
+			err = s.handleVCSRun(ctx, &handleVCSRunInput{
+				link:          link,
+				workspace:     &models.Workspace{FullPath: "path/to/workspace"},
+				vcsEvent:      vcsEvent,
+				provider:      &mockProvider,
+				accessToken:   "an-access-token",
+				providerURL:   sampleProviderURL,
+				referenceName: "main",
+				runOptions:    test.runOptions,
+			})
+			require.Nil(t, err)
+
+			mockRunService.AssertExpectations(t)
+			mockWorkspaceService.AssertExpectations(t)
 		})
 	}
 }
@@ -3926,7 +4137,7 @@ func TestBuildRunAnnotations(t *testing.T) {
 				}).Return(builtURL, test.commitURLErr)
 			}
 
-			annotations := buildRunAnnotations(mockProvider, link, test.vcsEvent, test.webhookInput)
+			annotations := buildRunAnnotations(mockProvider, link, test.vcsEvent, test.webhookInput, nil)
 
 			assert.Equal(t, test.expectedAnnotations, annotations)
 			assert.Nil(t, (&models.Run{Annotations: annotations}).Validate())
@@ -3960,4 +4171,64 @@ func vcsTestAssertActivity(
 	assert.Equal(t, targetID, activityEvents[0].TargetID)
 	assert.Equal(t, &namespacePath, activityEvents[0].NamespacePath)
 	return activityEvents
+}
+
+func TestBuildRunAnnotationsWithUserAnnotations(t *testing.T) {
+	repositoryURL := "https://github.com/owner/repository"
+	manualRef := "main"
+	link := &models.WorkspaceVCSProviderLink{RepositoryPath: "owner/repository"}
+	vcsEvent := &models.VCSEvent{
+		Type:                models.ManualEventType,
+		SourceReferenceName: &manualRef,
+		RepositoryURL:       repositoryURL,
+	}
+
+	userAnnotations := func(count int) []*models.RunAnnotation {
+		annotations := []*models.RunAnnotation{}
+		for i := 0; i < count; i++ {
+			annotations = append(annotations, &models.RunAnnotation{Key: fmt.Sprintf("key%d", i), Value: "value"})
+		}
+		return annotations
+	}
+
+	testCases := []struct {
+		name            string
+		userAnnotations []*models.RunAnnotation
+		expectedVCSKeys []string
+	}{
+		{
+			name:            "room for every VCS annotation",
+			userAnnotations: userAnnotations(2),
+			expectedVCSKeys: []string{"vcs-event", "repository", "ref"},
+		},
+		{
+			name:            "room for only some VCS annotations",
+			userAnnotations: userAnnotations(models.MaxRunAnnotations - 1),
+			expectedVCSKeys: []string{"vcs-event"},
+		},
+		{
+			name:            "user annotations fill every slot",
+			userAnnotations: userAnnotations(models.MaxRunAnnotations),
+			expectedVCSKeys: []string{},
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			annotations := buildRunAnnotations(NewMockProvider(t), link, vcsEvent, nil, test.userAnnotations)
+
+			// The user's annotations are always kept, first and unchanged.
+			require.GreaterOrEqual(t, len(annotations), len(test.userAnnotations))
+			assert.Equal(t, test.userAnnotations, annotations[:len(test.userAnnotations)])
+
+			vcsKeys := []string{}
+			for _, annotation := range annotations[len(test.userAnnotations):] {
+				vcsKeys = append(vcsKeys, annotation.Key)
+			}
+			assert.Equal(t, test.expectedVCSKeys, vcsKeys)
+
+			// The run is never rejected for having too many annotations.
+			assert.Nil(t, (&models.Run{Annotations: annotations}).Validate())
+		})
+	}
 }

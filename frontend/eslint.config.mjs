@@ -44,6 +44,7 @@ export default [
         URL: 'readonly',
         URLSearchParams: 'readonly',
         Blob: 'readonly',
+        File: 'readonly',
         TextDecoder: 'readonly',
         Worker: 'readonly',
         WebSocket: 'readonly',

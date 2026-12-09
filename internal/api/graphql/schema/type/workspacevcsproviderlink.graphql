@@ -99,4 +99,19 @@ input CreateVCSRunInput {
   workspaceId: String
   referenceName: String
   isDestroy: Boolean
+  """
+  When true, the run is created as a speculative (plan-only) run.
+  """
+  speculative: Boolean
+  """
+  When true, the run's apply phase starts automatically once the plan finishes
+  with changes, instead of waiting for a manual apply. Defaults to false.
+  """
+  autoApply: Boolean
+  terraformVersion: String
+  variables: [RunVariableInput!]
+  targetAddresses: [String!]
+  annotations: [RunAnnotationInput!]
+  refresh: Boolean
+  refreshOnly: Boolean
 }

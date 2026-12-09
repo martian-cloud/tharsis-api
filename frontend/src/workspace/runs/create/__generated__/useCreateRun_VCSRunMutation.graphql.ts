@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<283c306e8fbae7ced53812912f1a6f4c>>
+ * @generated SignedSource<<1ea359ec0fabbd77424ca91416f82bbc>>
  * @lightSyntaxTransform
  */
 
@@ -9,17 +9,36 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 export type ProblemType = "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN" | "NOT_FOUND" | "SERVICE_UNAVAILABLE" | "%future added value";
+export type VariableCategory = "environment" | "terraform" | "%future added value";
 export type CreateVCSRunInput = {
+  annotations?: ReadonlyArray<RunAnnotationInput> | null | undefined;
+  autoApply?: boolean | null | undefined;
   clientMutationId?: string | null | undefined;
   isDestroy?: boolean | null | undefined;
   referenceName?: string | null | undefined;
+  refresh?: boolean | null | undefined;
+  refreshOnly?: boolean | null | undefined;
+  speculative?: boolean | null | undefined;
+  targetAddresses?: ReadonlyArray<string> | null | undefined;
+  terraformVersion?: string | null | undefined;
+  variables?: ReadonlyArray<RunVariableInput> | null | undefined;
   workspaceId?: string | null | undefined;
   workspacePath?: string | null | undefined;
 };
-export type CreateRun_VCSRunMutation$variables = {
+export type RunAnnotationInput = {
+  key: string;
+  link?: string | null | undefined;
+  value: string;
+};
+export type RunVariableInput = {
+  category: VariableCategory;
+  key: string;
+  value: string;
+};
+export type useCreateRun_VCSRunMutation$variables = {
   input: CreateVCSRunInput;
 };
-export type CreateRun_VCSRunMutation$data = {
+export type useCreateRun_VCSRunMutation$data = {
   readonly createVCSRun: {
     readonly problems: ReadonlyArray<{
       readonly field: ReadonlyArray<string> | null | undefined;
@@ -28,9 +47,9 @@ export type CreateRun_VCSRunMutation$data = {
     }>;
   };
 };
-export type CreateRun_VCSRunMutation = {
-  response: CreateRun_VCSRunMutation$data;
-  variables: CreateRun_VCSRunMutation$variables;
+export type useCreateRun_VCSRunMutation = {
+  response: useCreateRun_VCSRunMutation$data;
+  variables: useCreateRun_VCSRunMutation$variables;
 };
 
 const node: ConcreteRequest = (function(){
@@ -97,7 +116,7 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Fragment",
     "metadata": null,
-    "name": "CreateRun_VCSRunMutation",
+    "name": "useCreateRun_VCSRunMutation",
     "selections": (v1/*:: as any*/),
     "type": "Mutation",
     "abstractKey": null
@@ -106,20 +125,20 @@ return {
   "operation": {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
-    "name": "CreateRun_VCSRunMutation",
+    "name": "useCreateRun_VCSRunMutation",
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "b9a8e99974f3a96472bfc54c5e6c32be",
+    "cacheID": "9a95b82b80d940a86a33925e83ccabc6",
     "id": null,
     "metadata": {},
-    "name": "CreateRun_VCSRunMutation",
+    "name": "useCreateRun_VCSRunMutation",
     "operationKind": "mutation",
-    "text": "mutation CreateRun_VCSRunMutation(\n  $input: CreateVCSRunInput!\n) {\n  createVCSRun(input: $input) {\n    problems {\n      message\n      field\n      type\n    }\n  }\n}\n"
+    "text": "mutation useCreateRun_VCSRunMutation(\n  $input: CreateVCSRunInput!\n) {\n  createVCSRun(input: $input) {\n    problems {\n      message\n      field\n      type\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "982a69b1eedd59983a5ce8f206406c71";
+(node as any).hash = "445e6127b844e57b0a6a639b842de708";
 
 export default node;

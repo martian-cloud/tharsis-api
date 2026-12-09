@@ -1396,9 +1396,24 @@ type CreateVCSProviderPayload {
 }
 
 input CreateVCSRunInput {
+  annotations: [RunAnnotationInput!]
+  """
+  When true, the run's apply phase starts automatically once the plan finishes
+  with changes, instead of waiting for a manual apply. Defaults to false.
+  """
+  autoApply: Boolean
   clientMutationId: String
   isDestroy: Boolean
   referenceName: String
+  refresh: Boolean
+  refreshOnly: Boolean
+  """
+  When true, the run is created as a speculative (plan-only) run.
+  """
+  speculative: Boolean
+  targetAddresses: [String!]
+  terraformVersion: String
+  variables: [RunVariableInput!]
   workspaceId: String
   workspacePath: String
 }
@@ -3616,7 +3631,6 @@ type RunVariable {
 
 input RunVariableInput {
   category: VariableCategory!
-  hcl: Boolean
   key: String!
   value: String!
 }
