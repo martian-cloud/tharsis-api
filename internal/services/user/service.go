@@ -329,8 +329,14 @@ func (s *service) GetUserByID(ctx context.Context, userID string) (*models.User,
 	// TODO: Consider setting trace/span attributes for the input.
 	defer span.End()
 
-	// Any authenticated user can view basic user information
-	if _, err := auth.AuthorizeCaller(ctx); err != nil {
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// Any user or service account can view basic user information. SCIM callers are denied, so
+	// they can only read the users their IDP manages through the SCIM service.
+	if err = caller.RequirePermission(ctx, models.ViewUserPermission); err != nil {
 		return nil, err
 	}
 

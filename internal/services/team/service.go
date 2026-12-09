@@ -114,7 +114,14 @@ func (s *service) GetTeamByID(ctx context.Context, id string) (*models.Team, err
 	ctx, span := tracer.Start(ctx, "svc.GetTeamByID")
 	defer span.End()
 
-	if _, err := auth.AuthorizeCaller(ctx); err != nil {
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// Any user or service account can view teams. SCIM callers are denied, so they can only read
+	// the teams their IDP manages through the SCIM service.
+	if err = caller.RequirePermission(ctx, models.ViewTeamPermission); err != nil {
 		return nil, err
 	}
 

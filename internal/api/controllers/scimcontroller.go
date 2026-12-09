@@ -195,7 +195,7 @@ func (c *scimController) GetUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := c.serviceCatalog.UserService.GetUserByID(r.Context(), userID)
+	user, err := c.serviceCatalog.SCIMService.GetSCIMUser(r.Context(), userID)
 	if err != nil {
 		c.respondWithSCIMError(r.Context(), w, err)
 		return
@@ -335,7 +335,7 @@ func (c *scimController) GetGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	team, err := c.serviceCatalog.TeamService.GetTeamByID(r.Context(), teamID)
+	team, err := c.serviceCatalog.SCIMService.GetSCIMGroup(r.Context(), teamID)
 	if err != nil {
 		c.respondWithSCIMError(r.Context(), w, err)
 		return
@@ -607,11 +607,6 @@ func parseFilter(filter string) (*Filter, error) {
 	attribute := strings.ToLower(strings.TrimSpace(parts[0]))
 	operator := strings.ToLower(strings.TrimSpace(parts[1]))
 	value := strings.ReplaceAll(parts[2], "\"", "")
-
-	// Only lowercase value for externalId attribute
-	if attribute == scimFilterAttributeExternalID {
-		value = strings.ToLower(value)
-	}
 
 	return &Filter{Name: attribute, Value: value, Op: operator}, nil
 }

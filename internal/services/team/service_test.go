@@ -49,6 +49,7 @@ func TestGetTeamByID(t *testing.T) {
 		expectTeam      *models.Team
 		name            string
 		withoutCaller   bool
+		authError       error
 		expectErrorCode errors.CodeType
 	}
 
@@ -66,6 +67,11 @@ func TestGetTeamByID(t *testing.T) {
 			expectErrorCode: errors.ENotFound,
 		},
 		{
+			name:            "subject does not have permission to view team",
+			authError:       errors.New("Unauthorized", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
 			name:            "without caller",
 			withoutCaller:   true,
 			expectErrorCode: errors.EUnauthorized,
@@ -81,6 +87,10 @@ func TestGetTeamByID(t *testing.T) {
 			mockTeams := db.NewMockTeams(t)
 
 			if !test.withoutCaller {
+				mockCaller.On("RequirePermission", mock.Anything, models.ViewTeamPermission).Return(test.authError)
+			}
+
+			if !test.withoutCaller && test.authError == nil {
 				mockTeams.On("GetTeamByID", mock.Anything, teamID).Return(test.expectTeam, nil)
 			}
 

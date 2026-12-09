@@ -130,6 +130,8 @@ func (s *ServiceAccountCaller) RequireAccessToInheritableResource(ctx context.Co
 // getPermissionHandler returns a permissionTypeHandler for a given permission.
 func (s *ServiceAccountCaller) getPermissionHandler(perm models.Permission) (permissionTypeHandler, bool) {
 	handlerMap := map[models.Permission]permissionTypeHandler{
+		models.ViewUserPermission:            noopPermissionHandler,
+		models.ViewTeamPermission:            noopPermissionHandler,
 		models.ClaimJobPermission:            s.requireRunnerAccess,
 		models.CreateRunnerSessionPermission: s.requireRunnerAccess,
 		models.UpdateRunnerSessionPermission: s.requireRunnerAccess,

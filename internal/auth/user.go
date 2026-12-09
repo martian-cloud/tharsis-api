@@ -177,6 +177,8 @@ func (u *UserCaller) requireAdmin(ctx context.Context, _ *models.Permission, _ *
 // getPermissionHandler returns a permissionTypeHandler for a given permission.
 func (u *UserCaller) getPermissionHandler(perm models.Permission) (permissionTypeHandler, bool) {
 	handlerMap := map[models.Permission]permissionTypeHandler{
+		models.ViewUserPermission:   noopPermissionHandler,
+		models.ViewTeamPermission:   noopPermissionHandler,
 		models.CreateTeamPermission: u.requireAdmin,
 		models.DeleteTeamPermission: u.requireAdmin,
 		models.CreateUserPermission: u.requireAdmin,

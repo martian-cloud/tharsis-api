@@ -38,6 +38,7 @@ func TestGetUserByID(t *testing.T) {
 		caller          auth.Caller
 		name            string
 		user            *models.User
+		authError       error
 		expectErrorCode errors.CodeType
 	}
 
@@ -53,6 +54,11 @@ func TestGetUserByID(t *testing.T) {
 			expectErrorCode: errors.ENotFound,
 		},
 		{
+			name:            "subject does not have permission to view user",
+			authError:       errors.New("Unauthorized", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
 			name:            "without caller",
 			expectErrorCode: errors.EUnauthorized,
 		},
@@ -63,6 +69,12 @@ func TestGetUserByID(t *testing.T) {
 			ctx := t.Context()
 
 			mockUsers := db.NewMockUsers(t)
+
+			if test.authError != nil {
+				mockCaller := auth.NewMockCaller(t)
+				mockCaller.On("RequirePermission", mock.Anything, models.ViewUserPermission).Return(test.authError)
+				ctx = auth.WithCaller(ctx, mockCaller)
+			}
 
 			if test.caller != nil {
 				ctx = auth.WithCaller(ctx, test.caller)

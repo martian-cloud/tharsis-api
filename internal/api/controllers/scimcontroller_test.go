@@ -20,8 +20,6 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/scim"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/team"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/user"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
@@ -195,9 +193,9 @@ func TestParseFilter(t *testing.T) {
 			expectFilter: &Filter{Name: "username", Op: "eq", Value: "john"},
 		},
 		{
-			name:         "externalId values are lowercased",
+			name:         "externalId values keep their case",
 			filter:       `externalId EQ "ABC-123"`,
-			expectFilter: &Filter{Name: "externalid", Op: "eq", Value: "abc-123"},
+			expectFilter: &Filter{Name: "externalid", Op: "eq", Value: "ABC-123"},
 		},
 		{
 			name:         "a logical operator inside the quoted value is part of the value",
@@ -207,7 +205,7 @@ func TestParseFilter(t *testing.T) {
 		{
 			name:         "an OR inside the quoted value is part of the value",
 			filter:       `externalId eq "this OR that"`,
-			expectFilter: &Filter{Name: "externalid", Op: "eq", Value: "this or that"},
+			expectFilter: &Filter{Name: "externalid", Op: "eq", Value: "this OR that"},
 		},
 		{
 			name:         "an escaped quote does not end the quoted value",
@@ -289,7 +287,7 @@ func TestSCIMController_ResourceIDIsUnescaped(t *testing.T) {
 				})
 			}
 			router := chi.NewRouter()
-			NewSCIMController(testLogger, response.NewWriter(testLogger), withCaller, &services.Catalog{UserService: svc, TeamService: svc, SCIMService: svc}).RegisterRoutes(router)
+			NewSCIMController(testLogger, response.NewWriter(testLogger), withCaller, &services.Catalog{SCIMService: svc}).RegisterRoutes(router)
 
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, test.path, nil))
@@ -300,24 +298,15 @@ func TestSCIMController_ResourceIDIsUnescaped(t *testing.T) {
 	}
 }
 
-// Aliases give the embedded service interfaces distinct field names.
-type (
-	scimStubSCIMService = scim.Service
-	scimStubUserService = user.Service
-	scimStubTeamService = team.Service
-)
-
-// scimUserLookupStub records the ID GetUserByID is called with. The scim, user and team services have no
-// mockery mocks, so it embeds the interfaces: a call to any other method panics.
+// scimUserLookupStub records the ID GetSCIMUser is called with. The scim service has no mockery mock,
+// so it embeds the interface: a call to any other method panics.
 type scimUserLookupStub struct {
-	scimStubSCIMService
-	scimStubUserService
-	scimStubTeamService
+	scim.Service
 
 	getUserID string
 }
 
-func (s *scimUserLookupStub) GetUserByID(_ context.Context, id string) (*models.User, error) {
+func (s *scimUserLookupStub) GetSCIMUser(_ context.Context, id string) (*models.User, error) {
 	s.getUserID = id
 	return &models.User{Metadata: models.ResourceMetadata{ID: "user-id"}}, nil
 }
@@ -393,11 +382,7 @@ func FuzzSCIMParseFilterRoundTrip(f *testing.F) {
 
 		assert.Equal(t, strings.ToLower(attribute), parsed.Name)
 		assert.Equal(t, strings.ToLower(operator), parsed.Op)
-		if parsed.Name == scimFilterAttributeExternalID {
-			assert.Equal(t, strings.ToLower(value), parsed.Value)
-		} else {
-			assert.Equal(t, value, parsed.Value)
-		}
+		assert.Equal(t, value, parsed.Value)
 	})
 }
 
