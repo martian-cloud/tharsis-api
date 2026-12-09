@@ -327,6 +327,66 @@ func TestCreateSCIMToken(t *testing.T) {
 	}
 }
 
+func TestGetSCIMUser(t *testing.T) {
+	issuer := "https://test-idp.example.com"
+
+	testCases := []struct {
+		name              string
+		existingUser      *models.User
+		expectedErrorCode errors.CodeType
+	}{
+		{
+			name: "positive: user is managed by the caller's IDP; expect user returned.",
+			existingUser: &models.User{
+				Metadata:         models.ResourceMetadata{ID: resourceUUID},
+				SCIMExternalID:   externalID,
+				SCIMIDPIssuerURL: issuer,
+			},
+		},
+		{
+			name: "negative: user is managed by another IDP; expect error ENotFound.",
+			existingUser: &models.User{
+				Metadata:         models.ResourceMetadata{ID: resourceUUID},
+				SCIMExternalID:   externalID,
+				SCIMIDPIssuerURL: "https://other-idp.example.com",
+			},
+			expectedErrorCode: errors.ENotFound,
+		},
+		{
+			name: "negative: user was not created via SCIM; expect error ENotFound.",
+			existingUser: &models.User{
+				Metadata: models.ResourceMetadata{ID: resourceUUID},
+			},
+			expectedErrorCode: errors.ENotFound,
+		},
+		{
+			name:              "negative: user does not exist; expect error ENotFound.",
+			expectedErrorCode: errors.ENotFound,
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			mockUsers := db.NewMockUsers(t)
+			mockUsers.On("GetUserByID", mock.Anything, resourceUUID).Return(test.existingUser, nil)
+
+			ctx := auth.WithCaller(context.Background(), auth.NewSCIMCaller(maintenance.NewMockMonitor(t), issuer))
+
+			logger, _ := logger.NewForTest()
+			service := NewService(logger, &db.Client{Users: mockUsers}, []config.IdpConfig{}, 0)
+
+			actual, err := service.GetSCIMUser(ctx, resourceUUID)
+			if test.expectedErrorCode != "" {
+				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
+				assert.Nil(t, actual)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, test.existingUser, actual)
+		})
+	}
+}
+
 func TestGetSCIMUsers(t *testing.T) {
 	issuerURL := "https://test-idp.example.com"
 	scimCaller := auth.NewSCIMCaller(nil, issuerURL)
@@ -993,6 +1053,66 @@ func TestDeleteSCIMUser(t *testing.T) {
 			}
 			assert.Nil(t, err)
 			assert.Equal(t, []audit.Action{audit.ActionUserDelete}, rec.Actions())
+		})
+	}
+}
+
+func TestGetSCIMGroup(t *testing.T) {
+	issuer := "https://test-idp.example.com"
+
+	testCases := []struct {
+		name              string
+		existingGroup     *models.Team
+		expectedErrorCode errors.CodeType
+	}{
+		{
+			name: "positive: team is managed by the caller's IDP; expect team returned.",
+			existingGroup: &models.Team{
+				Metadata:         models.ResourceMetadata{ID: resourceUUID},
+				SCIMExternalID:   externalID,
+				SCIMIDPIssuerURL: issuer,
+			},
+		},
+		{
+			name: "negative: team is managed by another IDP; expect error ENotFound.",
+			existingGroup: &models.Team{
+				Metadata:         models.ResourceMetadata{ID: resourceUUID},
+				SCIMExternalID:   externalID,
+				SCIMIDPIssuerURL: "https://other-idp.example.com",
+			},
+			expectedErrorCode: errors.ENotFound,
+		},
+		{
+			name: "negative: team was not created via SCIM; expect error ENotFound.",
+			existingGroup: &models.Team{
+				Metadata: models.ResourceMetadata{ID: resourceUUID},
+			},
+			expectedErrorCode: errors.ENotFound,
+		},
+		{
+			name:              "negative: team does not exist; expect error ENotFound.",
+			expectedErrorCode: errors.ENotFound,
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			mockTeams := db.NewMockTeams(t)
+			mockTeams.On("GetTeamByID", mock.Anything, resourceUUID).Return(test.existingGroup, nil)
+
+			ctx := auth.WithCaller(context.Background(), auth.NewSCIMCaller(maintenance.NewMockMonitor(t), issuer))
+
+			logger, _ := logger.NewForTest()
+			service := NewService(logger, &db.Client{Teams: mockTeams}, []config.IdpConfig{}, 0)
+
+			actual, err := service.GetSCIMGroup(ctx, resourceUUID)
+			if test.expectedErrorCode != "" {
+				assert.Equal(t, test.expectedErrorCode, errors.ErrorCode(err))
+				assert.Nil(t, actual)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, test.existingGroup, actual)
 		})
 	}
 }
@@ -1683,7 +1803,7 @@ func getFilter(attribute, value string) string {
 	return attribute + " Eq \"" + value + "\""
 }
 
-// TestSCIMListsRequireSCIMCaller checks that only the IDP's SCIM client can list SCIM users and
+// TestSCIMListsRequireSCIMCaller checks that only the IDP's SCIM client can list or get SCIM users and
 // groups: the results include every provisioned user and team and their SCIM external IDs, while the
 // SCIM routes only require an authenticated caller. The empty DB client fails the test on any query,
 // so a refused caller is refused before anything is read.
@@ -1708,6 +1828,12 @@ func TestSCIMListsRequireSCIMCaller(t *testing.T) {
 				_, err := service.GetSCIMGroups(ctx, input)
 				assert.Equal(t, errors.EForbidden, errors.ErrorCode(err))
 			}
+
+			_, err := service.GetSCIMUser(ctx, resourceUUID)
+			assert.Equal(t, errors.EForbidden, errors.ErrorCode(err))
+
+			_, err = service.GetSCIMGroup(ctx, resourceUUID)
+			assert.Equal(t, errors.EForbidden, errors.ErrorCode(err))
 		})
 	}
 }

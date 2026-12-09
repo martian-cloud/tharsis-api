@@ -111,10 +111,12 @@ type CreateSCIMTokenOutput struct {
 type Service interface {
 	GetSCIMToken(ctx context.Context) (*models.SCIMToken, error)
 	CreateSCIMToken(ctx context.Context, input *CreateSCIMTokenInput) (*CreateSCIMTokenOutput, error)
+	GetSCIMUser(ctx context.Context, id string) (*models.User, error)
 	GetSCIMUsers(ctx context.Context, input *GetSCIMUsersInput) ([]models.User, error)
 	CreateSCIMUser(ctx context.Context, input *CreateSCIMUserInput) (*models.User, error)
 	UpdateSCIMUser(ctx context.Context, input *UpdateResourceInput) (*models.User, error)
 	DeleteSCIMUser(ctx context.Context, input *DeleteSCIMResourceInput) error
+	GetSCIMGroup(ctx context.Context, id string) (*models.Team, error)
 	GetSCIMGroups(ctx context.Context, input *GetSCIMGroupsInput) ([]models.Team, error)
 	CreateSCIMGroup(ctx context.Context, input *CreateSCIMGroupInput) (*models.Team, error)
 	UpdateSCIMGroup(ctx context.Context, input *UpdateResourceInput) (*models.Team, error)
@@ -280,6 +282,30 @@ func (s *service) CreateSCIMToken(ctx context.Context, input *CreateSCIMTokenInp
 	}
 
 	return &CreateSCIMTokenOutput{PlaintextToken: key, SCIMToken: createdToken}, nil
+}
+
+func (s *service) GetSCIMUser(ctx context.Context, id string) (*models.User, error) {
+	ctx, span := tracer.Start(ctx, "svc.GetSCIMUser")
+	defer span.End()
+
+	scimCaller, err := requireSCIMCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	user, err := s.dbClient.Users.GetUserByID(ctx, id)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get user by ID", errors.WithSpan(span))
+	}
+
+	// Only return users the caller's IDP manages, never manually managed users or another IDP's.
+	if user == nil || !scimCaller.Manages(user.SCIMIDPIssuerURL) {
+		return nil, errors.New(
+			"SCIM user with ID %s does not exist", id,
+			errors.WithErrorCode(errors.ENotFound))
+	}
+
+	return user, nil
 }
 
 func (s *service) GetSCIMUsers(ctx context.Context, input *GetSCIMUsersInput) ([]models.User, error) {
@@ -601,6 +627,30 @@ func (s *service) DeleteSCIMUser(ctx context.Context, input *DeleteSCIMResourceI
 	}
 
 	return nil
+}
+
+func (s *service) GetSCIMGroup(ctx context.Context, id string) (*models.Team, error) {
+	ctx, span := tracer.Start(ctx, "svc.GetSCIMGroup")
+	defer span.End()
+
+	scimCaller, err := requireSCIMCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	team, err := s.dbClient.Teams.GetTeamByID(ctx, id)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get team by ID", errors.WithSpan(span))
+	}
+
+	// Only return teams the caller's IDP manages, never manually managed teams or another IDP's.
+	if team == nil || !scimCaller.Manages(team.SCIMIDPIssuerURL) {
+		return nil, errors.New(
+			"SCIM group with ID %s does not exist", id,
+			errors.WithErrorCode(errors.ENotFound))
+	}
+
+	return team, nil
 }
 
 func (s *service) GetSCIMGroups(ctx context.Context, input *GetSCIMGroupsInput) ([]models.Team, error) {

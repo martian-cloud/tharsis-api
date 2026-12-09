@@ -64,9 +64,11 @@ func TestSCIMCaller_RequirePermissions(t *testing.T) {
 			// generic permissions must never be granted.
 			name: "generic team and user permissions; access denied",
 			perms: []models.Permission{
+				models.ViewTeamPermission,
 				models.CreateTeamPermission,
 				models.UpdateTeamPermission,
 				models.DeleteTeamPermission,
+				models.ViewUserPermission,
 				models.CreateUserPermission,
 				models.UpdateUserPermission,
 				models.DeleteUserPermission,

@@ -151,6 +151,19 @@ func TestUserCaller_RequirePermissions(t *testing.T) {
 			withAuthorizer:  true,
 		},
 		{
+			name: "any user can view users",
+			perm: models.ViewUserPermission,
+		},
+		{
+			name: "any user can view teams",
+			perm: models.ViewTeamPermission,
+		},
+		{
+			name:              "any user can view users in maintenance mode",
+			perm:              models.ViewUserPermission,
+			inMaintenanceMode: true,
+		},
+		{
 			name:              "cannot have write permission when system is in maintenance mode",
 			perm:              models.CreateWorkspacePermission,
 			expectErrorCode:   errors.EServiceUnavailable,
