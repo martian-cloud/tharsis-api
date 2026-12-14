@@ -215,19 +215,20 @@ func (x *GetWorkspacesRequest) GetLabelFilters() map[string]string {
 
 // CreateWorkspaceRequest is the input for creating a new Workspace.
 type CreateWorkspaceRequest struct {
-	state                 protoimpl.MessageState               `protogen:"open.v1"`
-	Name                  string                               `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Description           string                               `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	GroupId               string                               `protobuf:"bytes,3,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
-	TerraformVersion      string                               `protobuf:"bytes,4,opt,name=terraform_version,json=terraformVersion,proto3" json:"terraform_version,omitempty"`
-	MaxJobDuration        *int32                               `protobuf:"varint,5,opt,name=max_job_duration,json=maxJobDuration,proto3,oneof" json:"max_job_duration,omitempty"`
-	PreventDestroyPlan    bool                                 `protobuf:"varint,6,opt,name=prevent_destroy_plan,json=preventDestroyPlan,proto3" json:"prevent_destroy_plan,omitempty"`
-	RunnerTags            *NamespaceRunnerTagsInput            `protobuf:"bytes,7,opt,name=runner_tags,json=runnerTags,proto3,oneof" json:"runner_tags,omitempty"`
-	DriftDetectionEnabled *NamespaceDriftDetectionEnabledInput `protobuf:"bytes,8,opt,name=drift_detection_enabled,json=driftDetectionEnabled,proto3,oneof" json:"drift_detection_enabled,omitempty"`
-	Labels                map[string]string                    `protobuf:"bytes,9,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	ProviderMirrorEnabled *NamespaceProviderMirrorEnabledInput `protobuf:"bytes,10,opt,name=provider_mirror_enabled,json=providerMirrorEnabled,proto3,oneof" json:"provider_mirror_enabled,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	state                     protoimpl.MessageState                   `protogen:"open.v1"`
+	Name                      string                                   `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description               string                                   `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	GroupId                   string                                   `protobuf:"bytes,3,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	TerraformVersion          string                                   `protobuf:"bytes,4,opt,name=terraform_version,json=terraformVersion,proto3" json:"terraform_version,omitempty"`
+	MaxJobDuration            *int32                                   `protobuf:"varint,5,opt,name=max_job_duration,json=maxJobDuration,proto3,oneof" json:"max_job_duration,omitempty"`
+	PreventDestroyPlan        bool                                     `protobuf:"varint,6,opt,name=prevent_destroy_plan,json=preventDestroyPlan,proto3" json:"prevent_destroy_plan,omitempty"`
+	RunnerTags                *NamespaceRunnerTagsInput                `protobuf:"bytes,7,opt,name=runner_tags,json=runnerTags,proto3,oneof" json:"runner_tags,omitempty"`
+	DriftDetectionEnabled     *NamespaceDriftDetectionEnabledInput     `protobuf:"bytes,8,opt,name=drift_detection_enabled,json=driftDetectionEnabled,proto3,oneof" json:"drift_detection_enabled,omitempty"`
+	Labels                    map[string]string                        `protobuf:"bytes,9,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	ProviderMirrorEnabled     *NamespaceProviderMirrorEnabledInput     `protobuf:"bytes,10,opt,name=provider_mirror_enabled,json=providerMirrorEnabled,proto3,oneof" json:"provider_mirror_enabled,omitempty"`
+	DependencyLockFileIgnored *NamespaceDependencyLockFileIgnoredInput `protobuf:"bytes,11,opt,name=dependency_lock_file_ignored,json=dependencyLockFileIgnored,proto3,oneof" json:"dependency_lock_file_ignored,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *CreateWorkspaceRequest) Reset() {
@@ -330,21 +331,29 @@ func (x *CreateWorkspaceRequest) GetProviderMirrorEnabled() *NamespaceProviderMi
 	return nil
 }
 
+func (x *CreateWorkspaceRequest) GetDependencyLockFileIgnored() *NamespaceDependencyLockFileIgnoredInput {
+	if x != nil {
+		return x.DependencyLockFileIgnored
+	}
+	return nil
+}
+
 // UpdateWorkspaceRequest is the input for updating a Workspace.
 type UpdateWorkspaceRequest struct {
-	state                 protoimpl.MessageState               `protogen:"open.v1"`
-	Id                    string                               `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Description           *string                              `protobuf:"bytes,2,opt,name=description,proto3,oneof" json:"description,omitempty"`
-	Version               *int64                               `protobuf:"varint,3,opt,name=version,proto3,oneof" json:"version,omitempty"`
-	TerraformVersion      *string                              `protobuf:"bytes,4,opt,name=terraform_version,json=terraformVersion,proto3,oneof" json:"terraform_version,omitempty"`
-	MaxJobDuration        *int32                               `protobuf:"varint,5,opt,name=max_job_duration,json=maxJobDuration,proto3,oneof" json:"max_job_duration,omitempty"`
-	PreventDestroyPlan    *bool                                `protobuf:"varint,6,opt,name=prevent_destroy_plan,json=preventDestroyPlan,proto3,oneof" json:"prevent_destroy_plan,omitempty"`
-	RunnerTags            *NamespaceRunnerTagsInput            `protobuf:"bytes,7,opt,name=runner_tags,json=runnerTags,proto3,oneof" json:"runner_tags,omitempty"`
-	DriftDetectionEnabled *NamespaceDriftDetectionEnabledInput `protobuf:"bytes,8,opt,name=drift_detection_enabled,json=driftDetectionEnabled,proto3,oneof" json:"drift_detection_enabled,omitempty"`
-	Labels                map[string]string                    `protobuf:"bytes,9,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	ProviderMirrorEnabled *NamespaceProviderMirrorEnabledInput `protobuf:"bytes,10,opt,name=provider_mirror_enabled,json=providerMirrorEnabled,proto3,oneof" json:"provider_mirror_enabled,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	state                     protoimpl.MessageState                   `protogen:"open.v1"`
+	Id                        string                                   `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Description               *string                                  `protobuf:"bytes,2,opt,name=description,proto3,oneof" json:"description,omitempty"`
+	Version                   *int64                                   `protobuf:"varint,3,opt,name=version,proto3,oneof" json:"version,omitempty"`
+	TerraformVersion          *string                                  `protobuf:"bytes,4,opt,name=terraform_version,json=terraformVersion,proto3,oneof" json:"terraform_version,omitempty"`
+	MaxJobDuration            *int32                                   `protobuf:"varint,5,opt,name=max_job_duration,json=maxJobDuration,proto3,oneof" json:"max_job_duration,omitempty"`
+	PreventDestroyPlan        *bool                                    `protobuf:"varint,6,opt,name=prevent_destroy_plan,json=preventDestroyPlan,proto3,oneof" json:"prevent_destroy_plan,omitempty"`
+	RunnerTags                *NamespaceRunnerTagsInput                `protobuf:"bytes,7,opt,name=runner_tags,json=runnerTags,proto3,oneof" json:"runner_tags,omitempty"`
+	DriftDetectionEnabled     *NamespaceDriftDetectionEnabledInput     `protobuf:"bytes,8,opt,name=drift_detection_enabled,json=driftDetectionEnabled,proto3,oneof" json:"drift_detection_enabled,omitempty"`
+	Labels                    map[string]string                        `protobuf:"bytes,9,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	ProviderMirrorEnabled     *NamespaceProviderMirrorEnabledInput     `protobuf:"bytes,10,opt,name=provider_mirror_enabled,json=providerMirrorEnabled,proto3,oneof" json:"provider_mirror_enabled,omitempty"`
+	DependencyLockFileIgnored *NamespaceDependencyLockFileIgnoredInput `protobuf:"bytes,11,opt,name=dependency_lock_file_ignored,json=dependencyLockFileIgnored,proto3,oneof" json:"dependency_lock_file_ignored,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *UpdateWorkspaceRequest) Reset() {
@@ -443,6 +452,13 @@ func (x *UpdateWorkspaceRequest) GetLabels() map[string]string {
 func (x *UpdateWorkspaceRequest) GetProviderMirrorEnabled() *NamespaceProviderMirrorEnabledInput {
 	if x != nil {
 		return x.ProviderMirrorEnabled
+	}
+	return nil
+}
+
+func (x *UpdateWorkspaceRequest) GetDependencyLockFileIgnored() *NamespaceDependencyLockFileIgnoredInput {
+	if x != nil {
+		return x.DependencyLockFileIgnored
 	}
 	return nil
 }
@@ -1149,7 +1165,7 @@ const file_workspace_proto_rawDesc = "" +
 	"\a_searchB\v\n" +
 	"\t_group_idB\x1f\n" +
 	"\x1d_assigned_managed_identity_idB\x11\n" +
-	"\x0f_workspace_path\"\xe1\x06\n" +
+	"\x0f_workspace_path\"\x96\b\n" +
 	"\x16CreateWorkspaceRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x19\n" +
@@ -1162,14 +1178,16 @@ const file_workspace_proto_rawDesc = "" +
 	"\x17drift_detection_enabled\x18\b \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInputH\x02R\x15driftDetectionEnabled\x88\x01\x01\x12^\n" +
 	"\x06labels\x18\t \x03(\v2F.martiancloud.tharsis.api.workspace.CreateWorkspaceRequest.LabelsEntryR\x06labels\x12\x84\x01\n" +
 	"\x17provider_mirror_enabled\x18\n" +
-	" \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInputH\x03R\x15providerMirrorEnabled\x88\x01\x01\x1a9\n" +
+	" \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInputH\x03R\x15providerMirrorEnabled\x88\x01\x01\x12\x91\x01\n" +
+	"\x1cdependency_lock_file_ignored\x18\v \x01(\v2K.martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInputH\x04R\x19dependencyLockFileIgnored\x88\x01\x01\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x13\n" +
 	"\x11_max_job_durationB\x0e\n" +
 	"\f_runner_tagsB\x1a\n" +
 	"\x18_drift_detection_enabledB\x1a\n" +
-	"\x18_provider_mirror_enabled\"\xbb\a\n" +
+	"\x18_provider_mirror_enabledB\x1f\n" +
+	"\x1d_dependency_lock_file_ignored\"\xf0\b\n" +
 	"\x16UpdateWorkspaceRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
 	"\vdescription\x18\x02 \x01(\tH\x00R\vdescription\x88\x01\x01\x12\x1d\n" +
@@ -1182,7 +1200,8 @@ const file_workspace_proto_rawDesc = "" +
 	"\x17drift_detection_enabled\x18\b \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInputH\x06R\x15driftDetectionEnabled\x88\x01\x01\x12^\n" +
 	"\x06labels\x18\t \x03(\v2F.martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.LabelsEntryR\x06labels\x12\x84\x01\n" +
 	"\x17provider_mirror_enabled\x18\n" +
-	" \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInputH\aR\x15providerMirrorEnabled\x88\x01\x01\x1a9\n" +
+	" \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInputH\aR\x15providerMirrorEnabled\x88\x01\x01\x12\x91\x01\n" +
+	"\x1cdependency_lock_file_ignored\x18\v \x01(\v2K.martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInputH\bR\x19dependencyLockFileIgnored\x88\x01\x01\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x0e\n" +
@@ -1194,7 +1213,8 @@ const file_workspace_proto_rawDesc = "" +
 	"\x15_prevent_destroy_planB\x0e\n" +
 	"\f_runner_tagsB\x1a\n" +
 	"\x18_drift_detection_enabledB\x1a\n" +
-	"\x18_provider_mirror_enabled\"x\n" +
+	"\x18_provider_mirror_enabledB\x1f\n" +
+	"\x1d_dependency_lock_file_ignored\"x\n" +
 	"\x16DeleteWorkspaceRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\aversion\x18\x02 \x01(\x03H\x00R\aversion\x88\x01\x01\x12\x19\n" +
@@ -1311,10 +1331,11 @@ var file_workspace_proto_goTypes = []any{
 	(*NamespaceRunnerTagsInput)(nil),                    // 21: martiancloud.tharsis.api.namespace.NamespaceRunnerTagsInput
 	(*NamespaceDriftDetectionEnabledInput)(nil),         // 22: martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
 	(*NamespaceProviderMirrorEnabledInput)(nil),         // 23: martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
-	(*ResourceMetadata)(nil),                            // 24: martiancloud.tharsis.api.metadata.ResourceMetadata
-	(*Actor)(nil),                                       // 25: martiancloud.tharsis.api.actor.Actor
-	(*PageInfo)(nil),                                    // 26: martiancloud.tharsis.api.pagination.PageInfo
-	(*emptypb.Empty)(nil),                               // 27: google.protobuf.Empty
+	(*NamespaceDependencyLockFileIgnoredInput)(nil),     // 24: martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInput
+	(*ResourceMetadata)(nil),                            // 25: martiancloud.tharsis.api.metadata.ResourceMetadata
+	(*Actor)(nil),                                       // 26: martiancloud.tharsis.api.actor.Actor
+	(*PageInfo)(nil),                                    // 27: martiancloud.tharsis.api.pagination.PageInfo
+	(*emptypb.Empty)(nil),                               // 28: google.protobuf.Empty
 }
 var file_workspace_proto_depIdxs = []int32{
 	20, // 0: martiancloud.tharsis.api.workspace.GetWorkspacesRequest.pagination_options:type_name -> martiancloud.tharsis.api.pagination.PaginationOptions
@@ -1324,45 +1345,47 @@ var file_workspace_proto_depIdxs = []int32{
 	22, // 4: martiancloud.tharsis.api.workspace.CreateWorkspaceRequest.drift_detection_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
 	17, // 5: martiancloud.tharsis.api.workspace.CreateWorkspaceRequest.labels:type_name -> martiancloud.tharsis.api.workspace.CreateWorkspaceRequest.LabelsEntry
 	23, // 6: martiancloud.tharsis.api.workspace.CreateWorkspaceRequest.provider_mirror_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
-	21, // 7: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.runner_tags:type_name -> martiancloud.tharsis.api.namespace.NamespaceRunnerTagsInput
-	22, // 8: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.drift_detection_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
-	18, // 9: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.labels:type_name -> martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.LabelsEntry
-	23, // 10: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.provider_mirror_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
-	24, // 11: martiancloud.tharsis.api.workspace.WorkspaceRoleBinding.metadata:type_name -> martiancloud.tharsis.api.metadata.ResourceMetadata
-	25, // 12: martiancloud.tharsis.api.workspace.WorkspaceRoleBinding.created_by_actor:type_name -> martiancloud.tharsis.api.actor.Actor
-	24, // 13: martiancloud.tharsis.api.workspace.Workspace.metadata:type_name -> martiancloud.tharsis.api.metadata.ResourceMetadata
-	19, // 14: martiancloud.tharsis.api.workspace.Workspace.labels:type_name -> martiancloud.tharsis.api.workspace.Workspace.LabelsEntry
-	25, // 15: martiancloud.tharsis.api.workspace.Workspace.created_by_actor:type_name -> martiancloud.tharsis.api.actor.Actor
-	13, // 16: martiancloud.tharsis.api.workspace.GetWorkspacesResponse.workspaces:type_name -> martiancloud.tharsis.api.workspace.Workspace
-	26, // 17: martiancloud.tharsis.api.workspace.GetWorkspacesResponse.page_info:type_name -> martiancloud.tharsis.api.pagination.PageInfo
-	13, // 18: martiancloud.tharsis.api.workspace.WorkspaceEvent.workspace:type_name -> martiancloud.tharsis.api.workspace.Workspace
-	1,  // 19: martiancloud.tharsis.api.workspace.Workspaces.GetWorkspaceByID:input_type -> martiancloud.tharsis.api.workspace.GetWorkspaceByIDRequest
-	2,  // 20: martiancloud.tharsis.api.workspace.Workspaces.GetWorkspaces:input_type -> martiancloud.tharsis.api.workspace.GetWorkspacesRequest
-	3,  // 21: martiancloud.tharsis.api.workspace.Workspaces.CreateWorkspace:input_type -> martiancloud.tharsis.api.workspace.CreateWorkspaceRequest
-	4,  // 22: martiancloud.tharsis.api.workspace.Workspaces.UpdateWorkspace:input_type -> martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest
-	5,  // 23: martiancloud.tharsis.api.workspace.Workspaces.DeleteWorkspace:input_type -> martiancloud.tharsis.api.workspace.DeleteWorkspaceRequest
-	6,  // 24: martiancloud.tharsis.api.workspace.Workspaces.LockWorkspace:input_type -> martiancloud.tharsis.api.workspace.LockWorkspaceRequest
-	7,  // 25: martiancloud.tharsis.api.workspace.Workspaces.UnlockWorkspace:input_type -> martiancloud.tharsis.api.workspace.UnlockWorkspaceRequest
-	8,  // 26: martiancloud.tharsis.api.workspace.Workspaces.MigrateWorkspace:input_type -> martiancloud.tharsis.api.workspace.MigrateWorkspaceRequest
-	9,  // 27: martiancloud.tharsis.api.workspace.Workspaces.GetWorkspaceRoleBindingByWorkspaceID:input_type -> martiancloud.tharsis.api.workspace.GetWorkspaceRoleBindingByWorkspaceIDRequest
-	10, // 28: martiancloud.tharsis.api.workspace.Workspaces.SetWorkspaceRoleBinding:input_type -> martiancloud.tharsis.api.workspace.SetWorkspaceRoleBindingRequest
-	12, // 29: martiancloud.tharsis.api.workspace.Workspaces.SubscribeToWorkspaceEvents:input_type -> martiancloud.tharsis.api.workspace.SubscribeToWorkspaceEventsRequest
-	13, // 30: martiancloud.tharsis.api.workspace.Workspaces.GetWorkspaceByID:output_type -> martiancloud.tharsis.api.workspace.Workspace
-	14, // 31: martiancloud.tharsis.api.workspace.Workspaces.GetWorkspaces:output_type -> martiancloud.tharsis.api.workspace.GetWorkspacesResponse
-	13, // 32: martiancloud.tharsis.api.workspace.Workspaces.CreateWorkspace:output_type -> martiancloud.tharsis.api.workspace.Workspace
-	13, // 33: martiancloud.tharsis.api.workspace.Workspaces.UpdateWorkspace:output_type -> martiancloud.tharsis.api.workspace.Workspace
-	27, // 34: martiancloud.tharsis.api.workspace.Workspaces.DeleteWorkspace:output_type -> google.protobuf.Empty
-	13, // 35: martiancloud.tharsis.api.workspace.Workspaces.LockWorkspace:output_type -> martiancloud.tharsis.api.workspace.Workspace
-	13, // 36: martiancloud.tharsis.api.workspace.Workspaces.UnlockWorkspace:output_type -> martiancloud.tharsis.api.workspace.Workspace
-	13, // 37: martiancloud.tharsis.api.workspace.Workspaces.MigrateWorkspace:output_type -> martiancloud.tharsis.api.workspace.Workspace
-	11, // 38: martiancloud.tharsis.api.workspace.Workspaces.GetWorkspaceRoleBindingByWorkspaceID:output_type -> martiancloud.tharsis.api.workspace.WorkspaceRoleBinding
-	11, // 39: martiancloud.tharsis.api.workspace.Workspaces.SetWorkspaceRoleBinding:output_type -> martiancloud.tharsis.api.workspace.WorkspaceRoleBinding
-	15, // 40: martiancloud.tharsis.api.workspace.Workspaces.SubscribeToWorkspaceEvents:output_type -> martiancloud.tharsis.api.workspace.WorkspaceEvent
-	30, // [30:41] is the sub-list for method output_type
-	19, // [19:30] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	24, // 7: martiancloud.tharsis.api.workspace.CreateWorkspaceRequest.dependency_lock_file_ignored:type_name -> martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInput
+	21, // 8: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.runner_tags:type_name -> martiancloud.tharsis.api.namespace.NamespaceRunnerTagsInput
+	22, // 9: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.drift_detection_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
+	18, // 10: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.labels:type_name -> martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.LabelsEntry
+	23, // 11: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.provider_mirror_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
+	24, // 12: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.dependency_lock_file_ignored:type_name -> martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInput
+	25, // 13: martiancloud.tharsis.api.workspace.WorkspaceRoleBinding.metadata:type_name -> martiancloud.tharsis.api.metadata.ResourceMetadata
+	26, // 14: martiancloud.tharsis.api.workspace.WorkspaceRoleBinding.created_by_actor:type_name -> martiancloud.tharsis.api.actor.Actor
+	25, // 15: martiancloud.tharsis.api.workspace.Workspace.metadata:type_name -> martiancloud.tharsis.api.metadata.ResourceMetadata
+	19, // 16: martiancloud.tharsis.api.workspace.Workspace.labels:type_name -> martiancloud.tharsis.api.workspace.Workspace.LabelsEntry
+	26, // 17: martiancloud.tharsis.api.workspace.Workspace.created_by_actor:type_name -> martiancloud.tharsis.api.actor.Actor
+	13, // 18: martiancloud.tharsis.api.workspace.GetWorkspacesResponse.workspaces:type_name -> martiancloud.tharsis.api.workspace.Workspace
+	27, // 19: martiancloud.tharsis.api.workspace.GetWorkspacesResponse.page_info:type_name -> martiancloud.tharsis.api.pagination.PageInfo
+	13, // 20: martiancloud.tharsis.api.workspace.WorkspaceEvent.workspace:type_name -> martiancloud.tharsis.api.workspace.Workspace
+	1,  // 21: martiancloud.tharsis.api.workspace.Workspaces.GetWorkspaceByID:input_type -> martiancloud.tharsis.api.workspace.GetWorkspaceByIDRequest
+	2,  // 22: martiancloud.tharsis.api.workspace.Workspaces.GetWorkspaces:input_type -> martiancloud.tharsis.api.workspace.GetWorkspacesRequest
+	3,  // 23: martiancloud.tharsis.api.workspace.Workspaces.CreateWorkspace:input_type -> martiancloud.tharsis.api.workspace.CreateWorkspaceRequest
+	4,  // 24: martiancloud.tharsis.api.workspace.Workspaces.UpdateWorkspace:input_type -> martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest
+	5,  // 25: martiancloud.tharsis.api.workspace.Workspaces.DeleteWorkspace:input_type -> martiancloud.tharsis.api.workspace.DeleteWorkspaceRequest
+	6,  // 26: martiancloud.tharsis.api.workspace.Workspaces.LockWorkspace:input_type -> martiancloud.tharsis.api.workspace.LockWorkspaceRequest
+	7,  // 27: martiancloud.tharsis.api.workspace.Workspaces.UnlockWorkspace:input_type -> martiancloud.tharsis.api.workspace.UnlockWorkspaceRequest
+	8,  // 28: martiancloud.tharsis.api.workspace.Workspaces.MigrateWorkspace:input_type -> martiancloud.tharsis.api.workspace.MigrateWorkspaceRequest
+	9,  // 29: martiancloud.tharsis.api.workspace.Workspaces.GetWorkspaceRoleBindingByWorkspaceID:input_type -> martiancloud.tharsis.api.workspace.GetWorkspaceRoleBindingByWorkspaceIDRequest
+	10, // 30: martiancloud.tharsis.api.workspace.Workspaces.SetWorkspaceRoleBinding:input_type -> martiancloud.tharsis.api.workspace.SetWorkspaceRoleBindingRequest
+	12, // 31: martiancloud.tharsis.api.workspace.Workspaces.SubscribeToWorkspaceEvents:input_type -> martiancloud.tharsis.api.workspace.SubscribeToWorkspaceEventsRequest
+	13, // 32: martiancloud.tharsis.api.workspace.Workspaces.GetWorkspaceByID:output_type -> martiancloud.tharsis.api.workspace.Workspace
+	14, // 33: martiancloud.tharsis.api.workspace.Workspaces.GetWorkspaces:output_type -> martiancloud.tharsis.api.workspace.GetWorkspacesResponse
+	13, // 34: martiancloud.tharsis.api.workspace.Workspaces.CreateWorkspace:output_type -> martiancloud.tharsis.api.workspace.Workspace
+	13, // 35: martiancloud.tharsis.api.workspace.Workspaces.UpdateWorkspace:output_type -> martiancloud.tharsis.api.workspace.Workspace
+	28, // 36: martiancloud.tharsis.api.workspace.Workspaces.DeleteWorkspace:output_type -> google.protobuf.Empty
+	13, // 37: martiancloud.tharsis.api.workspace.Workspaces.LockWorkspace:output_type -> martiancloud.tharsis.api.workspace.Workspace
+	13, // 38: martiancloud.tharsis.api.workspace.Workspaces.UnlockWorkspace:output_type -> martiancloud.tharsis.api.workspace.Workspace
+	13, // 39: martiancloud.tharsis.api.workspace.Workspaces.MigrateWorkspace:output_type -> martiancloud.tharsis.api.workspace.Workspace
+	11, // 40: martiancloud.tharsis.api.workspace.Workspaces.GetWorkspaceRoleBindingByWorkspaceID:output_type -> martiancloud.tharsis.api.workspace.WorkspaceRoleBinding
+	11, // 41: martiancloud.tharsis.api.workspace.Workspaces.SetWorkspaceRoleBinding:output_type -> martiancloud.tharsis.api.workspace.WorkspaceRoleBinding
+	15, // 42: martiancloud.tharsis.api.workspace.Workspaces.SubscribeToWorkspaceEvents:output_type -> martiancloud.tharsis.api.workspace.WorkspaceEvent
+	32, // [32:43] is the sub-list for method output_type
+	21, // [21:32] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_workspace_proto_init() }

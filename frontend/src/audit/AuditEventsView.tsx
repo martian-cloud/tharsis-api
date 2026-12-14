@@ -61,7 +61,7 @@ interface AuditEventResultsProps {
     children: ReactNode
 }
 
-// AuditEventResults shows a page's results while useAuditEventsRefetch keeps them in step with the filters: dimmed
+// AuditEventResults shows a page's results while useSearchRefetch keeps them in step with the filters: dimmed
 // while newer ones load, under the error when the API rejected the newer ones. Empty results that are being
 // replaced show a spinner, since the empty message describes the new filters, not the ones the results are for.
 export function AuditEventResults({ isRefreshing, error, empty, onClearFilters, children }: AuditEventResultsProps) {

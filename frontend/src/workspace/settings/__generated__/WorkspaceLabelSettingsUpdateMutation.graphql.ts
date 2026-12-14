@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<032858d13d29e056cccff9a54159e8c1>>
+ * @generated SignedSource<<c51a235b310be1d3e2008bdb4c680f85>>
  * @lightSyntaxTransform
  */
 
@@ -12,6 +12,7 @@ export type NamespaceOutputVisibilityLevel = "direct_group_and_subgroups" | "dir
 export type ProblemType = "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN" | "NOT_FOUND" | "SERVICE_UNAVAILABLE" | "%future added value";
 export type UpdateWorkspaceInput = {
   clientMutationId?: string | null | undefined;
+  dependencyLockFileIgnored?: NamespaceDependencyLockFileIgnoredInput | null | undefined;
   description?: string | null | undefined;
   driftDetectionEnabled?: NamespaceDriftDetectionEnabledInput | null | undefined;
   id?: string | null | undefined;
@@ -24,6 +25,10 @@ export type UpdateWorkspaceInput = {
   runnerTags?: NamespaceRunnerTagsInput | null | undefined;
   terraformVersion?: string | null | undefined;
   workspacePath?: string | null | undefined;
+};
+export type NamespaceDependencyLockFileIgnoredInput = {
+  ignored?: boolean | null | undefined;
+  inherit: boolean;
 };
 export type NamespaceDriftDetectionEnabledInput = {
   enabled?: boolean | null | undefined;

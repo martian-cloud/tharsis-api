@@ -297,6 +297,12 @@ func BuildRouter(
 			serviceCatalog,
 			cfg.PlanMaxUploadSize,
 		))
+		AddRoutes(r, controllers.NewWorkspaceController(
+			logger,
+			respWriter,
+			requireAuthenticatedCallerMiddleware,
+			serviceCatalog,
+		))
 		AddRoutes(r, controllers.NewJobController(
 			logger,
 			respWriter,

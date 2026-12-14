@@ -198,15 +198,16 @@ func (x *GetGroupsRequest) GetParentId() string {
 
 // CreateGroupRequest is the input for creating a new Group.
 type CreateGroupRequest struct {
-	state                 protoimpl.MessageState               `protogen:"open.v1"`
-	Name                  string                               `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Description           string                               `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	ParentId              *string                              `protobuf:"bytes,3,opt,name=parent_id,json=parentId,proto3,oneof" json:"parent_id,omitempty"`
-	RunnerTags            []string                             `protobuf:"bytes,4,rep,name=runner_tags,json=runnerTags,proto3" json:"runner_tags,omitempty"`
-	DriftDetectionEnabled *NamespaceDriftDetectionEnabledInput `protobuf:"bytes,5,opt,name=drift_detection_enabled,json=driftDetectionEnabled,proto3,oneof" json:"drift_detection_enabled,omitempty"`
-	ProviderMirrorEnabled *NamespaceProviderMirrorEnabledInput `protobuf:"bytes,6,opt,name=provider_mirror_enabled,json=providerMirrorEnabled,proto3,oneof" json:"provider_mirror_enabled,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	state                     protoimpl.MessageState                   `protogen:"open.v1"`
+	Name                      string                                   `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description               string                                   `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	ParentId                  *string                                  `protobuf:"bytes,3,opt,name=parent_id,json=parentId,proto3,oneof" json:"parent_id,omitempty"`
+	RunnerTags                []string                                 `protobuf:"bytes,4,rep,name=runner_tags,json=runnerTags,proto3" json:"runner_tags,omitempty"`
+	DriftDetectionEnabled     *NamespaceDriftDetectionEnabledInput     `protobuf:"bytes,5,opt,name=drift_detection_enabled,json=driftDetectionEnabled,proto3,oneof" json:"drift_detection_enabled,omitempty"`
+	ProviderMirrorEnabled     *NamespaceProviderMirrorEnabledInput     `protobuf:"bytes,6,opt,name=provider_mirror_enabled,json=providerMirrorEnabled,proto3,oneof" json:"provider_mirror_enabled,omitempty"`
+	DependencyLockFileIgnored *NamespaceDependencyLockFileIgnoredInput `protobuf:"bytes,7,opt,name=dependency_lock_file_ignored,json=dependencyLockFileIgnored,proto3,oneof" json:"dependency_lock_file_ignored,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *CreateGroupRequest) Reset() {
@@ -281,17 +282,25 @@ func (x *CreateGroupRequest) GetProviderMirrorEnabled() *NamespaceProviderMirror
 	return nil
 }
 
+func (x *CreateGroupRequest) GetDependencyLockFileIgnored() *NamespaceDependencyLockFileIgnoredInput {
+	if x != nil {
+		return x.DependencyLockFileIgnored
+	}
+	return nil
+}
+
 // UpdateGroupRequest is the input for updating a Group.
 type UpdateGroupRequest struct {
-	state                 protoimpl.MessageState               `protogen:"open.v1"`
-	Id                    string                               `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Description           *string                              `protobuf:"bytes,2,opt,name=description,proto3,oneof" json:"description,omitempty"`
-	Version               *int64                               `protobuf:"varint,3,opt,name=version,proto3,oneof" json:"version,omitempty"`
-	RunnerTags            []string                             `protobuf:"bytes,4,rep,name=runner_tags,json=runnerTags,proto3" json:"runner_tags,omitempty"`
-	DriftDetectionEnabled *NamespaceDriftDetectionEnabledInput `protobuf:"bytes,5,opt,name=drift_detection_enabled,json=driftDetectionEnabled,proto3,oneof" json:"drift_detection_enabled,omitempty"`
-	ProviderMirrorEnabled *NamespaceProviderMirrorEnabledInput `protobuf:"bytes,6,opt,name=provider_mirror_enabled,json=providerMirrorEnabled,proto3,oneof" json:"provider_mirror_enabled,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	state                     protoimpl.MessageState                   `protogen:"open.v1"`
+	Id                        string                                   `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Description               *string                                  `protobuf:"bytes,2,opt,name=description,proto3,oneof" json:"description,omitempty"`
+	Version                   *int64                                   `protobuf:"varint,3,opt,name=version,proto3,oneof" json:"version,omitempty"`
+	RunnerTags                []string                                 `protobuf:"bytes,4,rep,name=runner_tags,json=runnerTags,proto3" json:"runner_tags,omitempty"`
+	DriftDetectionEnabled     *NamespaceDriftDetectionEnabledInput     `protobuf:"bytes,5,opt,name=drift_detection_enabled,json=driftDetectionEnabled,proto3,oneof" json:"drift_detection_enabled,omitempty"`
+	ProviderMirrorEnabled     *NamespaceProviderMirrorEnabledInput     `protobuf:"bytes,6,opt,name=provider_mirror_enabled,json=providerMirrorEnabled,proto3,oneof" json:"provider_mirror_enabled,omitempty"`
+	DependencyLockFileIgnored *NamespaceDependencyLockFileIgnoredInput `protobuf:"bytes,7,opt,name=dependency_lock_file_ignored,json=dependencyLockFileIgnored,proto3,oneof" json:"dependency_lock_file_ignored,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *UpdateGroupRequest) Reset() {
@@ -362,6 +371,13 @@ func (x *UpdateGroupRequest) GetDriftDetectionEnabled() *NamespaceDriftDetection
 func (x *UpdateGroupRequest) GetProviderMirrorEnabled() *NamespaceProviderMirrorEnabledInput {
 	if x != nil {
 		return x.ProviderMirrorEnabled
+	}
+	return nil
+}
+
+func (x *UpdateGroupRequest) GetDependencyLockFileIgnored() *NamespaceDependencyLockFileIgnoredInput {
+	if x != nil {
+		return x.DependencyLockFileIgnored
 	}
 	return nil
 }
@@ -649,7 +665,7 @@ const file_group_proto_rawDesc = "" +
 	"\x05_sortB\t\n" +
 	"\a_searchB\f\n" +
 	"\n" +
-	"_parent_id\"\xe1\x03\n" +
+	"_parent_id\"\x96\x05\n" +
 	"\x12CreateGroupRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12 \n" +
@@ -657,11 +673,13 @@ const file_group_proto_rawDesc = "" +
 	"\vrunner_tags\x18\x04 \x03(\tR\n" +
 	"runnerTags\x12\x84\x01\n" +
 	"\x17drift_detection_enabled\x18\x05 \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInputH\x01R\x15driftDetectionEnabled\x88\x01\x01\x12\x84\x01\n" +
-	"\x17provider_mirror_enabled\x18\x06 \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInputH\x02R\x15providerMirrorEnabled\x88\x01\x01B\f\n" +
+	"\x17provider_mirror_enabled\x18\x06 \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInputH\x02R\x15providerMirrorEnabled\x88\x01\x01\x12\x91\x01\n" +
+	"\x1cdependency_lock_file_ignored\x18\a \x01(\v2K.martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInputH\x03R\x19dependencyLockFileIgnored\x88\x01\x01B\f\n" +
 	"\n" +
 	"_parent_idB\x1a\n" +
 	"\x18_drift_detection_enabledB\x1a\n" +
-	"\x18_provider_mirror_enabled\"\xed\x03\n" +
+	"\x18_provider_mirror_enabledB\x1f\n" +
+	"\x1d_dependency_lock_file_ignored\"\xa2\x05\n" +
 	"\x12UpdateGroupRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
 	"\vdescription\x18\x02 \x01(\tH\x00R\vdescription\x88\x01\x01\x12\x1d\n" +
@@ -669,12 +687,14 @@ const file_group_proto_rawDesc = "" +
 	"\vrunner_tags\x18\x04 \x03(\tR\n" +
 	"runnerTags\x12\x84\x01\n" +
 	"\x17drift_detection_enabled\x18\x05 \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInputH\x02R\x15driftDetectionEnabled\x88\x01\x01\x12\x84\x01\n" +
-	"\x17provider_mirror_enabled\x18\x06 \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInputH\x03R\x15providerMirrorEnabled\x88\x01\x01B\x0e\n" +
+	"\x17provider_mirror_enabled\x18\x06 \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInputH\x03R\x15providerMirrorEnabled\x88\x01\x01\x12\x91\x01\n" +
+	"\x1cdependency_lock_file_ignored\x18\a \x01(\v2K.martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInputH\x04R\x19dependencyLockFileIgnored\x88\x01\x01B\x0e\n" +
 	"\f_descriptionB\n" +
 	"\n" +
 	"\b_versionB\x1a\n" +
 	"\x18_drift_detection_enabledB\x1a\n" +
-	"\x18_provider_mirror_enabled\"t\n" +
+	"\x18_provider_mirror_enabledB\x1f\n" +
+	"\x1d_dependency_lock_file_ignored\"t\n" +
 	"\x12DeleteGroupRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\aversion\x18\x02 \x01(\x03H\x00R\aversion\x88\x01\x01\x12\x19\n" +
@@ -728,51 +748,54 @@ func file_group_proto_rawDescGZIP() []byte {
 var file_group_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_group_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_group_proto_goTypes = []any{
-	(GroupSortableField)(0),                     // 0: martiancloud.tharsis.api.group.GroupSortableField
-	(*GetGroupByIDRequest)(nil),                 // 1: martiancloud.tharsis.api.group.GetGroupByIDRequest
-	(*GetGroupsRequest)(nil),                    // 2: martiancloud.tharsis.api.group.GetGroupsRequest
-	(*CreateGroupRequest)(nil),                  // 3: martiancloud.tharsis.api.group.CreateGroupRequest
-	(*UpdateGroupRequest)(nil),                  // 4: martiancloud.tharsis.api.group.UpdateGroupRequest
-	(*DeleteGroupRequest)(nil),                  // 5: martiancloud.tharsis.api.group.DeleteGroupRequest
-	(*MigrateGroupRequest)(nil),                 // 6: martiancloud.tharsis.api.group.MigrateGroupRequest
-	(*Group)(nil),                               // 7: martiancloud.tharsis.api.group.Group
-	(*GetGroupsResponse)(nil),                   // 8: martiancloud.tharsis.api.group.GetGroupsResponse
-	(*PaginationOptions)(nil),                   // 9: martiancloud.tharsis.api.pagination.PaginationOptions
-	(*NamespaceDriftDetectionEnabledInput)(nil), // 10: martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
-	(*NamespaceProviderMirrorEnabledInput)(nil), // 11: martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
-	(*ResourceMetadata)(nil),                    // 12: martiancloud.tharsis.api.metadata.ResourceMetadata
-	(*Actor)(nil),                               // 13: martiancloud.tharsis.api.actor.Actor
-	(*PageInfo)(nil),                            // 14: martiancloud.tharsis.api.pagination.PageInfo
-	(*emptypb.Empty)(nil),                       // 15: google.protobuf.Empty
+	(GroupSortableField)(0),                         // 0: martiancloud.tharsis.api.group.GroupSortableField
+	(*GetGroupByIDRequest)(nil),                     // 1: martiancloud.tharsis.api.group.GetGroupByIDRequest
+	(*GetGroupsRequest)(nil),                        // 2: martiancloud.tharsis.api.group.GetGroupsRequest
+	(*CreateGroupRequest)(nil),                      // 3: martiancloud.tharsis.api.group.CreateGroupRequest
+	(*UpdateGroupRequest)(nil),                      // 4: martiancloud.tharsis.api.group.UpdateGroupRequest
+	(*DeleteGroupRequest)(nil),                      // 5: martiancloud.tharsis.api.group.DeleteGroupRequest
+	(*MigrateGroupRequest)(nil),                     // 6: martiancloud.tharsis.api.group.MigrateGroupRequest
+	(*Group)(nil),                                   // 7: martiancloud.tharsis.api.group.Group
+	(*GetGroupsResponse)(nil),                       // 8: martiancloud.tharsis.api.group.GetGroupsResponse
+	(*PaginationOptions)(nil),                       // 9: martiancloud.tharsis.api.pagination.PaginationOptions
+	(*NamespaceDriftDetectionEnabledInput)(nil),     // 10: martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
+	(*NamespaceProviderMirrorEnabledInput)(nil),     // 11: martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
+	(*NamespaceDependencyLockFileIgnoredInput)(nil), // 12: martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInput
+	(*ResourceMetadata)(nil),                        // 13: martiancloud.tharsis.api.metadata.ResourceMetadata
+	(*Actor)(nil),                                   // 14: martiancloud.tharsis.api.actor.Actor
+	(*PageInfo)(nil),                                // 15: martiancloud.tharsis.api.pagination.PageInfo
+	(*emptypb.Empty)(nil),                           // 16: google.protobuf.Empty
 }
 var file_group_proto_depIdxs = []int32{
 	9,  // 0: martiancloud.tharsis.api.group.GetGroupsRequest.pagination_options:type_name -> martiancloud.tharsis.api.pagination.PaginationOptions
 	0,  // 1: martiancloud.tharsis.api.group.GetGroupsRequest.sort:type_name -> martiancloud.tharsis.api.group.GroupSortableField
 	10, // 2: martiancloud.tharsis.api.group.CreateGroupRequest.drift_detection_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
 	11, // 3: martiancloud.tharsis.api.group.CreateGroupRequest.provider_mirror_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
-	10, // 4: martiancloud.tharsis.api.group.UpdateGroupRequest.drift_detection_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
-	11, // 5: martiancloud.tharsis.api.group.UpdateGroupRequest.provider_mirror_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
-	12, // 6: martiancloud.tharsis.api.group.Group.metadata:type_name -> martiancloud.tharsis.api.metadata.ResourceMetadata
-	13, // 7: martiancloud.tharsis.api.group.Group.created_by_actor:type_name -> martiancloud.tharsis.api.actor.Actor
-	7,  // 8: martiancloud.tharsis.api.group.GetGroupsResponse.groups:type_name -> martiancloud.tharsis.api.group.Group
-	14, // 9: martiancloud.tharsis.api.group.GetGroupsResponse.page_info:type_name -> martiancloud.tharsis.api.pagination.PageInfo
-	1,  // 10: martiancloud.tharsis.api.group.Groups.GetGroupByID:input_type -> martiancloud.tharsis.api.group.GetGroupByIDRequest
-	2,  // 11: martiancloud.tharsis.api.group.Groups.GetGroups:input_type -> martiancloud.tharsis.api.group.GetGroupsRequest
-	3,  // 12: martiancloud.tharsis.api.group.Groups.CreateGroup:input_type -> martiancloud.tharsis.api.group.CreateGroupRequest
-	4,  // 13: martiancloud.tharsis.api.group.Groups.UpdateGroup:input_type -> martiancloud.tharsis.api.group.UpdateGroupRequest
-	5,  // 14: martiancloud.tharsis.api.group.Groups.DeleteGroup:input_type -> martiancloud.tharsis.api.group.DeleteGroupRequest
-	6,  // 15: martiancloud.tharsis.api.group.Groups.MigrateGroup:input_type -> martiancloud.tharsis.api.group.MigrateGroupRequest
-	7,  // 16: martiancloud.tharsis.api.group.Groups.GetGroupByID:output_type -> martiancloud.tharsis.api.group.Group
-	8,  // 17: martiancloud.tharsis.api.group.Groups.GetGroups:output_type -> martiancloud.tharsis.api.group.GetGroupsResponse
-	7,  // 18: martiancloud.tharsis.api.group.Groups.CreateGroup:output_type -> martiancloud.tharsis.api.group.Group
-	7,  // 19: martiancloud.tharsis.api.group.Groups.UpdateGroup:output_type -> martiancloud.tharsis.api.group.Group
-	15, // 20: martiancloud.tharsis.api.group.Groups.DeleteGroup:output_type -> google.protobuf.Empty
-	7,  // 21: martiancloud.tharsis.api.group.Groups.MigrateGroup:output_type -> martiancloud.tharsis.api.group.Group
-	16, // [16:22] is the sub-list for method output_type
-	10, // [10:16] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	12, // 4: martiancloud.tharsis.api.group.CreateGroupRequest.dependency_lock_file_ignored:type_name -> martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInput
+	10, // 5: martiancloud.tharsis.api.group.UpdateGroupRequest.drift_detection_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
+	11, // 6: martiancloud.tharsis.api.group.UpdateGroupRequest.provider_mirror_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
+	12, // 7: martiancloud.tharsis.api.group.UpdateGroupRequest.dependency_lock_file_ignored:type_name -> martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInput
+	13, // 8: martiancloud.tharsis.api.group.Group.metadata:type_name -> martiancloud.tharsis.api.metadata.ResourceMetadata
+	14, // 9: martiancloud.tharsis.api.group.Group.created_by_actor:type_name -> martiancloud.tharsis.api.actor.Actor
+	7,  // 10: martiancloud.tharsis.api.group.GetGroupsResponse.groups:type_name -> martiancloud.tharsis.api.group.Group
+	15, // 11: martiancloud.tharsis.api.group.GetGroupsResponse.page_info:type_name -> martiancloud.tharsis.api.pagination.PageInfo
+	1,  // 12: martiancloud.tharsis.api.group.Groups.GetGroupByID:input_type -> martiancloud.tharsis.api.group.GetGroupByIDRequest
+	2,  // 13: martiancloud.tharsis.api.group.Groups.GetGroups:input_type -> martiancloud.tharsis.api.group.GetGroupsRequest
+	3,  // 14: martiancloud.tharsis.api.group.Groups.CreateGroup:input_type -> martiancloud.tharsis.api.group.CreateGroupRequest
+	4,  // 15: martiancloud.tharsis.api.group.Groups.UpdateGroup:input_type -> martiancloud.tharsis.api.group.UpdateGroupRequest
+	5,  // 16: martiancloud.tharsis.api.group.Groups.DeleteGroup:input_type -> martiancloud.tharsis.api.group.DeleteGroupRequest
+	6,  // 17: martiancloud.tharsis.api.group.Groups.MigrateGroup:input_type -> martiancloud.tharsis.api.group.MigrateGroupRequest
+	7,  // 18: martiancloud.tharsis.api.group.Groups.GetGroupByID:output_type -> martiancloud.tharsis.api.group.Group
+	8,  // 19: martiancloud.tharsis.api.group.Groups.GetGroups:output_type -> martiancloud.tharsis.api.group.GetGroupsResponse
+	7,  // 20: martiancloud.tharsis.api.group.Groups.CreateGroup:output_type -> martiancloud.tharsis.api.group.Group
+	7,  // 21: martiancloud.tharsis.api.group.Groups.UpdateGroup:output_type -> martiancloud.tharsis.api.group.Group
+	16, // 22: martiancloud.tharsis.api.group.Groups.DeleteGroup:output_type -> google.protobuf.Empty
+	7,  // 23: martiancloud.tharsis.api.group.Groups.MigrateGroup:output_type -> martiancloud.tharsis.api.group.Group
+	18, // [18:24] is the sub-list for method output_type
+	12, // [12:18] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_group_proto_init() }

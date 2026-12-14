@@ -33,6 +33,7 @@ import TerraformModules from './terraformmodule/TerraformModules';
 import GroupPackages from './package/GroupPackages';
 import GroupPolicies from '../namespace/policies/GroupPolicies';
 import GroupRuns from './GroupRuns';
+import GroupInventory from './inventory/GroupInventory';
 import NamespaceFavoriteButton from '../common/NamespaceFavoriteButton';
 import { useAgentCopilot } from '../ai/AgentCopilotProvider';
 import { PageLayoutProvider } from '../layout/PageLayoutContext';
@@ -56,6 +57,7 @@ function GroupDetails(props: Props) {
             ...ManagedIdentitiesFragment_group
             ...GroupRunnersFragment_group
             ...GroupRunsFragment_group
+            ...GroupInventoryFragment_group
             ...ServiceAccountsFragment_group
             ...TerraformModulesFragment_group
             ...GroupPackagesFragment_group
@@ -104,6 +106,7 @@ function GroupDetails(props: Props) {
                             <Route path={`${groupPath}/-/activity/*`} element={<NamespaceActivity fragmentRef={data} />} />
                             <Route path={`${groupPath}/-/audit_events/*`} element={<NamespaceAuditEvents fragmentRef={data} />} />
                             <Route path={`${groupPath}/-/runs/*`} element={<GroupRuns fragmentRef={data} />} />
+                            <Route path={`${groupPath}/-/inventory/*`} element={<GroupInventory fragmentRef={data} />} />
                             <Route path={`${groupPath}/-/managed_identities/*`} element={<ManagedIdentities fragmentRef={data} />} />
                             <Route path={`${groupPath}/-/runners/*`} element={<GroupRunners fragmentRef={data} />} />
                             <Route path={`${groupPath}/-/service_accounts/*`} element={<ServiceAccounts fragmentRef={data} />} />

@@ -154,6 +154,37 @@ func TestGetProviderMirrorEnabled(t *testing.T) {
 	})
 }
 
+func TestGetDependencyLockFileIgnored(t *testing.T) {
+	childWorkspace := &models.Workspace{FullPath: "root/child/ws", GroupID: "child-id", Metadata: models.ResourceMetadata{ID: "ws-id"}}
+
+	t.Run("returns value from namespace when set", func(t *testing.T) {
+		ws := *childWorkspace
+		ws.IgnoreDependencyLockFile = ptr.Bool(false)
+
+		result, err := NewInheritedSettingResolver(&db.Client{}).GetDependencyLockFileIgnored(t.Context(), &ws)
+
+		require.NoError(t, err)
+		assert.False(t, result.Inherited)
+		assert.Equal(t, "root/child/ws", result.NamespacePath)
+		assert.False(t, result.Value)
+	})
+
+	t.Run("inherits the lowest group's value", func(t *testing.T) {
+		mockGroups := db.NewMockGroups(t)
+		mockGroups.On("GetGroups", t.Context(), mock.Anything).Return(&db.GroupsResult{
+			// Lowest first: the child sets nothing, so the root's value applies.
+			Groups: []models.Group{{FullPath: "root/child"}, {FullPath: "root", IgnoreDependencyLockFile: ptr.Bool(true)}},
+		}, nil)
+
+		result, err := NewInheritedSettingResolver(&db.Client{Groups: mockGroups}).GetDependencyLockFileIgnored(t.Context(), childWorkspace)
+
+		require.NoError(t, err)
+		assert.True(t, result.Inherited)
+		assert.Equal(t, "root", result.NamespacePath)
+		assert.True(t, result.Value)
+	})
+}
+
 func TestGetOutputVisibility(t *testing.T) {
 	rootGroup := &models.Group{FullPath: "root", Metadata: models.ResourceMetadata{ID: "root-id"}}
 	childGroup := &models.Group{FullPath: "root/child", ParentID: "root-id", Metadata: models.ResourceMetadata{ID: "child-id"}}

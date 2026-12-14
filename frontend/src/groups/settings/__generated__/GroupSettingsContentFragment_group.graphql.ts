@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e906c156d253b78d4a8d98f615dea086>>
+ * @generated SignedSource<<f047b5c634ff1026c5679ba71fabc050>>
  * @lightSyntaxTransform
  */
 
@@ -10,7 +10,7 @@
 import { ReaderFragment } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
 export type GroupSettingsContentFragment_group$data = {
-  readonly " $fragmentSpreads": FragmentRefs<"GroupAdvancedSettingsFragment_group" | "GroupDriftDetectionSettingsFragment_group" | "GroupGeneralSettingsFragment_group" | "GroupOutputVisibilitySettingsFragment_group" | "GroupProviderMirrorSettingsFragment_group" | "GroupRunnerSettingsFragment_group">;
+  readonly " $fragmentSpreads": FragmentRefs<"GroupAdvancedSettingsFragment_group" | "GroupDriftDetectionSettingsFragment_group" | "GroupGeneralSettingsFragment_group" | "GroupOutputVisibilitySettingsFragment_group" | "GroupProviderMirrorSettingsFragment_group" | "GroupRunSettingsFragment_group" | "GroupRunnerSettingsFragment_group">;
   readonly " $fragmentType": "GroupSettingsContentFragment_group";
 };
 export type GroupSettingsContentFragment_group$key = {
@@ -42,6 +42,11 @@ const node: ReaderFragment = {
     {
       "args": null,
       "kind": "FragmentSpread",
+      "name": "GroupRunSettingsFragment_group"
+    },
+    {
+      "args": null,
+      "kind": "FragmentSpread",
       "name": "GroupDriftDetectionSettingsFragment_group"
     },
     {
@@ -59,6 +64,6 @@ const node: ReaderFragment = {
   "abstractKey": null
 };
 
-(node as any).hash = "6e7654fafae60f7a0784dddbd5e7bc8c";
+(node as any).hash = "0d33847354839b6ecc4dde904cba7bab";
 
 export default node;

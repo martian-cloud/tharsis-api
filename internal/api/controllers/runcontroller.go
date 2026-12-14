@@ -56,6 +56,8 @@ func (c *runController) RegisterRoutes(router chi.Router) {
 
 	router.Put("/plans/{id}/content", c.UploadPlanBinary)
 	router.Put("/plans/{id}/content.json", c.UploadPlanData)
+	router.Put("/plans/{id}/dependency_lock_file", c.UploadPlanDependencyLockFile)
+	router.Get("/plans/{id}/dependency_lock_file", c.DownloadPlanDependencyLockFile)
 }
 
 func (c *runController) UploadPlanBinary(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +74,33 @@ func (c *runController) UploadPlanBinary(w http.ResponseWriter, r *http.Request)
 	}
 
 	c.respWriter.RespondWithJSONAPI(r.Context(), w, nil, http.StatusOK)
+}
+
+func (c *runController) UploadPlanDependencyLockFile(w http.ResponseWriter, r *http.Request) {
+	planID := gid.FromGlobalID(chi.URLParam(r, "id"))
+
+	// The command enforces the lock file's own, much smaller, limit.
+	body := http.MaxBytesReader(w, r.Body, int64(c.maxUploadSize))
+	defer body.Close()
+
+	if err := c.serviceCatalog.RunService.UploadPlanDependencyLockFile(r.Context(), planID, body); err != nil {
+		c.respWriter.RespondWithError(r.Context(), w, c.checkUploadSize(err))
+		return
+	}
+
+	c.respWriter.RespondWithJSONAPI(r.Context(), w, nil, http.StatusOK)
+}
+
+func (c *runController) DownloadPlanDependencyLockFile(w http.ResponseWriter, r *http.Request) {
+	planID := gid.FromGlobalID(chi.URLParam(r, "id"))
+
+	reader, err := c.serviceCatalog.RunService.GetPlanDependencyLockFile(r.Context(), planID)
+	if err != nil {
+		c.respWriter.RespondWithError(r.Context(), w, err)
+		return
+	}
+
+	writeDependencyLockFile(r.Context(), w, c.logger, reader)
 }
 
 func (c *runController) UploadPlanData(w http.ResponseWriter, r *http.Request) {

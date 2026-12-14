@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/objectstore"
 )
 
@@ -34,6 +35,8 @@ type ArtifactStore interface {
 	GetPlanCache(ctx context.Context, run *models.Run) (io.ReadCloser, error)
 	GetPlanJSON(ctx context.Context, run *models.Run) (io.ReadCloser, error)
 	GetPlanDiff(ctx context.Context, run *models.Run) (io.ReadCloser, error)
+	UploadPlanDependencyLockFile(ctx context.Context, run *models.Run, body io.Reader) (db.RetainObjectRefFunc, string, error)
+	GetDependencyLockFile(ctx context.Context, key string) (io.ReadCloser, error)
 	UploadRunVariables(ctx context.Context, run *models.Run, body io.Reader) (db.RetainObjectRefFunc, string, error)
 	GetRunVariables(ctx context.Context, run *models.Run) (io.ReadCloser, error)
 	UploadPolicyCheckPolicyMessages(ctx context.Context, run *models.Run, body io.Reader) (db.RetainObjectRefFunc, string, error)
@@ -159,6 +162,34 @@ func (a *artifactStore) GetPlanDiff(ctx context.Context, run *models.Run) (io.Re
 	return result.Body, nil
 }
 
+// UploadPlanDependencyLockFile uses a fresh key per upload so a retried job never overwrites an object a reader or
+// the workspace already points at.
+func (a *artifactStore) UploadPlanDependencyLockFile(ctx context.Context, run *models.Run, body io.Reader) (db.RetainObjectRefFunc, string, error) {
+	key := planDependencyLockFileObjectKey(run.WorkspaceID, run.Metadata.ID, uuid.New().String())
+	if err := a.upload(ctx, key, body); err != nil {
+		return nil, "", err
+	}
+
+	return func(ctx context.Context, ownerID string) error {
+		return a.objectStoreRefs.LinkRef(ctx, key, db.ObjectStoreRefOwnerRun, ownerID)
+	}, key, nil
+}
+
+func (a *artifactStore) GetDependencyLockFile(ctx context.Context, key string) (io.ReadCloser, error) {
+	result, err := a.getObjectStream(ctx, key)
+	if err != nil {
+		// Callers hold a key from a workspace or plan, so a missing object is data loss. ENotFound would reach the
+		// runner as "no lock file" and let init quietly pick new provider versions.
+		if errors.ErrorCode(err) == errors.ENotFound {
+			// Not wrapped: the store's message names the bucket.
+			return nil, errors.New("dependency lock file is missing from object storage; delete the lock file to regenerate it",
+				errors.WithErrorCode(errors.EDataLoss))
+		}
+		return nil, err
+	}
+	return result.Body, nil
+}
+
 func (a *artifactStore) UploadPlanCache(ctx context.Context, run *models.Run, body io.Reader) (db.RetainObjectRefFunc, string, error) {
 	key := planCacheObjectKey(run.WorkspaceID, run.Metadata.ID, run.Plan.GetID())
 	if err := a.upload(ctx, key, body); err != nil {
@@ -262,6 +293,10 @@ func planJSONObjectKey(workspaceID, runID, id string) string {
 
 func planDiffObjectKey(workspaceID, runID, id string) string {
 	return fmt.Sprintf("workspaces/%s/runs/%s/plan/%s.diff", workspaceID, runID, id)
+}
+
+func planDependencyLockFileObjectKey(workspaceID, runID, id string) string {
+	return fmt.Sprintf("workspaces/%s/runs/%s/plan/%s.lock.hcl", workspaceID, runID, id)
 }
 
 func planCacheObjectKey(workspaceID, runID, planID string) string {

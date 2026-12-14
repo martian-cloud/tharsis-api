@@ -22,6 +22,7 @@ type RunGateApprovals interface {
 	GetRunGateApprovalByID(ctx context.Context, id string) (*models.RunGateApproval, error)
 	GetRunGateApprovalByTRN(ctx context.Context, trnValue string) (*models.RunGateApproval, error)
 	GetRunGateApprovalsByGateID(ctx context.Context, gateID string) ([]models.RunGateApproval, error)
+	GetRunGateApprovalsByGateIDs(ctx context.Context, gateIDs []string) ([]models.RunGateApproval, error)
 	CreateRunGateApproval(ctx context.Context, approval *models.RunGateApproval) (*models.RunGateApproval, error)
 	UpdateRunGateApproval(ctx context.Context, approval *models.RunGateApproval) (*models.RunGateApproval, error)
 }
@@ -67,31 +68,26 @@ func (m *runGateApprovals) GetRunGateApprovalsByGateID(ctx context.Context, gate
 	ctx, span := tracer.Start(ctx, "db.GetRunGateApprovalsByGateID")
 	defer span.End()
 
-	sql, args, err := toSQLWithTag("rungateapproval.GetRunGateApprovalsByGateID", dialect.From("run_gate_approvals").
-		Prepared(true).
-		Select(m.getSelectFields()...).
-		Where(goqu.Ex{"run_gate_approvals.run_gate_id": gateID}))
+	results, err := m.getRunGateApprovals(ctx, "rungateapproval.GetRunGateApprovalsByGateID", goqu.Ex{"run_gate_approvals.run_gate_id": gateID})
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to generate SQL", errors.WithSpan(span))
+		return nil, errors.Wrap(err, "failed to get run gate approvals", errors.WithSpan(span))
 	}
 
-	rows, err := m.dbClient.getConnection(ctx).Query(ctx, sql, args...)
+	return results, nil
+}
+
+// GetRunGateApprovalsByGateIDs returns the approvals recorded on any of the given gates in one query.
+func (m *runGateApprovals) GetRunGateApprovalsByGateIDs(ctx context.Context, gateIDs []string) ([]models.RunGateApproval, error) {
+	ctx, span := tracer.Start(ctx, "db.GetRunGateApprovalsByGateIDs")
+	defer span.End()
+
+	if len(gateIDs) == 0 {
+		return nil, nil
+	}
+
+	results, err := m.getRunGateApprovals(ctx, "rungateapproval.GetRunGateApprovalsByGateIDs", goqu.Ex{"run_gate_approvals.run_gate_id": gateIDs})
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to execute query", errors.WithSpan(span))
-	}
-	defer rows.Close()
-
-	results := []models.RunGateApproval{}
-	for rows.Next() {
-		item, err := scanRunGateApproval(rows)
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to scan row", errors.WithSpan(span))
-		}
-		results = append(results, *item)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, errors.Wrap(err, "failed to read rows", errors.WithSpan(span))
+		return nil, errors.Wrap(err, "failed to get run gate approvals", errors.WithSpan(span))
 	}
 
 	return results, nil
@@ -189,6 +185,37 @@ func (m *runGateApprovals) UpdateRunGateApproval(ctx context.Context, approval *
 	}
 
 	return updated, nil
+}
+
+func (m *runGateApprovals) getRunGateApprovals(ctx context.Context, tag string, ex goqu.Ex) ([]models.RunGateApproval, error) {
+	sql, args, err := toSQLWithTag(tag, dialect.From("run_gate_approvals").
+		Prepared(true).
+		Select(m.getSelectFields()...).
+		Where(ex))
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to generate SQL")
+	}
+
+	rows, err := m.dbClient.getConnection(ctx).Query(ctx, sql, args...)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to execute query")
+	}
+	defer rows.Close()
+
+	results := []models.RunGateApproval{}
+	for rows.Next() {
+		item, err := scanRunGateApproval(rows)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to scan row")
+		}
+		results = append(results, *item)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, errors.Wrap(err, "failed to read rows")
+	}
+
+	return results, nil
 }
 
 func (m *runGateApprovals) getRunGateApproval(ctx context.Context, ex goqu.Ex) (*models.RunGateApproval, error) {

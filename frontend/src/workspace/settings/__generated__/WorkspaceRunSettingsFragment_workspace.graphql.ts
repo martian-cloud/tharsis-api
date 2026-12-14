@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a085345bae2696c1d4002cacad665e5c>>
+ * @generated SignedSource<<6a07d99df23914afd0507507c08b91c6>>
  * @lightSyntaxTransform
  */
 
@@ -10,6 +10,11 @@
 import { ReaderFragment } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
 export type WorkspaceRunSettingsFragment_workspace$data = {
+  readonly dependencyLockFileIgnored: {
+    readonly inherited: boolean;
+    readonly namespacePath: string;
+    readonly value: boolean;
+  };
   readonly description: string;
   readonly fullPath: string;
   readonly maxJobDuration: number;
@@ -73,6 +78,38 @@ const node: ReaderFragment = {
       "storageKey": null
     },
     {
+      "alias": null,
+      "args": null,
+      "concreteType": "NamespaceDependencyLockFileIgnored",
+      "kind": "LinkedField",
+      "name": "dependencyLockFileIgnored",
+      "plural": false,
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "inherited",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "namespacePath",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "value",
+          "storageKey": null
+        }
+      ],
+      "storageKey": null
+    },
+    {
       "args": null,
       "kind": "FragmentSpread",
       "name": "MaxJobDurationSettingFragment_workspace"
@@ -82,6 +119,6 @@ const node: ReaderFragment = {
   "abstractKey": null
 };
 
-(node as any).hash = "b6ff6c64a0d5f9d54dfa37673faacf6d";
+(node as any).hash = "cec3d97e9923d56a5beb1158cf15fe71";
 
 export default node;

@@ -1,6 +1,10 @@
 package jobexecutor
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/user"
@@ -9,7 +13,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/jobexecutor/jobclient"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/jobexecutor/joblogger"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/client"
 	pb "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/protos/gen"
 )
 
@@ -354,4 +363,302 @@ func parseTfVars(t *testing.T, path string) map[string]string {
 	}
 
 	return vars
+}
+
+func TestResolveDependencyLockFile(t *testing.T) {
+	const (
+		configLock    = "# config\n"
+		planLock      = "# plan\n"
+		workspaceLock = "# workspace\n"
+	)
+
+	serve := func(body string) func(context.Context, string, io.Writer) error {
+		return func(_ context.Context, _ string, w io.Writer) error {
+			_, err := w.Write([]byte(body))
+			return err
+		}
+	}
+	notFound := func(context.Context, string, io.Writer) error { return client.ErrDependencyLockFileNotFound }
+
+	tests := []struct {
+		name          string
+		jobType       models.JobType
+		moduleSource  *string
+		ignored       string
+		configLock    bool
+		planFile      func(context.Context, string, io.Writer) error
+		workspaceFile func(context.Context, string, io.Writer) error
+		expectLock    *string
+		expectWarning bool
+		expectUsed    bool
+		expectError   string
+	}{
+		{
+			name:          "plan uses the workspace lock file",
+			jobType:       models.JobPlanType,
+			workspaceFile: serve(workspaceLock),
+			expectLock:    new(workspaceLock),
+			expectUsed:    true,
+		},
+		{
+			name:          "plan without any lock file",
+			jobType:       models.JobPlanType,
+			workspaceFile: notFound,
+		},
+		{
+			name:          "workspace lock file overwrites the configuration's with a warning",
+			jobType:       models.JobPlanType,
+			configLock:    true,
+			workspaceFile: serve(workspaceLock),
+			expectLock:    new(workspaceLock),
+			expectWarning: true,
+			expectUsed:    true,
+		},
+		{
+			name:          "workspace lock file overwrites the module's with a warning",
+			jobType:       models.JobPlanType,
+			moduleSource:  new("registry.example.com/a/b/c"),
+			configLock:    true,
+			workspaceFile: serve(workspaceLock),
+			expectLock:    new(workspaceLock),
+			expectWarning: true,
+			expectUsed:    true,
+		},
+		{
+			name:          "configuration lock file is used when the workspace has none",
+			jobType:       models.JobPlanType,
+			configLock:    true,
+			workspaceFile: notFound,
+			expectLock:    new(configLock),
+		},
+		{
+			name:          "workspace download error fails",
+			jobType:       models.JobPlanType,
+			workspaceFile: func(context.Context, string, io.Writer) error { return assert.AnError },
+			expectError:   "failed to download the workspace's dependency lock file",
+		},
+		{
+			name:       "apply overwrites the configuration lock file with the plan's",
+			jobType:    models.JobApplyType,
+			configLock: true,
+			planFile:   serve(planLock),
+			expectLock: new(planLock),
+		},
+		{
+			name:       "apply of an older plan keeps the configuration lock file",
+			jobType:    models.JobApplyType,
+			configLock: true,
+			planFile:   notFound,
+			expectLock: new(configLock),
+		},
+		{
+			name:     "apply of an older plan never uses the workspace lock file",
+			jobType:  models.JobApplyType,
+			planFile: notFound,
+		},
+		{
+			name:    "plan ignoring the lock file never downloads the workspace's",
+			jobType: models.JobPlanType,
+			ignored: "true",
+		},
+		{
+			name:       "plan ignoring the lock file uses the configuration's",
+			jobType:    models.JobPlanType,
+			ignored:    "true",
+			configLock: true,
+			expectLock: new(configLock),
+		},
+		{
+			name:       "apply ignoring the lock file still uses the plan's",
+			jobType:    models.JobApplyType,
+			ignored:    "true",
+			planFile:   serve(planLock),
+			expectLock: new(planLock),
+		},
+		{
+			name:          "plan with the setting off uses the workspace lock file",
+			jobType:       models.JobPlanType,
+			ignored:       "false",
+			workspaceFile: serve(workspaceLock),
+			expectLock:    new(workspaceLock),
+			expectUsed:    true,
+		},
+		{
+			name:        "invalid ignore property fails",
+			jobType:     models.JobPlanType,
+			ignored:     "maybe",
+			expectError: "invalid value for job property",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := context.Background()
+			workspaceDir := t.TempDir()
+			lockPath := filepath.Join(workspaceDir, dependencyLockFileName)
+			if test.configLock {
+				require.NoError(t, os.WriteFile(lockPath, []byte(configLock), 0o600))
+			}
+
+			mockClient := jobclient.NewMockClient(t)
+			if test.planFile != nil {
+				mockClient.On("DownloadPlanDependencyLockFile", mock.Anything, "plan-1", mock.Anything).Return(test.planFile)
+			}
+			if test.workspaceFile != nil {
+				mockClient.On("DownloadWorkspaceDependencyLockFile", mock.Anything, "ws-1", mock.Anything).Return(test.workspaceFile)
+			}
+
+			mockLogger := joblogger.NewMockLogger(t)
+			mockLogger.On("Infof", mock.Anything, mock.Anything).Maybe()
+			if test.expectWarning {
+				mockLogger.On("Warningf", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Once()
+			}
+
+			tw := &terraformWorkspace{
+				workspaceDir: workspaceDir,
+				client:       mockClient,
+				jobLogger:    mockLogger,
+				job:          &pb.Job{Type: string(test.jobType), Properties: map[string]string{}},
+				run:          &pb.Run{PlanId: "plan-1", ModuleSource: test.moduleSource},
+				workspace:    &pb.Workspace{Metadata: &pb.ResourceMetadata{Id: "ws-1"}},
+			}
+
+			if test.ignored != "" {
+				tw.job.Properties[jobPropertyDependencyLockFileIgnored] = test.ignored
+			}
+
+			used, err := tw.resolveDependencyLockFile(ctx)
+			if test.expectError != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), test.expectError)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, test.expectUsed, used)
+
+			got, err := os.ReadFile(lockPath)
+			if test.expectLock == nil {
+				assert.True(t, os.IsNotExist(err), "expected no lock file")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, *test.expectLock, string(got))
+		})
+	}
+}
+
+func TestLockedVersionDifferences(t *testing.T) {
+	lock := func(entries ...string) []byte {
+		var b strings.Builder
+		for i := 0; i+1 < len(entries); i += 2 {
+			fmt.Fprintf(&b, "provider %q {\n  version = %q\n}\n", entries[i], entries[i+1])
+		}
+		return []byte(b.String())
+	}
+
+	tests := []struct {
+		name       string
+		sourceLock []byte
+		workspace  []byte
+		expect     string
+	}{
+		{
+			name:       "lists providers pinned at different versions, sorted",
+			sourceLock: lock("registry.terraform.io/hashicorp/random", "3.6.0", "registry.terraform.io/hashicorp/aws", "5.31.0", "example.com/acme/thing", "1.0.0"),
+			workspace:  lock("registry.terraform.io/hashicorp/random", "3.5.1", "registry.terraform.io/hashicorp/aws", "4.67.0", "example.com/acme/thing", "1.0.0"),
+			expect: "\nProvider versions that differ:\n" +
+				"  hashicorp/aws: workspace 4.67.0, module 5.31.0\n" +
+				"  hashicorp/random: workspace 3.5.1, module 3.6.0",
+		},
+		{
+			name:       "same versions",
+			sourceLock: lock("registry.terraform.io/hashicorp/aws", "5.31.0"),
+			workspace:  lock("registry.terraform.io/hashicorp/aws", "5.31.0"),
+			expect:     " Both pin the same provider versions.",
+		},
+		{
+			name:       "providers in only one file are not differences",
+			sourceLock: lock("registry.terraform.io/hashicorp/aws", "5.31.0"),
+			workspace:  lock("registry.terraform.io/hashicorp/null", "3.2.2"),
+			expect:     " Both pin the same provider versions.",
+		},
+		{
+			name:       "an unparsable source lock file adds nothing",
+			sourceLock: []byte("provider {"),
+			workspace:  lock("registry.terraform.io/hashicorp/aws", "5.31.0"),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			lockPath := filepath.Join(t.TempDir(), dependencyLockFileName)
+			require.NoError(t, os.WriteFile(lockPath, test.workspace, 0o600))
+
+			tw := &terraformWorkspace{}
+			assert.Equal(t, test.expect, tw.lockedVersionDifferences("module", test.sourceLock, lockPath))
+		})
+	}
+}
+
+func TestIsLockedVersionConstraintError(t *testing.T) {
+	// Terraform wraps diagnostics and prefixes each line with │, which can split the phrase.
+	wrapped := errors.New("exit status 1\n\n│ Error: Failed to query available provider packages\n│\n│ Could not retrieve the list of available versions for provider hashicorp/aws: locked provider\n│ registry.terraform.io/hashicorp/aws 4.67.0 does not match configured\n│ version constraint ~> 5.0; must use terraform init -upgrade to allow\n│ selection of new versions")
+	assert.True(t, isLockedVersionConstraintError(wrapped))
+	assert.False(t, isLockedVersionConstraintError(errors.New("exit status 1\n│ Error: Failed to install provider")))
+}
+
+func TestUploadDependencyLockFile(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("terraform without lock files uploads nothing", func(t *testing.T) {
+		workspaceDir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(workspaceDir, dependencyLockFileName), []byte("# lock\n"), 0o600))
+
+		tw := &terraformWorkspace{workspaceDir: workspaceDir, client: jobclient.NewMockClient(t), capabilities: &capabilities{}}
+		require.NoError(t, tw.uploadDependencyLockFile(ctx, "plan-1"))
+	})
+
+	t.Run("no lock file uploads an empty one", func(t *testing.T) {
+		mockClient := jobclient.NewMockClient(t)
+		mockClient.On("UploadPlanDependencyLockFile", mock.Anything, "plan-1", mock.Anything).
+			Return(func(_ context.Context, _ string, r io.Reader) error {
+				body, err := io.ReadAll(r)
+				require.NoError(t, err)
+				assert.Equal(t, emptyDependencyLockFile, string(body))
+				return nil
+			})
+
+		tw := &terraformWorkspace{workspaceDir: t.TempDir(), client: mockClient, capabilities: &capabilities{dependencyLockFile: true}}
+		require.NoError(t, tw.uploadDependencyLockFile(ctx, "plan-1"))
+	})
+
+	t.Run("uploads the lock file", func(t *testing.T) {
+		workspaceDir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(workspaceDir, dependencyLockFileName), []byte("# lock\n"), 0o600))
+
+		mockClient := jobclient.NewMockClient(t)
+		mockClient.On("UploadPlanDependencyLockFile", mock.Anything, "plan-1", mock.Anything).
+			Return(func(_ context.Context, _ string, r io.Reader) error {
+				body, err := io.ReadAll(r)
+				require.NoError(t, err)
+				assert.Equal(t, "# lock\n", string(body))
+				return nil
+			})
+
+		tw := &terraformWorkspace{workspaceDir: workspaceDir, client: mockClient, capabilities: &capabilities{dependencyLockFile: true}}
+		require.NoError(t, tw.uploadDependencyLockFile(ctx, "plan-1"))
+	})
+
+	t.Run("upload error is returned", func(t *testing.T) {
+		workspaceDir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(workspaceDir, dependencyLockFileName), []byte("# lock\n"), 0o600))
+
+		mockClient := jobclient.NewMockClient(t)
+		mockClient.On("UploadPlanDependencyLockFile", mock.Anything, "plan-1", mock.Anything).Return(assert.AnError)
+
+		tw := &terraformWorkspace{workspaceDir: workspaceDir, client: mockClient, capabilities: &capabilities{dependencyLockFile: true}}
+		err := tw.uploadDependencyLockFile(ctx, "plan-1")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to upload dependency lock file")
+	})
 }

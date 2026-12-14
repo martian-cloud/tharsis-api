@@ -23,6 +23,7 @@ import StateVersionOutputs from './state/StateVersionOutputs';
 import StateVersionResources from './state/StateVersionResources';
 import StateVersionCheckResults from './state/StateVersionCheckResults';
 import WorkspaceDetailsDriftDetection from './WorkspaceDetailsDriftDetection';
+import WorkspaceLockedTerraformProviders from './lockedterraformprovider/WorkspaceLockedTerraformProviders';
 import WorkspaceNotificationPreference from '../notifications/WorkspaceNotificationPreference';
 import NamespaceFavoriteButton from '../common/NamespaceFavoriteButton';
 import { useAgentCopilot } from '../ai/AgentCopilotProvider';
@@ -350,6 +351,7 @@ function WorkspaceDetailsIndex(props: Props) {
                 <Box sx={{ borderBottom: 1, borderColor: 'divider', marginBottom: 2 }}>
                     <Tabs value={tab} onChange={onTabChange} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile>
                         <Tab label="Resources" value="resources" />
+                        <Tab label="TF Providers" value="providers" />
                         <Tab label="Input Variables" value="inputs" />
                         <Tab label="Outputs" value="outputs" />
                         <Tab label="Dependencies" value="dependencies" />
@@ -368,6 +370,7 @@ function WorkspaceDetailsIndex(props: Props) {
                 {tab === 'outputs' && <StateVersionOutputs fragmentRef={data.currentStateVersion} />}
                 {tab === 'dependencies' && <StateVersionDependencies fragmentRef={data.currentStateVersion.inventory} />}
                 {tab === 'checks' && <StateVersionCheckResults fragmentRef={data.currentStateVersion.inventory} />}
+                {tab === 'providers' && <WorkspaceLockedTerraformProviders workspaceId={data.id} />}
                 {tab === 'drift' && <WorkspaceDetailsDriftDetection fragmentRef={data} />}
                 {tab === 'stateFile' && <TabContent>
                     <StateVersionFile fragmentRef={data.currentStateVersion} />

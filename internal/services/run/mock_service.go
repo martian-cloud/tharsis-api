@@ -356,6 +356,36 @@ func (_m *MockService) GetPlanCheckResults(ctx context.Context, planID string) (
 	return r0, r1
 }
 
+// GetPlanDependencyLockFile provides a mock function with given fields: ctx, planID
+func (_m *MockService) GetPlanDependencyLockFile(ctx context.Context, planID string) (io.ReadCloser, error) {
+	ret := _m.Called(ctx, planID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetPlanDependencyLockFile")
+	}
+
+	var r0 io.ReadCloser
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, string) (io.ReadCloser, error)); ok {
+		return rf(ctx, planID)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, string) io.ReadCloser); ok {
+		r0 = rf(ctx, planID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(io.ReadCloser)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = rf(ctx, planID)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // GetPlanDiff provides a mock function with given fields: ctx, planID
 func (_m *MockService) GetPlanDiff(ctx context.Context, planID string) (*plan.Diff, error) {
 	ret := _m.Called(ctx, planID)
@@ -529,6 +559,36 @@ func (_m *MockService) GetRunGateApprovalsByGateID(ctx context.Context, gateID s
 
 	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
 		r1 = rf(ctx, gateID)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// GetRunGateApprovalsForApprover provides a mock function with given fields: ctx, gateIDs
+func (_m *MockService) GetRunGateApprovalsForApprover(ctx context.Context, gateIDs []string) ([]models.RunGateApproval, error) {
+	ret := _m.Called(ctx, gateIDs)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetRunGateApprovalsForApprover")
+	}
+
+	var r0 []models.RunGateApproval
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, []string) ([]models.RunGateApproval, error)); ok {
+		return rf(ctx, gateIDs)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, []string) []models.RunGateApproval); ok {
+		r0 = rf(ctx, gateIDs)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]models.RunGateApproval)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, []string) error); ok {
+		r1 = rf(ctx, gateIDs)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1076,6 +1136,24 @@ func (_m *MockService) UploadPlanBinary(ctx context.Context, planID string, read
 
 	if len(ret) == 0 {
 		panic("no return value specified for UploadPlanBinary")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, string, io.Reader) error); ok {
+		r0 = rf(ctx, planID, reader)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// UploadPlanDependencyLockFile provides a mock function with given fields: ctx, planID, reader
+func (_m *MockService) UploadPlanDependencyLockFile(ctx context.Context, planID string, reader io.Reader) error {
+	ret := _m.Called(ctx, planID, reader)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UploadPlanDependencyLockFile")
 	}
 
 	var r0 error

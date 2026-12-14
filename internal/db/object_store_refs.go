@@ -37,6 +37,7 @@ const (
 	ObjectStoreRefOwnerAgentSession           ObjectStoreRefOwner = "agent_session_id"
 	ObjectStoreRefOwnerPackageVersion         ObjectStoreRefOwner = "package_version_id"
 	ObjectStoreRefOwnerEmailOutboxItem        ObjectStoreRefOwner = "email_outbox_item_id"
+	ObjectStoreRefOwnerWorkspace              ObjectStoreRefOwner = "workspace_id"
 )
 
 // CreateObjectStoreRefInput is the input for creating an object store reference. AvailableAt is
@@ -58,6 +59,7 @@ type ObjectStoreRef struct {
 type ObjectStoreRefs interface {
 	CreateRef(ctx context.Context, input *CreateObjectStoreRefInput) error
 	LinkRef(ctx context.Context, objectKey string, owner ObjectStoreRefOwner, ownerID string) error
+	UnlinkRef(ctx context.Context, objectKey string, owner ObjectStoreRefOwner) error
 	ClaimOrphanedRefs(ctx context.Context, limit uint) ([]ObjectStoreRef, error)
 	DeleteRefs(ctx context.Context, ids []string) error
 }
@@ -134,6 +136,28 @@ func (r *objectStoreRefs) LinkRef(ctx context.Context, objectKey string, owner O
 	return nil
 }
 
+// UnlinkRef clears one owner's FK on a ref, for an owner that stops using an object without being deleted, such as
+// a workspace moving to a newer lock file. Any other owner keeps the object; the janitor collects it once every FK
+// is null. A missing ref is not an error: the object is already gone.
+func (r *objectStoreRefs) UnlinkRef(ctx context.Context, objectKey string, owner ObjectStoreRefOwner) error {
+	ctx, span := tracer.Start(ctx, "db.UnlinkRef")
+	defer span.End()
+
+	sql, args, err := toSQLWithTag("object_store_refs.UnlinkRef", dialect.Update("object_store_refs").
+		Prepared(true).
+		Set(goqu.Record{string(owner): nil}).
+		Where(goqu.C("object_key").Eq(objectKey)))
+	if err != nil {
+		return errors.Wrap(err, "failed to build query", errors.WithSpan(span))
+	}
+
+	if _, err = r.dbClient.getConnection(ctx).Exec(ctx, sql, args...); err != nil {
+		return errors.Wrap(err, "failed to execute query", errors.WithSpan(span))
+	}
+
+	return nil
+}
+
 // ClaimOrphanedRefs atomically claims up to limit refs whose owner FK has been nullified by a
 // cascade delete. Claimed refs are leased for objectStoreRefClaimLeaseDuration.
 func (r *objectStoreRefs) ClaimOrphanedRefs(ctx context.Context, limit uint) ([]ObjectStoreRef, error) {
@@ -161,6 +185,7 @@ func (r *objectStoreRefs) ClaimOrphanedRefs(ctx context.Context, limit uint) ([]
 		goqu.I("object_store_refs.agent_session_id").IsNull(),
 		goqu.I("object_store_refs.package_version_id").IsNull(),
 		goqu.I("object_store_refs.email_outbox_item_id").IsNull(),
+		goqu.I("object_store_refs.workspace_id").IsNull(),
 		goqu.I("object_store_refs.available_at").Lte(now),
 	)
 

@@ -412,10 +412,12 @@ type Plan struct {
 	CacheObjectStoreKey *string
 	JSONObjectStoreKey  *string
 	DiffObjectStoreKey  *string
-	Status              PlanStatus
-	DiffSize            int
-	Summary             PlanSummary
-	HasChanges          bool
+	// DependencyLockFileObjectStoreKey is the .terraform.lock.hcl the plan job used or generated.
+	DependencyLockFileObjectStoreKey *string
+	Status                           PlanStatus
+	DiffSize                         int
+	Summary                          PlanSummary
+	HasChanges                       bool
 	// ManagedIdentityIDs are the managed identities the plan job may create credentials for: those
 	// assigned to the workspace when the run passed its plan-stage access rules. Nil only for runs that
 	// finished before they were recorded; a nil list authorizes no identities.
@@ -1102,17 +1104,18 @@ func runAnnotationsEqual(a, b []*RunAnnotation) bool {
 // Copy creates a deep copy of the Plan.
 func (n *Plan) Copy() RunNode {
 	return &Plan{
-		ErrorMessage:        n.ErrorMessage,
-		LatestJobID:         n.LatestJobID,
-		ID:                  n.ID,
-		Status:              n.Status,
-		DiffSize:            n.DiffSize,
-		Summary:             n.Summary,
-		HasChanges:          n.HasChanges,
-		CacheObjectStoreKey: n.CacheObjectStoreKey,
-		JSONObjectStoreKey:  n.JSONObjectStoreKey,
-		DiffObjectStoreKey:  n.DiffObjectStoreKey,
-		ManagedIdentityIDs:  slices.Clone(n.ManagedIdentityIDs),
+		ErrorMessage:                     n.ErrorMessage,
+		LatestJobID:                      n.LatestJobID,
+		ID:                               n.ID,
+		Status:                           n.Status,
+		DiffSize:                         n.DiffSize,
+		Summary:                          n.Summary,
+		HasChanges:                       n.HasChanges,
+		CacheObjectStoreKey:              n.CacheObjectStoreKey,
+		JSONObjectStoreKey:               n.JSONObjectStoreKey,
+		DiffObjectStoreKey:               n.DiffObjectStoreKey,
+		DependencyLockFileObjectStoreKey: n.DependencyLockFileObjectStoreKey,
+		ManagedIdentityIDs:               slices.Clone(n.ManagedIdentityIDs),
 	}
 }
 
@@ -1135,6 +1138,7 @@ func (n *Plan) ShallowCompare(other RunNode) bool {
 		ptrStringEqual(n.CacheObjectStoreKey, o.CacheObjectStoreKey) &&
 		ptrStringEqual(n.JSONObjectStoreKey, o.JSONObjectStoreKey) &&
 		ptrStringEqual(n.DiffObjectStoreKey, o.DiffObjectStoreKey) &&
+		ptrStringEqual(n.DependencyLockFileObjectStoreKey, o.DependencyLockFileObjectStoreKey) &&
 		ptrStringEqual(n.LatestJobID, o.LatestJobID) &&
 		ptrStringEqual(n.ErrorMessage, o.ErrorMessage) &&
 		slices.Equal(n.ManagedIdentityIDs, o.ManagedIdentityIDs)

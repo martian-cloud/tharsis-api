@@ -67,6 +67,24 @@ func (_m *MockRESTClient) DownloadPlanCache(ctx context.Context, input *Download
 	return r0
 }
 
+// DownloadPlanDependencyLockFile provides a mock function with given fields: ctx, input
+func (_m *MockRESTClient) DownloadPlanDependencyLockFile(ctx context.Context, input *DownloadPlanDependencyLockFileInput) error {
+	ret := _m.Called(ctx, input)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DownloadPlanDependencyLockFile")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, *DownloadPlanDependencyLockFileInput) error); ok {
+		r0 = rf(ctx, input)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
 // DownloadPlanJSON provides a mock function with given fields: ctx, input
 func (_m *MockRESTClient) DownloadPlanJSON(ctx context.Context, input *DownloadPlanJSONInput) error {
 	ret := _m.Called(ctx, input)
@@ -113,6 +131,24 @@ func (_m *MockRESTClient) DownloadStateVersionJSON(ctx context.Context, input *D
 
 	var r0 error
 	if rf, ok := ret.Get(0).(func(context.Context, *DownloadStateVersionJSONInput) error); ok {
+		r0 = rf(ctx, input)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// DownloadWorkspaceDependencyLockFile provides a mock function with given fields: ctx, input
+func (_m *MockRESTClient) DownloadWorkspaceDependencyLockFile(ctx context.Context, input *DownloadWorkspaceDependencyLockFileInput) error {
+	ret := _m.Called(ctx, input)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DownloadWorkspaceDependencyLockFile")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, *DownloadWorkspaceDependencyLockFileInput) error); ok {
 		r0 = rf(ctx, input)
 	} else {
 		r0 = ret.Error(0)
@@ -185,6 +221,24 @@ func (_m *MockRESTClient) UploadPlanData(ctx context.Context, input *UploadPlanD
 
 	var r0 error
 	if rf, ok := ret.Get(0).(func(context.Context, *UploadPlanDataInput) error); ok {
+		r0 = rf(ctx, input)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// UploadPlanDependencyLockFile provides a mock function with given fields: ctx, input
+func (_m *MockRESTClient) UploadPlanDependencyLockFile(ctx context.Context, input *UploadPlanDependencyLockFileInput) error {
+	ret := _m.Called(ctx, input)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UploadPlanDependencyLockFile")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, *UploadPlanDependencyLockFileInput) error); ok {
 		r0 = rf(ctx, input)
 	} else {
 		r0 = ret.Error(0)

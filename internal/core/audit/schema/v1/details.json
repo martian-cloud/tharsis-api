@@ -75,6 +75,7 @@
         "runner_tags":             { "$ref": "#/$defs/runner_tags" },
         "drift_detection_enabled": { "type": ["boolean", "null"] },
         "provider_mirror_enabled": { "type": ["boolean", "null"] },
+        "dependency_lock_file_ignored": { "type": ["boolean", "null"] },
         "output_visibility":       { "$ref": "#/$defs/output_visibility" }
       }
     },
@@ -87,6 +88,7 @@
         "runner_tags":             { "$ref": "#/$defs/runner_tags" },
         "drift_detection_enabled": { "type": ["boolean", "null"] },
         "provider_mirror_enabled": { "type": ["boolean", "null"] },
+        "dependency_lock_file_ignored": { "type": ["boolean", "null"] },
         "output_visibility":       { "$ref": "#/$defs/output_visibility" }
       }
     },
@@ -102,6 +104,7 @@
         "runner_tags":             { "$ref": "#/$defs/runner_tags" },
         "drift_detection_enabled": { "type": ["boolean", "null"] },
         "provider_mirror_enabled": { "type": ["boolean", "null"] },
+        "dependency_lock_file_ignored": { "type": ["boolean", "null"] },
         "output_visibility":       { "$ref": "#/$defs/output_visibility" }
       }
     },
@@ -118,6 +121,7 @@
         "runner_tags":             { "$ref": "#/$defs/runner_tags" },
         "drift_detection_enabled": { "type": ["boolean", "null"] },
         "provider_mirror_enabled": { "type": ["boolean", "null"] },
+        "dependency_lock_file_ignored": { "type": ["boolean", "null"] },
         "output_visibility":       { "$ref": "#/$defs/output_visibility" }
       }
     },

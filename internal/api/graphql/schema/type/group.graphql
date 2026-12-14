@@ -75,6 +75,24 @@ type Group implements Node, Namespace {
     last: Int
     sort: WorkspaceSort
   ): WorkspaceConnection!
+  """
+  Searches the Terraform providers locked by the dependency lock files of workspaces in this group and its
+  subgroups. Needs permission to view the group's state versions.
+  """
+  lockedTerraformProviders(
+    after: String
+    before: String
+    first: Int
+    last: Int
+    sort: LockedTerraformProviderSort
+    providerHostname: String
+    providerNamespace: String
+    providerType: String
+    "A version, which may be a prerelease when versionOperator is EQUAL."
+    version: String
+    "How versions compare with version; defaults to EQUAL. The others take a release version, whose prereleases sort below it."
+    versionOperator: LockedTerraformProviderVersionOperator
+  ): LockedTerraformProviderConnection!
   namespaces(
     after: String
     before: String
@@ -153,6 +171,7 @@ type Group implements Node, Namespace {
   runnerTags: NamespaceRunnerTags!
   driftDetectionEnabled: NamespaceDriftDetectionEnabled!
   providerMirrorEnabled: NamespaceProviderMirrorEnabled!
+  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnored!
   outputVisibility: NamespaceOutputVisibility!
   effectiveCleanupPolicies: [CleanupPolicy!]!
   memberships: [NamespaceMembership!]!
@@ -245,6 +264,7 @@ input CreateGroupInput {
   runnerTags: NamespaceRunnerTagsInput
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   providerMirrorEnabled: NamespaceProviderMirrorEnabledInput
+  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
   outputVisibility: NamespaceOutputVisibilityInput
 }
 
@@ -260,6 +280,7 @@ input UpdateGroupInput {
   runnerTags: NamespaceRunnerTagsInput
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   providerMirrorEnabled: NamespaceProviderMirrorEnabledInput
+  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
   outputVisibility: NamespaceOutputVisibilityInput
 }
 

@@ -86,6 +86,7 @@ interface Namespace {
   runnerTags: NamespaceRunnerTags!
   driftDetectionEnabled: NamespaceDriftDetectionEnabled!
   providerMirrorEnabled: NamespaceProviderMirrorEnabled!
+  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnored!
   outputVisibility: NamespaceOutputVisibility!
   effectiveCleanupPolicies: [CleanupPolicy!]!
 }
@@ -121,6 +122,21 @@ type NamespaceProviderMirrorEnabled {
 input NamespaceProviderMirrorEnabledInput {
   inherit: Boolean!
   enabled: Boolean
+}
+
+"""
+Whether plan runs ignore the workspace's dependency lock file and select the newest provider versions the
+configuration allows. The lock file the plan writes is still saved, and replaces the workspace's when applied.
+"""
+type NamespaceDependencyLockFileIgnored {
+  inherited: Boolean!
+  namespacePath: String!
+  value: Boolean!
+}
+
+input NamespaceDependencyLockFileIgnoredInput {
+  inherit: Boolean!
+  ignored: Boolean
 }
 
 enum NamespaceOutputVisibilityLevel {

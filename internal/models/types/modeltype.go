@@ -73,6 +73,7 @@ var (
 	VCSProviderModelType                     = newModelType(trn.TypeVCSProvider, "VP")
 	WorkspaceAssessmentModelType             = newModelType(trn.TypeWorkspaceAssessment, "WA")
 	WorkspaceModelType                       = newModelType(trn.TypeWorkspace, "W")
+	LockedTerraformProviderModelType         = newModelType(trn.TypeLockedTerraformProvider, "LTP")
 	WorkspaceRoleBindingModelType            = newModelType(trn.TypeWorkspaceRoleBinding, "WRB")
 	WorkspaceVCSProviderLinkModelType        = newModelType(trn.TypeWorkspaceVCSProviderLink, "WPL")
 )

@@ -13,6 +13,36 @@ type MockInheritedSettingResolver struct {
 	mock.Mock
 }
 
+// GetDependencyLockFileIgnored provides a mock function with given fields: ctx, namespace
+func (_m *MockInheritedSettingResolver) GetDependencyLockFileIgnored(ctx context.Context, namespace Namespace) (*DependencyLockFileIgnoredSetting, error) {
+	ret := _m.Called(ctx, namespace)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetDependencyLockFileIgnored")
+	}
+
+	var r0 *DependencyLockFileIgnoredSetting
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, Namespace) (*DependencyLockFileIgnoredSetting, error)); ok {
+		return rf(ctx, namespace)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, Namespace) *DependencyLockFileIgnoredSetting); ok {
+		r0 = rf(ctx, namespace)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*DependencyLockFileIgnoredSetting)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, Namespace) error); ok {
+		r1 = rf(ctx, namespace)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // GetDriftDetectionEnabled provides a mock function with given fields: ctx, namespace
 func (_m *MockInheritedSettingResolver) GetDriftDetectionEnabled(ctx context.Context, namespace Namespace) (*DriftDetectionEnabledSetting, error) {
 	ret := _m.Called(ctx, namespace)

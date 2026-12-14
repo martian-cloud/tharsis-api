@@ -115,6 +115,18 @@ func (r RootResolver) LockWorkspace(ctx context.Context, args *struct{ Input Loc
 	return response, nil
 }
 
+// DeleteWorkspaceDependencyLockFile mutation deletes a workspace's dependency lock file
+func (r RootResolver) DeleteWorkspaceDependencyLockFile(ctx context.Context, args *struct {
+	Input DeleteWorkspaceDependencyLockFileInput
+}) (*WorkspaceMutationPayloadResolver, error) {
+	response, err := deleteWorkspaceDependencyLockFileMutation(ctx, &args.Input)
+	if err != nil {
+		return handleWorkspaceMutationProblem(err, args.Input.ClientMutationID)
+	}
+
+	return response, nil
+}
+
 // UnlockWorkspace mutation unlocks a workspace
 func (r RootResolver) UnlockWorkspace(ctx context.Context, args *struct{ Input UnlockWorkspaceInput }) (*WorkspaceMutationPayloadResolver, error) {
 	response, err := unlockWorkspaceMutation(ctx, &args.Input)

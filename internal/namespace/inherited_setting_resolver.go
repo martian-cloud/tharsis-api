@@ -36,6 +36,13 @@ type ProviderMirrorEnabledSetting struct {
 	Value         bool
 }
 
+// DependencyLockFileIgnoredSetting contains the inherited setting for ignoring the workspace's dependency lock file
+type DependencyLockFileIgnoredSetting struct {
+	Inherited     bool
+	NamespacePath string
+	Value         bool
+}
+
 // NotificationPreferenceSetting contains the inherited setting for user notification preferences
 type NotificationPreferenceSetting struct {
 	Inherited     bool
@@ -56,6 +63,7 @@ type InheritedSettingResolver interface {
 	GetRunnerTags(ctx context.Context, namespace Namespace) (*RunnerTagsSetting, error)
 	GetDriftDetectionEnabled(ctx context.Context, namespace Namespace) (*DriftDetectionEnabledSetting, error)
 	GetProviderMirrorEnabled(ctx context.Context, namespace Namespace) (*ProviderMirrorEnabledSetting, error)
+	GetDependencyLockFileIgnored(ctx context.Context, namespace Namespace) (*DependencyLockFileIgnoredSetting, error)
 	GetOutputVisibility(ctx context.Context, namespace Namespace) (*OutputVisibilitySetting, error)
 	GetNotificationPreference(ctx context.Context, userID string, namespacePath *string) (*NotificationPreferenceSetting, error)
 	GetNotificationPreferences(ctx context.Context, userIDs []string, namespacePath *string) (map[string]*NotificationPreferenceSetting, error)
@@ -237,6 +245,30 @@ func (r *inheritedSettingsResolver) GetProviderMirrorEnabled(ctx context.Context
 	}
 
 	return &ProviderMirrorEnabledSetting{
+		Inherited:     response.inherited,
+		NamespacePath: response.namespacePath,
+		Value:         value,
+	}, nil
+}
+
+func (r *inheritedSettingsResolver) GetDependencyLockFileIgnored(ctx context.Context, namespace Namespace) (*DependencyLockFileIgnoredSetting, error) {
+	response, err := r.getInheritedSetting(ctx, namespace, func(namespace Namespace) (any, bool) {
+		ignored := namespace.DependencyLockFileIgnored()
+		if ignored == nil {
+			return false, false
+		}
+		return *ignored, true
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	value := false
+	if response.value != nil {
+		value = response.value.(bool)
+	}
+
+	return &DependencyLockFileIgnoredSetting{
 		Inherited:     response.inherited,
 		NamespacePath: response.namespacePath,
 		Value:         value,

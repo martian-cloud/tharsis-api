@@ -21,6 +21,53 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// RunGateSortableField defines the fields a paginated list of run gates can be sorted by.
+type RunGateSortableField int32
+
+const (
+	RunGateSortableField_CREATED_AT_ASC  RunGateSortableField = 0
+	RunGateSortableField_CREATED_AT_DESC RunGateSortableField = 1
+)
+
+// Enum value maps for RunGateSortableField.
+var (
+	RunGateSortableField_name = map[int32]string{
+		0: "CREATED_AT_ASC",
+		1: "CREATED_AT_DESC",
+	}
+	RunGateSortableField_value = map[string]int32{
+		"CREATED_AT_ASC":  0,
+		"CREATED_AT_DESC": 1,
+	}
+)
+
+func (x RunGateSortableField) Enum() *RunGateSortableField {
+	p := new(RunGateSortableField)
+	*p = x
+	return p
+}
+
+func (x RunGateSortableField) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RunGateSortableField) Descriptor() protoreflect.EnumDescriptor {
+	return file_run_gate_proto_enumTypes[0].Descriptor()
+}
+
+func (RunGateSortableField) Type() protoreflect.EnumType {
+	return &file_run_gate_proto_enumTypes[0]
+}
+
+func (x RunGateSortableField) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RunGateSortableField.Descriptor instead.
+func (RunGateSortableField) EnumDescriptor() ([]byte, []int) {
+	return file_run_gate_proto_rawDescGZIP(), []int{0}
+}
+
 // RunGateType identifies the kind of policy check a run gate governs.
 type RunGateType int32
 
@@ -55,11 +102,11 @@ func (x RunGateType) String() string {
 }
 
 func (RunGateType) Descriptor() protoreflect.EnumDescriptor {
-	return file_run_gate_proto_enumTypes[0].Descriptor()
+	return file_run_gate_proto_enumTypes[1].Descriptor()
 }
 
 func (RunGateType) Type() protoreflect.EnumType {
-	return &file_run_gate_proto_enumTypes[0]
+	return &file_run_gate_proto_enumTypes[1]
 }
 
 func (x RunGateType) Number() protoreflect.EnumNumber {
@@ -68,7 +115,7 @@ func (x RunGateType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RunGateType.Descriptor instead.
 func (RunGateType) EnumDescriptor() ([]byte, []int) {
-	return file_run_gate_proto_rawDescGZIP(), []int{0}
+	return file_run_gate_proto_rawDescGZIP(), []int{1}
 }
 
 // RunGateStatus represents the status of a run gate.
@@ -111,11 +158,11 @@ func (x RunGateStatus) String() string {
 }
 
 func (RunGateStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_run_gate_proto_enumTypes[1].Descriptor()
+	return file_run_gate_proto_enumTypes[2].Descriptor()
 }
 
 func (RunGateStatus) Type() protoreflect.EnumType {
-	return &file_run_gate_proto_enumTypes[1]
+	return &file_run_gate_proto_enumTypes[2]
 }
 
 func (x RunGateStatus) Number() protoreflect.EnumNumber {
@@ -124,7 +171,7 @@ func (x RunGateStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RunGateStatus.Descriptor instead.
 func (RunGateStatus) EnumDescriptor() ([]byte, []int) {
-	return file_run_gate_proto_rawDescGZIP(), []int{1}
+	return file_run_gate_proto_rawDescGZIP(), []int{2}
 }
 
 // RunGateDecision is the decision recorded on a run gate approval.
@@ -161,11 +208,11 @@ func (x RunGateDecision) String() string {
 }
 
 func (RunGateDecision) Descriptor() protoreflect.EnumDescriptor {
-	return file_run_gate_proto_enumTypes[2].Descriptor()
+	return file_run_gate_proto_enumTypes[3].Descriptor()
 }
 
 func (RunGateDecision) Type() protoreflect.EnumType {
-	return &file_run_gate_proto_enumTypes[2]
+	return &file_run_gate_proto_enumTypes[3]
 }
 
 func (x RunGateDecision) Number() protoreflect.EnumNumber {
@@ -174,7 +221,7 @@ func (x RunGateDecision) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RunGateDecision.Descriptor instead.
 func (RunGateDecision) EnumDescriptor() ([]byte, []int) {
-	return file_run_gate_proto_rawDescGZIP(), []int{2}
+	return file_run_gate_proto_rawDescGZIP(), []int{3}
 }
 
 // RunGateApprovalRule is the approval requirement for a single soft-failed policy on a run gate.
@@ -472,11 +519,118 @@ func (x *OverrideRunGateRequest) GetComment() string {
 	return ""
 }
 
+// GetRunGatesAwaitingMyDecisionRequest is the input for retrieving the caller's approvals inbox.
+type GetRunGatesAwaitingMyDecisionRequest struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	PaginationOptions *PaginationOptions     `protobuf:"bytes,1,opt,name=pagination_options,json=paginationOptions,proto3,oneof" json:"pagination_options,omitempty"`
+	// sort defaults to newest first when omitted.
+	Sort          *RunGateSortableField `protobuf:"varint,2,opt,name=sort,proto3,enum=martiancloud.tharsis.api.run_gate.RunGateSortableField,oneof" json:"sort,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetRunGatesAwaitingMyDecisionRequest) Reset() {
+	*x = GetRunGatesAwaitingMyDecisionRequest{}
+	mi := &file_run_gate_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetRunGatesAwaitingMyDecisionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetRunGatesAwaitingMyDecisionRequest) ProtoMessage() {}
+
+func (x *GetRunGatesAwaitingMyDecisionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_run_gate_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetRunGatesAwaitingMyDecisionRequest.ProtoReflect.Descriptor instead.
+func (*GetRunGatesAwaitingMyDecisionRequest) Descriptor() ([]byte, []int) {
+	return file_run_gate_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *GetRunGatesAwaitingMyDecisionRequest) GetPaginationOptions() *PaginationOptions {
+	if x != nil {
+		return x.PaginationOptions
+	}
+	return nil
+}
+
+func (x *GetRunGatesAwaitingMyDecisionRequest) GetSort() RunGateSortableField {
+	if x != nil && x.Sort != nil {
+		return *x.Sort
+	}
+	return RunGateSortableField_CREATED_AT_ASC
+}
+
+// GetRunGatesAwaitingMyDecisionResponse is the paginated list of run gates awaiting the caller's decision.
+type GetRunGatesAwaitingMyDecisionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunGates      []*RunGate             `protobuf:"bytes,1,rep,name=run_gates,json=runGates,proto3" json:"run_gates,omitempty"`
+	PageInfo      *PageInfo              `protobuf:"bytes,2,opt,name=page_info,json=pageInfo,proto3" json:"page_info,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetRunGatesAwaitingMyDecisionResponse) Reset() {
+	*x = GetRunGatesAwaitingMyDecisionResponse{}
+	mi := &file_run_gate_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetRunGatesAwaitingMyDecisionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetRunGatesAwaitingMyDecisionResponse) ProtoMessage() {}
+
+func (x *GetRunGatesAwaitingMyDecisionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_run_gate_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetRunGatesAwaitingMyDecisionResponse.ProtoReflect.Descriptor instead.
+func (*GetRunGatesAwaitingMyDecisionResponse) Descriptor() ([]byte, []int) {
+	return file_run_gate_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *GetRunGatesAwaitingMyDecisionResponse) GetRunGates() []*RunGate {
+	if x != nil {
+		return x.RunGates
+	}
+	return nil
+}
+
+func (x *GetRunGatesAwaitingMyDecisionResponse) GetPageInfo() *PageInfo {
+	if x != nil {
+		return x.PageInfo
+	}
+	return nil
+}
+
 var File_run_gate_proto protoreflect.FileDescriptor
 
 const file_run_gate_proto_rawDesc = "" +
 	"\n" +
-	"\x0erun_gate.proto\x12!martiancloud.tharsis.api.run_gate\x1a\vactor.proto\x1a\x0emetadata.proto\"v\n" +
+	"\x0erun_gate.proto\x12!martiancloud.tharsis.api.run_gate\x1a\vactor.proto\x1a\x0emetadata.proto\x1a\x10pagination.proto\"v\n" +
 	"\x13RunGateApprovalRule\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12-\n" +
 	"\x12required_approvals\x18\x02 \x01(\x05R\x11requiredApprovals\x12\x1c\n" +
@@ -502,7 +656,18 @@ const file_run_gate_proto_rawDesc = "" +
 	"\agate_id\x18\x01 \x01(\tR\x06gateId\x12\x1d\n" +
 	"\acomment\x18\x02 \x01(\tH\x00R\acomment\x88\x01\x01B\n" +
 	"\n" +
-	"\b_comment*p\n" +
+	"\b_comment\"\x84\x02\n" +
+	"$GetRunGatesAwaitingMyDecisionRequest\x12j\n" +
+	"\x12pagination_options\x18\x01 \x01(\v26.martiancloud.tharsis.api.pagination.PaginationOptionsH\x00R\x11paginationOptions\x88\x01\x01\x12P\n" +
+	"\x04sort\x18\x02 \x01(\x0e27.martiancloud.tharsis.api.run_gate.RunGateSortableFieldH\x01R\x04sort\x88\x01\x01B\x15\n" +
+	"\x13_pagination_optionsB\a\n" +
+	"\x05_sort\"\xbc\x01\n" +
+	"%GetRunGatesAwaitingMyDecisionResponse\x12G\n" +
+	"\trun_gates\x18\x01 \x03(\v2*.martiancloud.tharsis.api.run_gate.RunGateR\brunGates\x12J\n" +
+	"\tpage_info\x18\x02 \x01(\v2-.martiancloud.tharsis.api.pagination.PageInfoR\bpageInfo*?\n" +
+	"\x14RunGateSortableField\x12\x12\n" +
+	"\x0eCREATED_AT_ASC\x10\x00\x12\x13\n" +
+	"\x0fCREATED_AT_DESC\x10\x01*p\n" +
 	"\vRunGateType\x12\x1d\n" +
 	"\x19RUN_GATE_TYPE_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18RUN_GATE_TYPE_OPA_POLICY\x10\x01\x12$\n" +
@@ -516,10 +681,11 @@ const file_run_gate_proto_rawDesc = "" +
 	"\x0fRunGateDecision\x12!\n" +
 	"\x1dRUN_GATE_DECISION_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19RUN_GATE_DECISION_APPROVE\x10\x01\x12\x1c\n" +
-	"\x18RUN_GATE_DECISION_REJECT\x10\x022\xfc\x01\n" +
+	"\x18RUN_GATE_DECISION_REJECT\x10\x022\xb1\x03\n" +
 	"\bRunGates\x12v\n" +
 	"\x0eApproveRunGate\x128.martiancloud.tharsis.api.run_gate.ApproveRunGateRequest\x1a*.martiancloud.tharsis.api.run_gate.RunGate\x12x\n" +
-	"\x0fOverrideRunGate\x129.martiancloud.tharsis.api.run_gate.OverrideRunGateRequest\x1a*.martiancloud.tharsis.api.run_gate.RunGateBIZGgitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/protos/genb\x06proto3"
+	"\x0fOverrideRunGate\x129.martiancloud.tharsis.api.run_gate.OverrideRunGateRequest\x1a*.martiancloud.tharsis.api.run_gate.RunGate\x12\xb2\x01\n" +
+	"\x1dGetRunGatesAwaitingMyDecision\x12G.martiancloud.tharsis.api.run_gate.GetRunGatesAwaitingMyDecisionRequest\x1aH.martiancloud.tharsis.api.run_gate.GetRunGatesAwaitingMyDecisionResponseBIZGgitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/protos/genb\x06proto3"
 
 var (
 	file_run_gate_proto_rawDescOnce sync.Once
@@ -533,35 +699,46 @@ func file_run_gate_proto_rawDescGZIP() []byte {
 	return file_run_gate_proto_rawDescData
 }
 
-var file_run_gate_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_run_gate_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_run_gate_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_run_gate_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_run_gate_proto_goTypes = []any{
-	(RunGateType)(0),               // 0: martiancloud.tharsis.api.run_gate.RunGateType
-	(RunGateStatus)(0),             // 1: martiancloud.tharsis.api.run_gate.RunGateStatus
-	(RunGateDecision)(0),           // 2: martiancloud.tharsis.api.run_gate.RunGateDecision
-	(*RunGateApprovalRule)(nil),    // 3: martiancloud.tharsis.api.run_gate.RunGateApprovalRule
-	(*RunGate)(nil),                // 4: martiancloud.tharsis.api.run_gate.RunGate
-	(*ApproveRunGateRequest)(nil),  // 5: martiancloud.tharsis.api.run_gate.ApproveRunGateRequest
-	(*OverrideRunGateRequest)(nil), // 6: martiancloud.tharsis.api.run_gate.OverrideRunGateRequest
-	(*ResourceMetadata)(nil),       // 7: martiancloud.tharsis.api.metadata.ResourceMetadata
-	(*Actor)(nil),                  // 8: martiancloud.tharsis.api.actor.Actor
+	(RunGateSortableField)(0),                     // 0: martiancloud.tharsis.api.run_gate.RunGateSortableField
+	(RunGateType)(0),                              // 1: martiancloud.tharsis.api.run_gate.RunGateType
+	(RunGateStatus)(0),                            // 2: martiancloud.tharsis.api.run_gate.RunGateStatus
+	(RunGateDecision)(0),                          // 3: martiancloud.tharsis.api.run_gate.RunGateDecision
+	(*RunGateApprovalRule)(nil),                   // 4: martiancloud.tharsis.api.run_gate.RunGateApprovalRule
+	(*RunGate)(nil),                               // 5: martiancloud.tharsis.api.run_gate.RunGate
+	(*ApproveRunGateRequest)(nil),                 // 6: martiancloud.tharsis.api.run_gate.ApproveRunGateRequest
+	(*OverrideRunGateRequest)(nil),                // 7: martiancloud.tharsis.api.run_gate.OverrideRunGateRequest
+	(*GetRunGatesAwaitingMyDecisionRequest)(nil),  // 8: martiancloud.tharsis.api.run_gate.GetRunGatesAwaitingMyDecisionRequest
+	(*GetRunGatesAwaitingMyDecisionResponse)(nil), // 9: martiancloud.tharsis.api.run_gate.GetRunGatesAwaitingMyDecisionResponse
+	(*ResourceMetadata)(nil),                      // 10: martiancloud.tharsis.api.metadata.ResourceMetadata
+	(*Actor)(nil),                                 // 11: martiancloud.tharsis.api.actor.Actor
+	(*PaginationOptions)(nil),                     // 12: martiancloud.tharsis.api.pagination.PaginationOptions
+	(*PageInfo)(nil),                              // 13: martiancloud.tharsis.api.pagination.PageInfo
 }
 var file_run_gate_proto_depIdxs = []int32{
-	7, // 0: martiancloud.tharsis.api.run_gate.RunGate.metadata:type_name -> martiancloud.tharsis.api.metadata.ResourceMetadata
-	0, // 1: martiancloud.tharsis.api.run_gate.RunGate.type:type_name -> martiancloud.tharsis.api.run_gate.RunGateType
-	1, // 2: martiancloud.tharsis.api.run_gate.RunGate.status:type_name -> martiancloud.tharsis.api.run_gate.RunGateStatus
-	3, // 3: martiancloud.tharsis.api.run_gate.RunGate.approval_rules:type_name -> martiancloud.tharsis.api.run_gate.RunGateApprovalRule
-	8, // 4: martiancloud.tharsis.api.run_gate.RunGate.overridden_by_actor:type_name -> martiancloud.tharsis.api.actor.Actor
-	2, // 5: martiancloud.tharsis.api.run_gate.ApproveRunGateRequest.decision:type_name -> martiancloud.tharsis.api.run_gate.RunGateDecision
-	5, // 6: martiancloud.tharsis.api.run_gate.RunGates.ApproveRunGate:input_type -> martiancloud.tharsis.api.run_gate.ApproveRunGateRequest
-	6, // 7: martiancloud.tharsis.api.run_gate.RunGates.OverrideRunGate:input_type -> martiancloud.tharsis.api.run_gate.OverrideRunGateRequest
-	4, // 8: martiancloud.tharsis.api.run_gate.RunGates.ApproveRunGate:output_type -> martiancloud.tharsis.api.run_gate.RunGate
-	4, // 9: martiancloud.tharsis.api.run_gate.RunGates.OverrideRunGate:output_type -> martiancloud.tharsis.api.run_gate.RunGate
-	8, // [8:10] is the sub-list for method output_type
-	6, // [6:8] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	10, // 0: martiancloud.tharsis.api.run_gate.RunGate.metadata:type_name -> martiancloud.tharsis.api.metadata.ResourceMetadata
+	1,  // 1: martiancloud.tharsis.api.run_gate.RunGate.type:type_name -> martiancloud.tharsis.api.run_gate.RunGateType
+	2,  // 2: martiancloud.tharsis.api.run_gate.RunGate.status:type_name -> martiancloud.tharsis.api.run_gate.RunGateStatus
+	4,  // 3: martiancloud.tharsis.api.run_gate.RunGate.approval_rules:type_name -> martiancloud.tharsis.api.run_gate.RunGateApprovalRule
+	11, // 4: martiancloud.tharsis.api.run_gate.RunGate.overridden_by_actor:type_name -> martiancloud.tharsis.api.actor.Actor
+	3,  // 5: martiancloud.tharsis.api.run_gate.ApproveRunGateRequest.decision:type_name -> martiancloud.tharsis.api.run_gate.RunGateDecision
+	12, // 6: martiancloud.tharsis.api.run_gate.GetRunGatesAwaitingMyDecisionRequest.pagination_options:type_name -> martiancloud.tharsis.api.pagination.PaginationOptions
+	0,  // 7: martiancloud.tharsis.api.run_gate.GetRunGatesAwaitingMyDecisionRequest.sort:type_name -> martiancloud.tharsis.api.run_gate.RunGateSortableField
+	5,  // 8: martiancloud.tharsis.api.run_gate.GetRunGatesAwaitingMyDecisionResponse.run_gates:type_name -> martiancloud.tharsis.api.run_gate.RunGate
+	13, // 9: martiancloud.tharsis.api.run_gate.GetRunGatesAwaitingMyDecisionResponse.page_info:type_name -> martiancloud.tharsis.api.pagination.PageInfo
+	6,  // 10: martiancloud.tharsis.api.run_gate.RunGates.ApproveRunGate:input_type -> martiancloud.tharsis.api.run_gate.ApproveRunGateRequest
+	7,  // 11: martiancloud.tharsis.api.run_gate.RunGates.OverrideRunGate:input_type -> martiancloud.tharsis.api.run_gate.OverrideRunGateRequest
+	8,  // 12: martiancloud.tharsis.api.run_gate.RunGates.GetRunGatesAwaitingMyDecision:input_type -> martiancloud.tharsis.api.run_gate.GetRunGatesAwaitingMyDecisionRequest
+	5,  // 13: martiancloud.tharsis.api.run_gate.RunGates.ApproveRunGate:output_type -> martiancloud.tharsis.api.run_gate.RunGate
+	5,  // 14: martiancloud.tharsis.api.run_gate.RunGates.OverrideRunGate:output_type -> martiancloud.tharsis.api.run_gate.RunGate
+	9,  // 15: martiancloud.tharsis.api.run_gate.RunGates.GetRunGatesAwaitingMyDecision:output_type -> martiancloud.tharsis.api.run_gate.GetRunGatesAwaitingMyDecisionResponse
+	13, // [13:16] is the sub-list for method output_type
+	10, // [10:13] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_run_gate_proto_init() }
@@ -571,16 +748,18 @@ func file_run_gate_proto_init() {
 	}
 	file_actor_proto_init()
 	file_metadata_proto_init()
+	file_pagination_proto_init()
 	file_run_gate_proto_msgTypes[1].OneofWrappers = []any{}
 	file_run_gate_proto_msgTypes[2].OneofWrappers = []any{}
 	file_run_gate_proto_msgTypes[3].OneofWrappers = []any{}
+	file_run_gate_proto_msgTypes[4].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_run_gate_proto_rawDesc), len(file_run_gate_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   4,
+			NumEnums:      4,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

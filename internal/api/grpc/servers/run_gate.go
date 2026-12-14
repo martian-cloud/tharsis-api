@@ -3,6 +3,7 @@ package servers
 import (
 	"context"
 
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
@@ -57,6 +58,84 @@ func (s *RunGateServer) OverrideRunGate(ctx context.Context, req *pb.OverrideRun
 	}
 
 	return toPBRunGateWithApprovals(ctx, s.serviceCatalog, gate)
+}
+
+// GetRunGatesAwaitingMyDecision returns the caller's approvals inbox: pending run gates the caller is
+// an eligible, undecided approver for.
+func (s *RunGateServer) GetRunGatesAwaitingMyDecision(ctx context.Context, req *pb.GetRunGatesAwaitingMyDecisionRequest) (*pb.GetRunGatesAwaitingMyDecisionResponse, error) {
+	paginationOpts, err := fromPBPaginationOptions(req.GetPaginationOptions())
+	if err != nil {
+		return nil, err
+	}
+
+	input := &run.GetRunGatesAwaitingDecisionInput{
+		PaginationOptions: paginationOpts,
+	}
+
+	// The proto enum's zero value is ascending, so only pass an explicit sort and otherwise keep the
+	// service's newest-first default.
+	if req.Sort != nil {
+		sort := db.RunGateSortableField(req.GetSort().String())
+		input.Sort = &sort
+	}
+
+	result, err := s.serviceCatalog.RunService.GetRunGatesAwaitingDecision(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+
+	gates := result.RunGates
+
+	// One batched call for the page's approvals; toPBRunGateWithApprovals would cost a lookup per gate.
+	approvalsByGateID := map[string][]models.RunGateApproval{}
+	if len(gates) > 0 {
+		gateIDs := make([]string, len(gates))
+		for i := range gates {
+			gateIDs[i] = gates[i].Metadata.ID
+		}
+
+		approvals, aErr := s.serviceCatalog.RunService.GetRunGateApprovalsForApprover(ctx, gateIDs)
+		if aErr != nil {
+			return nil, aErr
+		}
+
+		for _, approval := range approvals {
+			approvalsByGateID[approval.RunGateID] = append(approvalsByGateID[approval.RunGateID], approval)
+		}
+	}
+
+	pbGates := make([]*pb.RunGate, len(gates))
+	for i := range gates {
+		pbGates[i] = toPBRunGate(&gates[i], approvalsByGateID[gates[i].Metadata.ID])
+	}
+
+	totalCount, err := result.PageInfo.TotalCount(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	pageInfo := &pb.PageInfo{
+		HasNextPage:     result.PageInfo.HasNextPage,
+		HasPreviousPage: result.PageInfo.HasPreviousPage,
+		TotalCount:      totalCount,
+	}
+
+	if len(gates) > 0 {
+		pageInfo.StartCursor, err = result.PageInfo.Cursor(&gates[0])
+		if err != nil {
+			return nil, err
+		}
+
+		pageInfo.EndCursor, err = result.PageInfo.Cursor(&gates[len(gates)-1])
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return &pb.GetRunGatesAwaitingMyDecisionResponse{
+		RunGates: pbGates,
+		PageInfo: pageInfo,
+	}, nil
 }
 
 // toPBRunGateWithApprovals loads a gate's approvals so its per-rule approval counts can be reported.

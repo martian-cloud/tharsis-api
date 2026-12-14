@@ -5,6 +5,7 @@ import { Suspense } from 'react'
 import { useFragment, useLazyLoadQuery } from 'react-relay/hooks';
 import GroupGeneralSettings from './GroupGeneralSettings';
 import GroupRunnerSettings from './GroupRunnerSettings';
+import GroupRunSettings from './GroupRunSettings';
 import GroupAdvancedSettings from './GroupAdvancedSettings';
 import { GroupSettingsFragment_group$key } from './__generated__/GroupSettingsFragment_group.graphql'
 import { GroupSettingsQuery } from './__generated__/GroupSettingsQuery.graphql'
@@ -83,6 +84,7 @@ function GroupSettingsContent({ groupId }: GroupSettingsContentProps) {
             ...GroupGeneralSettingsFragment_group
             ...GroupAdvancedSettingsFragment_group
             ...GroupRunnerSettingsFragment_group
+            ...GroupRunSettingsFragment_group
             ...GroupDriftDetectionSettingsFragment_group
             ...GroupProviderMirrorSettingsFragment_group
             ...GroupOutputVisibilitySettingsFragment_group
@@ -99,6 +101,8 @@ function GroupSettingsContent({ groupId }: GroupSettingsContentProps) {
             <GroupGeneralSettings fragmentRef={data} />
             <StyledDivider />
             <GroupRunnerSettings fragmentRef={data} />
+            <StyledDivider />
+            <GroupRunSettings fragmentRef={data} />
             <StyledDivider />
             <GroupDriftDetectionSettings fragmentRef={data} />
             <StyledDivider />

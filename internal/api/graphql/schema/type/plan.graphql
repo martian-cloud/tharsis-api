@@ -107,4 +107,6 @@ type Plan {
       reason: "Field has been moved to the PlanSummary type and will be removed in an upcoming release"
     )
   checkResults: [TerraformCheckResult!]!
+  "The dependency lock file (.terraform.lock.hcl) the plan used, if it had one. The apply restores it."
+  dependencyLockFile: String @complexity(value: 5)
 }

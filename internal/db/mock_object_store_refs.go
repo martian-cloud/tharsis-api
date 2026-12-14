@@ -97,6 +97,24 @@ func (_m *MockObjectStoreRefs) LinkRef(ctx context.Context, objectKey string, ow
 	return r0
 }
 
+// UnlinkRef provides a mock function with given fields: ctx, objectKey, owner
+func (_m *MockObjectStoreRefs) UnlinkRef(ctx context.Context, objectKey string, owner ObjectStoreRefOwner) error {
+	ret := _m.Called(ctx, objectKey, owner)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UnlinkRef")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, string, ObjectStoreRefOwner) error); ok {
+		r0 = rf(ctx, objectKey, owner)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
 // NewMockObjectStoreRefs creates a new instance of MockObjectStoreRefs. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
 // The first argument is typically a *testing.T value.
 func NewMockObjectStoreRefs(t interface {

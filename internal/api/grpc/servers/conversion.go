@@ -93,3 +93,16 @@ func toPBPackageVersion(packageVersion *models.PackageVersion) *pb.PackageVersio
 		ShaSum:    packageVersion.GetSHASumHex(),
 	}
 }
+
+// applyDependencyLockFileIgnored matches GraphQL: inherit clears the setting, ignored pins it, and anything else
+// (inherit false or no value) leaves it unchanged.
+func applyDependencyLockFileIgnored(input *pb.NamespaceDependencyLockFileIgnoredInput, target **bool) {
+	switch v := input.GetValue().(type) {
+	case *pb.NamespaceDependencyLockFileIgnoredInput_Inherit:
+		if v.Inherit {
+			*target = nil
+		}
+	case *pb.NamespaceDependencyLockFileIgnoredInput_Ignored:
+		*target = &v.Ignored
+	}
+}

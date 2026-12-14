@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<dceb399a94c2db142d543757d5a5d0e2>>
+ * @generated SignedSource<<e3699e4940088e988383419b45eb97a9>>
  * @lightSyntaxTransform
  */
 
@@ -8,12 +8,12 @@
 // @ts-nocheck
 
 import { ConcreteRequest } from 'relay-runtime';
-export type AuditEventSearchBarActorsQuery$variables = {
+export type auditEventSearchFieldsActorsQuery$variables = {
   groupPath: string;
   hasGroup: boolean;
   search: string;
 };
-export type AuditEventSearchBarActorsQuery$data = {
+export type auditEventSearchFieldsActorsQuery$data = {
   readonly group?: {
     readonly serviceAccounts: {
       readonly edges: ReadonlyArray<{
@@ -33,9 +33,9 @@ export type AuditEventSearchBarActorsQuery$data = {
     } | null | undefined> | null | undefined;
   };
 };
-export type AuditEventSearchBarActorsQuery = {
-  response: AuditEventSearchBarActorsQuery$data;
-  variables: AuditEventSearchBarActorsQuery$variables;
+export type auditEventSearchFieldsActorsQuery = {
+  response: auditEventSearchFieldsActorsQuery$data;
+  variables: auditEventSearchFieldsActorsQuery$variables;
 };
 
 const node: ConcreteRequest = (function(){
@@ -180,7 +180,7 @@ return {
     ],
     "kind": "Fragment",
     "metadata": null,
-    "name": "AuditEventSearchBarActorsQuery",
+    "name": "auditEventSearchFieldsActorsQuery",
     "selections": [
       (v6/*:: as any*/),
       {
@@ -214,7 +214,7 @@ return {
       (v1/*:: as any*/)
     ],
     "kind": "Operation",
-    "name": "AuditEventSearchBarActorsQuery",
+    "name": "auditEventSearchFieldsActorsQuery",
     "selections": [
       (v6/*:: as any*/),
       {
@@ -240,16 +240,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "03eaa6d105e83229cf6540003b525886",
+    "cacheID": "983b3f0dc0d95a18351ca7bf3ab3edf1",
     "id": null,
     "metadata": {},
-    "name": "AuditEventSearchBarActorsQuery",
+    "name": "auditEventSearchFieldsActorsQuery",
     "operationKind": "query",
-    "text": "query AuditEventSearchBarActorsQuery(\n  $search: String!\n  $groupPath: String!\n  $hasGroup: Boolean!\n) {\n  users(first: 50, search: $search) {\n    edges {\n      node {\n        id\n        username\n      }\n    }\n  }\n  group(fullPath: $groupPath) @include(if: $hasGroup) {\n    serviceAccounts(first: 50, search: $search, includeInherited: true) {\n      edges {\n        node {\n          id\n          resourcePath\n        }\n      }\n    }\n    id\n  }\n}\n"
+    "text": "query auditEventSearchFieldsActorsQuery(\n  $search: String!\n  $groupPath: String!\n  $hasGroup: Boolean!\n) {\n  users(first: 50, search: $search) {\n    edges {\n      node {\n        id\n        username\n      }\n    }\n  }\n  group(fullPath: $groupPath) @include(if: $hasGroup) {\n    serviceAccounts(first: 50, search: $search, includeInherited: true) {\n      edges {\n        node {\n          id\n          resourcePath\n        }\n      }\n    }\n    id\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "9a0e3a5ba9084fc72cceeed8180ab190";
+(node as any).hash = "24124b08c8088835e7dc448bb3d2ad69";
 
 export default node;

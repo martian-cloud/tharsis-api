@@ -109,6 +109,36 @@ func (_m *MockArtifactStore) GetConfigurationVersion(ctx context.Context, config
 	return r0, r1, r2
 }
 
+// GetDependencyLockFile provides a mock function with given fields: ctx, key
+func (_m *MockArtifactStore) GetDependencyLockFile(ctx context.Context, key string) (io.ReadCloser, error) {
+	ret := _m.Called(ctx, key)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetDependencyLockFile")
+	}
+
+	var r0 io.ReadCloser
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, string) (io.ReadCloser, error)); ok {
+		return rf(ctx, key)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, string) io.ReadCloser); ok {
+		r0 = rf(ctx, key)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(io.ReadCloser)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = rf(ctx, key)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // GetPlanCache provides a mock function with given fields: ctx, run
 func (_m *MockArtifactStore) GetPlanCache(ctx context.Context, run *models.Run) (io.ReadCloser, error) {
 	ret := _m.Called(ctx, run)
@@ -362,6 +392,43 @@ func (_m *MockArtifactStore) UploadPlanCache(ctx context.Context, run *models.Ru
 
 	if len(ret) == 0 {
 		panic("no return value specified for UploadPlanCache")
+	}
+
+	var r0 db.RetainObjectRefFunc
+	var r1 string
+	var r2 error
+	if rf, ok := ret.Get(0).(func(context.Context, *models.Run, io.Reader) (db.RetainObjectRefFunc, string, error)); ok {
+		return rf(ctx, run, body)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, *models.Run, io.Reader) db.RetainObjectRefFunc); ok {
+		r0 = rf(ctx, run, body)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(db.RetainObjectRefFunc)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, *models.Run, io.Reader) string); ok {
+		r1 = rf(ctx, run, body)
+	} else {
+		r1 = ret.Get(1).(string)
+	}
+
+	if rf, ok := ret.Get(2).(func(context.Context, *models.Run, io.Reader) error); ok {
+		r2 = rf(ctx, run, body)
+	} else {
+		r2 = ret.Error(2)
+	}
+
+	return r0, r1, r2
+}
+
+// UploadPlanDependencyLockFile provides a mock function with given fields: ctx, run, body
+func (_m *MockArtifactStore) UploadPlanDependencyLockFile(ctx context.Context, run *models.Run, body io.Reader) (db.RetainObjectRefFunc, string, error) {
+	ret := _m.Called(ctx, run, body)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UploadPlanDependencyLockFile")
 	}
 
 	var r0 db.RetainObjectRefFunc

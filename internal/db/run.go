@@ -117,35 +117,36 @@ func (s nodeIDFilterSet) includes(id string) bool {
 // runNode is the internal DB representation of a run_nodes row. All plan_* columns are nullable
 // (only plan nodes populate them), so the type-specific fields are pointers.
 type runNode struct {
-	LatestJobID          *string
-	ErrorMessage         *string
-	TriggeredBy          sql.NullString
-	TriggeredByActorType sql.NullString
-	TriggeredByActorID   sql.NullString
-	TriggeredByActorTRN  sql.NullString
-	Comment              *string
-	CheckType            *string
-	StageName            *string
-	Policies             []byte
-	MessagesSummary      []byte
-	ManagedIdentityIDs   []byte
-	CacheObjectStoreKey  *string
-	JSONObjectStoreKey   *string
-	DiffObjectStoreKey   *string
-	HasChanges           *bool
-	DiffSize             *int
-	ResourceAdditions    *int32
-	ResourceChanges      *int32
-	ResourceDestructions *int32
-	ResourceImports      *int32
-	ResourceDrift        *int32
-	OutputAdditions      *int32
-	OutputChanges        *int32
-	OutputDestructions   *int32
-	ID                   string
-	RunID                string
-	Type                 string
-	Status               string
+	LatestJobID                      *string
+	ErrorMessage                     *string
+	TriggeredBy                      sql.NullString
+	TriggeredByActorType             sql.NullString
+	TriggeredByActorID               sql.NullString
+	TriggeredByActorTRN              sql.NullString
+	Comment                          *string
+	CheckType                        *string
+	StageName                        *string
+	Policies                         []byte
+	MessagesSummary                  []byte
+	ManagedIdentityIDs               []byte
+	CacheObjectStoreKey              *string
+	JSONObjectStoreKey               *string
+	DiffObjectStoreKey               *string
+	DependencyLockFileObjectStoreKey *string
+	HasChanges                       *bool
+	DiffSize                         *int
+	ResourceAdditions                *int32
+	ResourceChanges                  *int32
+	ResourceDestructions             *int32
+	ResourceImports                  *int32
+	ResourceDrift                    *int32
+	OutputAdditions                  *int32
+	OutputChanges                    *int32
+	OutputDestructions               *int32
+	ID                               string
+	RunID                            string
+	Type                             string
+	Status                           string
 }
 
 // runNodeInstance represents a single run_nodes row of a given kind on a run. A kind may yield
@@ -193,23 +194,24 @@ var runNodeKinds = []runNodeKind{
 				},
 				contentColumns: func() (goqu.Record, error) {
 					return goqu.Record{
-						"status":                      string(p.Status),
-						"latest_job_id":               p.LatestJobID,
-						"error_message":               p.ErrorMessage,
-						"plan_has_changes":            p.HasChanges,
-						"plan_diff_size":              p.DiffSize,
-						"plan_resource_additions":     p.Summary.ResourceAdditions,
-						"plan_resource_changes":       p.Summary.ResourceChanges,
-						"plan_resource_destructions":  p.Summary.ResourceDestructions,
-						"plan_resource_imports":       p.Summary.ResourceImports,
-						"plan_resource_drift":         p.Summary.ResourceDrift,
-						"plan_output_additions":       p.Summary.OutputAdditions,
-						"plan_output_changes":         p.Summary.OutputChanges,
-						"plan_output_destructions":    p.Summary.OutputDestructions,
-						"plan_cache_object_store_key": p.CacheObjectStoreKey,
-						"plan_json_object_store_key":  p.JSONObjectStoreKey,
-						"plan_diff_object_store_key":  p.DiffObjectStoreKey,
-						"managed_identity_ids":        marshalManagedIdentityIDs(p.ManagedIdentityIDs),
+						"status":                                     string(p.Status),
+						"latest_job_id":                              p.LatestJobID,
+						"error_message":                              p.ErrorMessage,
+						"plan_has_changes":                           p.HasChanges,
+						"plan_diff_size":                             p.DiffSize,
+						"plan_resource_additions":                    p.Summary.ResourceAdditions,
+						"plan_resource_changes":                      p.Summary.ResourceChanges,
+						"plan_resource_destructions":                 p.Summary.ResourceDestructions,
+						"plan_resource_imports":                      p.Summary.ResourceImports,
+						"plan_resource_drift":                        p.Summary.ResourceDrift,
+						"plan_output_additions":                      p.Summary.OutputAdditions,
+						"plan_output_changes":                        p.Summary.OutputChanges,
+						"plan_output_destructions":                   p.Summary.OutputDestructions,
+						"plan_cache_object_store_key":                p.CacheObjectStoreKey,
+						"plan_json_object_store_key":                 p.JSONObjectStoreKey,
+						"plan_diff_object_store_key":                 p.DiffObjectStoreKey,
+						"plan_dependency_lock_file_object_store_key": p.DependencyLockFileObjectStoreKey,
+						"managed_identity_ids":                       marshalManagedIdentityIDs(p.ManagedIdentityIDs),
 					}, nil
 				},
 				sortOrder: sortOrderPlan,
@@ -241,6 +243,7 @@ var runNodeKinds = []runNodeKind{
 			plan.CacheObjectStoreKey = n.CacheObjectStoreKey
 			plan.JSONObjectStoreKey = n.JSONObjectStoreKey
 			plan.DiffObjectStoreKey = n.DiffObjectStoreKey
+			plan.DependencyLockFileObjectStoreKey = n.DependencyLockFileObjectStoreKey
 			ids, err := unmarshalManagedIdentityIDs(n.ManagedIdentityIDs)
 			if err != nil {
 				return errors.Wrap(err, "failed to decode managed identity ids of plan %s", n.ID)
@@ -501,6 +504,7 @@ var runNodeColumns = []struct {
 	{"plan_cache_object_store_key", func(n *runNode) any { return &n.CacheObjectStoreKey }},
 	{"plan_json_object_store_key", func(n *runNode) any { return &n.JSONObjectStoreKey }},
 	{"plan_diff_object_store_key", func(n *runNode) any { return &n.DiffObjectStoreKey }},
+	{"plan_dependency_lock_file_object_store_key", func(n *runNode) any { return &n.DependencyLockFileObjectStoreKey }},
 	{"managed_identity_ids", func(n *runNode) any { return &n.ManagedIdentityIDs }},
 }
 

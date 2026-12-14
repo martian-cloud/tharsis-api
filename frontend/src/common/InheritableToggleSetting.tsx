@@ -19,8 +19,9 @@ interface Props {
     setting: Setting;
     formData: FormData;
     onChange: (data: FormData) => void;
-    onSave: () => void;
-    isSaving: boolean;
+    // Without onSave there is no Save button, for a setting that is saved with the rest of its form.
+    onSave?: () => void;
+    isSaving?: boolean;
     error?: MutationError;
     toggleTitle: string;
     inheritedLabel: string;
@@ -117,7 +118,7 @@ function InheritableToggleSetting({
                 />
                 {formData.enabled && enabledContent}
             </Box>}
-            <Box>
+            {onSave && <Box>
                 <Button
                     sx={{ mt: 2 }}
                     size="small"
@@ -129,7 +130,7 @@ function InheritableToggleSetting({
                 >
                     Save changes
                 </Button>
-            </Box>
+            </Box>}
         </Box>
     );
 }

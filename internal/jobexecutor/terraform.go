@@ -1,8 +1,10 @@
 package jobexecutor
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,13 +29,17 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 	"github.com/hashicorp/terraform-config-inspect/tfconfig"
+	tfaddr "github.com/hashicorp/terraform-registry-address"
+	svchost "github.com/hashicorp/terraform-svchost"
 	"github.com/martian-cloud/terraform-exec/tfexec"
 	"github.com/zclconf/go-cty/cty"
 
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/workspace/inventory"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/jobexecutor/jobclient"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/jobexecutor/joblogger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/module"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/client"
 	pb "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/protos/gen"
 )
 
@@ -51,6 +58,8 @@ terraform {
 
 	// Job property key for provider mirror enabled setting
 	jobPropertyProviderMirrorEnabled = "providerMirrorEnabled"
+	// Job property key for the ignore dependency lock file setting
+	jobPropertyDependencyLockFileIgnored = "dependencyLockFileIgnored"
 
 	// Terraform variable suffix for write-only version variables that are automatically injected
 	writeOnlyVariableSuffix = "_wo_version"
@@ -58,12 +67,21 @@ terraform {
 	// Ephemeral input minimum version
 	ephemeralInputCapabilityMinimumTerraformVersion = "1.11"
 
+	// Dependency lock file minimum version
+	dependencyLockFileCapabilityMinimumTerraformVersion = "0.14"
+
 	// sslCertFileEnvVar is the environment variable for specifying a custom CA certificate file
 	sslCertFileEnvVar = "SSL_CERT_FILE"
+
+	dependencyLockFileName = ".terraform.lock.hcl"
+
+	// emptyDependencyLockFile is what init writes once a configuration no longer uses any provider.
+	emptyDependencyLockFile = "# This file is maintained automatically by \"terraform init\".\n# Manual edits may be lost in future updates.\n"
 )
 
 type capabilities struct {
-	ephemeralInputs bool
+	ephemeralInputs    bool
+	dependencyLockFile bool
 }
 
 func newCapabilities(terraformVersion *version.Version) (*capabilities, error) {
@@ -72,8 +90,14 @@ func newCapabilities(terraformVersion *version.Version) (*capabilities, error) {
 		return nil, err
 	}
 
+	minimumDependencyLockFileVersion, err := version.NewVersion(dependencyLockFileCapabilityMinimumTerraformVersion)
+	if err != nil {
+		return nil, err
+	}
+
 	return &capabilities{
-		ephemeralInputs: terraformVersion.GreaterThanOrEqual(minimumEphemeralInputsVersion),
+		ephemeralInputs:    terraformVersion.GreaterThanOrEqual(minimumEphemeralInputsVersion),
+		dependencyLockFile: terraformVersion.GreaterThanOrEqual(minimumDependencyLockFileVersion),
 	}, nil
 }
 
@@ -406,27 +430,11 @@ func (t *terraformWorkspace) init(ctx context.Context) (*tfexec.Terraform, error
 
 	tf.SetLogger(log.Default())
 
-	// If we're doing a module source, we have to do two init operations.
-	// The first init operation uses FromModule and backend=false to download the module.
-	// Then, the override file is written.
-	// The second init operation has no init options.
-	// If we're doing a configuration version, the first init operation is skipped.
-
+	// A module is copied into workspaceDir, so from here on module and configuration version runs are alike.
 	if resolvedModuleSource != nil {
-		err = tf.Init(t.cancellableCtx, // Use cancellable context here so that init command can be manually cancelled
-			tfexec.FromModule(*resolvedModuleSource), // Add a -from-module init option.  (Don't try to url.QueryEscape it.)
-			tfexec.Backend(false),                    // Nullify any backend in the original module.
-		)
-		if isCancellationError(err) {
-			return nil, fmt.Errorf("job cancelled while first terraform init command was in progress")
-		} else if err != nil {
-			if strings.Contains(err.Error(), "Checksums did not match") && t.run.ModuleDigest != nil {
-				return nil, fmt.Errorf(
-					"failed to download root module: checksum did not match expected value of %s",
-					*t.run.ModuleDigest,
-				)
-			}
-			return nil, fmt.Errorf("failed to download root module %v", err)
+		t.jobLogger.Infof("Downloading module %s", *t.run.ModuleSource)
+		if err = t.downloadModule(execPath, *resolvedModuleSource); err != nil {
+			return nil, err
 		}
 	}
 
@@ -436,9 +444,11 @@ func (t *terraformWorkspace) init(ctx context.Context) (*tfexec.Terraform, error
 		return nil, err
 	}
 
-	// These output redirections must be done _AFTER_ the above init operation
-	// (which is done only for module source jobs) or Terraform logs the full
-	// final URL that contains a valid (even if temporary) token.
+	usedWorkspaceLockFile, err := t.resolveDependencyLockFile(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	tf.SetStdout(t.jobLogger)
 	tf.SetStderr(t.jobLogger)
 
@@ -449,7 +459,6 @@ func (t *terraformWorkspace) init(ctx context.Context) (*tfexec.Terraform, error
 	}
 
 	// If a current workspace state exists, download it to workspaceDir.
-	// This must happen after the first init or remote module source download refuses to try.
 	if t.workspace.CurrentStateVersionId != "" {
 		if err = t.downloadCurrentStateVersion(ctx); err != nil {
 			return nil, err
@@ -461,6 +470,9 @@ func (t *terraformWorkspace) init(ctx context.Context) (*tfexec.Terraform, error
 	if isCancellationError(err) {
 		return nil, fmt.Errorf("job cancelled while terraform init command was in progress")
 	} else if err != nil {
+		if usedWorkspaceLockFile && isLockedVersionConstraintError(err) {
+			t.jobLogger.Errorf("The workspace's dependency lock file selects a provider version the configuration no longer allows. Delete the workspace's lock file, or turn on the Ignore Dependency Lock File setting, so the next run selects new versions")
+		}
 		return nil, fmt.Errorf("failed to run init command %v", err)
 	}
 
@@ -577,6 +589,176 @@ func (t *terraformWorkspace) downloadCurrentStateVersion(ctx context.Context) er
 	defer stateFile.Close()
 
 	return t.client.DownloadStateVersion(ctx, t.workspace.CurrentStateVersionId, stateFile)
+}
+
+// resolveDependencyLockFile puts the .terraform.lock.hcl that init should use into workspaceDir. It reports
+// whether that is the workspace's lock file.
+func (t *terraformWorkspace) resolveDependencyLockFile(ctx context.Context) (bool, error) {
+	lockFilePath := filepath.Join(t.workspaceDir, dependencyLockFileName)
+
+	if t.job.Type == string(models.JobApplyType) {
+		// Terraform refuses to apply unless the lock matches the one embedded in the plan.
+		found, err := t.writeDependencyLockFile(lockFilePath, func(w io.Writer) error {
+			return t.client.DownloadPlanDependencyLockFile(ctx, t.run.PlanId, w)
+		})
+		if err != nil {
+			return false, fmt.Errorf("failed to download the plan's dependency lock file: %v", err)
+		}
+		if found {
+			t.jobLogger.Infof("Using the plan's dependency lock file")
+		}
+		// Without one, the plan predates this feature or had no lock file, so it never used the workspace's.
+		return false, nil
+	}
+
+	source := "configuration"
+	if t.run.ModuleSource != nil {
+		source = "module"
+	}
+
+	_, err := os.Stat(lockFilePath)
+	if err != nil && !os.IsNotExist(err) {
+		return false, fmt.Errorf("failed to check for a dependency lock file: %v", err)
+	}
+	sourceHasLockFile := err == nil
+
+	if propValue, ok := t.job.Properties[jobPropertyDependencyLockFileIgnored]; ok {
+		ignored, pErr := strconv.ParseBool(propValue)
+		if pErr != nil {
+			return false, fmt.Errorf("invalid value for job property %s: %v", jobPropertyDependencyLockFileIgnored, pErr)
+		}
+		if ignored {
+			// The plan still uploads the lock file init writes, so applying it replaces the workspace's.
+			if sourceHasLockFile {
+				t.jobLogger.Infof("Ignoring the workspace's dependency lock file and using the %s's", source)
+			} else {
+				t.jobLogger.Infof("Ignoring the workspace's dependency lock file, so the newest allowed provider versions are selected")
+			}
+			return false, nil
+		}
+	}
+
+	var sourceLockFile []byte
+	if sourceHasLockFile {
+		// Best effort: it is only compared with the workspace's for the warning below.
+		sourceLockFile, _ = os.ReadFile(lockFilePath) // nosemgrep: gosec.G304-1
+	}
+
+	// The workspace's copy wins: a committed lock file is often left over from early local testing and never
+	// updated, while the workspace's tracks what applied runs actually used.
+	found, err := t.writeDependencyLockFile(lockFilePath, func(w io.Writer) error {
+		return t.client.DownloadWorkspaceDependencyLockFile(ctx, t.workspace.Metadata.Id, w)
+	})
+	if err != nil {
+		return false, fmt.Errorf("failed to download the workspace's dependency lock file: %v", err)
+	}
+
+	switch {
+	case found && sourceHasLockFile:
+		t.jobLogger.Warningf("WARNING: The %s includes a dependency lock file (%s); the workspace's lock file is used instead. Delete the workspace's lock file, or turn on the Ignore Dependency Lock File setting, to use the %s's.%s",
+			source, dependencyLockFileName, source, t.lockedVersionDifferences(source, sourceLockFile, lockFilePath))
+	case found:
+		t.jobLogger.Infof("Using workspace dependency lock file")
+	case sourceHasLockFile:
+		// The plan uploads whatever init leaves here, so this file becomes the workspace's lock file once applied.
+		t.jobLogger.Infof("The workspace has no dependency lock file, so the %s's is used", source)
+	}
+
+	return found, nil
+}
+
+// lockedVersionDifferences describes, for the overwrite warning, the providers the source's lock file pinned at a
+// different version than the workspace's now in lockFilePath. It returns "" when either can't be read.
+func (t *terraformWorkspace) lockedVersionDifferences(source string, sourceLockFile []byte, lockFilePath string) string {
+	workspaceLockFile, err := os.ReadFile(lockFilePath) // nosemgrep: gosec.G304-1
+	if err != nil {
+		return ""
+	}
+	sourceProviders, err := inventory.ParseDependencyLockFile(sourceLockFile)
+	if err != nil {
+		return ""
+	}
+	workspaceProviders, err := inventory.ParseDependencyLockFile(workspaceLockFile)
+	if err != nil {
+		return ""
+	}
+
+	sourceVersions := make(map[string]string, len(sourceProviders))
+	for _, p := range sourceProviders {
+		sourceVersions[lockedProviderAddress(p)] = p.Version
+	}
+
+	// A provider only the source locked has no workspace version to compare; init selects it fresh.
+	var differences []string
+	for _, p := range workspaceProviders {
+		address := lockedProviderAddress(p)
+		if v, ok := sourceVersions[address]; ok && v != p.Version {
+			differences = append(differences, fmt.Sprintf("  %s: workspace %s, %s %s", address, p.Version, source, v))
+		}
+	}
+
+	if len(differences) == 0 {
+		return " Both pin the same provider versions."
+	}
+	slices.Sort(differences)
+	return "\nProvider versions that differ:\n" + strings.Join(differences, "\n")
+}
+
+func lockedProviderAddress(p inventory.ParsedProvider) string {
+	return tfaddr.NewProvider(svchost.Hostname(p.Hostname), p.Namespace, p.Type).ForDisplay()
+}
+
+// isLockedVersionConstraintError reports whether init failed because a locked provider version no longer
+// satisfies the configuration's constraints.
+func isLockedVersionConstraintError(err error) bool {
+	// The error carries Terraform's stderr, whose diagnostics are wrapped and boxed with │.
+	msg := strings.Join(strings.Fields(strings.ReplaceAll(err.Error(), "│", " ")), " ")
+	return strings.Contains(msg, "does not match configured version constraint")
+}
+
+// uploadDependencyLockFile stores the lock file init left in workspaceDir on the plan.
+func (t *terraformWorkspace) uploadDependencyLockFile(ctx context.Context, planID string) error {
+	if !t.capabilities.dependencyLockFile {
+		// Terraform before 0.14 has no lock file; uploading nothing leaves the workspace's alone.
+		return nil
+	}
+
+	var body io.Reader
+	lockFile, err := os.Open(filepath.Join(t.workspaceDir, dependencyLockFileName)) // nosemgrep: gosec.G304-1
+	switch {
+	case os.IsNotExist(err):
+		// init writes no file for a configuration without providers unless it started from one. Upload an
+		// empty one so applying the run clears the workspace's lock file and providers.
+		body = strings.NewReader(emptyDependencyLockFile)
+	case err != nil:
+		return fmt.Errorf("failed to open dependency lock file: %v", err)
+	default:
+		defer lockFile.Close()
+		body = lockFile
+	}
+
+	if err = t.client.UploadPlanDependencyLockFile(ctx, planID, body); err != nil {
+		return fmt.Errorf("failed to upload dependency lock file: %v", err)
+	}
+
+	return nil
+}
+
+// writeDependencyLockFile downloads into memory first so a missing lock file never truncates an existing one.
+func (t *terraformWorkspace) writeDependencyLockFile(path string, download func(io.Writer) error) (bool, error) {
+	var buf bytes.Buffer
+	if err := download(&buf); err != nil {
+		if errors.Is(err, client.ErrDependencyLockFileNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		return false, err
+	}
+
+	return true, nil
 }
 
 // removeStateFiles removes any Terraform state files from the workspace directory

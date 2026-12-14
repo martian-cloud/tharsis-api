@@ -119,6 +119,7 @@ func TestGroupConstructors(t *testing.T) {
 	rootWithSettings.EnableDriftDetection = &enabled
 	rootWithSettings.EnableProviderMirror = &disabled
 	rootWithSettings.OutputVisibility = &visibility
+	rootWithSettings.IgnoreDependencyLockFile = &enabled
 
 	updated := *subgroup
 	updated.Description = "new"
@@ -126,6 +127,7 @@ func TestGroupConstructors(t *testing.T) {
 	updated.EnableDriftDetection = &enabled
 	updated.EnableProviderMirror = &disabled
 	updated.OutputVisibility = &visibility
+	updated.IgnoreDependencyLockFile = &enabled
 
 	newParent := groupTestGroup(groupTestNewParentID, "", "globex")
 	movedWithin := groupTestGroup(groupTestGroupID, groupTestNewParentID, "acme/other/app")
@@ -140,7 +142,7 @@ func TestGroupConstructors(t *testing.T) {
 			namespace: "acme/team/app",
 			targets:   []audit.Target{subgroupTarget},
 			details: `{"runner_tags":null,"drift_detection_enabled":null,"provider_mirror_enabled":null,` +
-				`"output_visibility":null}`,
+				`"output_visibility":null,"dependency_lock_file_ignored":null}`,
 			expect: &groupTestActivity{
 				action: models.ActionCreate, targetType: models.TargetGroup, targetID: groupTestGroupID,
 				namespacePath: "acme/team/app",
@@ -153,7 +155,7 @@ func TestGroupConstructors(t *testing.T) {
 			namespace: "acme",
 			targets:   []audit.Target{rootTarget},
 			details: `{"runner_tags":["linux"],"drift_detection_enabled":true,"provider_mirror_enabled":false,` +
-				`"output_visibility":"direct_group_only"}`,
+				`"output_visibility":"direct_group_only","dependency_lock_file_ignored":true}`,
 			expect: &groupTestActivity{
 				action: models.ActionCreate, targetType: models.TargetGroup, targetID: groupTestRootID, namespacePath: "acme",
 			},
@@ -166,8 +168,9 @@ func TestGroupConstructors(t *testing.T) {
 			targets:   []audit.Target{subgroupTarget},
 			// An empty runner tag list is recorded, since it differs from an inherited one.
 			details: `{"changed_fields":["description","runner_tags","drift_detection_enabled",` +
-				`"provider_mirror_enabled","output_visibility"],"runner_tags":[],"drift_detection_enabled":true,` +
-				`"provider_mirror_enabled":false,"output_visibility":"direct_group_only"}`,
+				`"provider_mirror_enabled","output_visibility","dependency_lock_file_ignored"],"runner_tags":[],` +
+				`"drift_detection_enabled":true,"provider_mirror_enabled":false,"output_visibility":"direct_group_only",` +
+				`"dependency_lock_file_ignored":true}`,
 			expect: &groupTestActivity{
 				action: models.ActionUpdate, targetType: models.TargetGroup, targetID: groupTestGroupID,
 				namespacePath: "acme/team/app",
@@ -180,7 +183,7 @@ func TestGroupConstructors(t *testing.T) {
 			namespace: "acme/team/app",
 			targets:   []audit.Target{subgroupTarget},
 			details: `{"changed_fields":[],"runner_tags":[],"drift_detection_enabled":true,` +
-				`"provider_mirror_enabled":false,"output_visibility":"direct_group_only"}`,
+				`"provider_mirror_enabled":false,"output_visibility":"direct_group_only","dependency_lock_file_ignored":true}`,
 			expect: &groupTestActivity{
 				action: models.ActionUpdate, targetType: models.TargetGroup, targetID: groupTestGroupID,
 				namespacePath: "acme/team/app",

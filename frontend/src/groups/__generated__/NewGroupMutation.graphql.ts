@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e5570cd8b06f0c83f74c5d788aa472a0>>
+ * @generated SignedSource<<611462a9311e944a9bef3a5ae55a8217>>
  * @lightSyntaxTransform
  */
 
@@ -12,6 +12,7 @@ export type NamespaceOutputVisibilityLevel = "direct_group_and_subgroups" | "dir
 export type ProblemType = "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN" | "NOT_FOUND" | "SERVICE_UNAVAILABLE" | "%future added value";
 export type CreateGroupInput = {
   clientMutationId?: string | null | undefined;
+  dependencyLockFileIgnored?: NamespaceDependencyLockFileIgnoredInput | null | undefined;
   description: string;
   driftDetectionEnabled?: NamespaceDriftDetectionEnabledInput | null | undefined;
   name: string;
@@ -20,6 +21,10 @@ export type CreateGroupInput = {
   parentPath?: string | null | undefined;
   providerMirrorEnabled?: NamespaceProviderMirrorEnabledInput | null | undefined;
   runnerTags?: NamespaceRunnerTagsInput | null | undefined;
+};
+export type NamespaceDependencyLockFileIgnoredInput = {
+  ignored?: boolean | null | undefined;
+  inherit: boolean;
 };
 export type NamespaceDriftDetectionEnabledInput = {
   enabled?: boolean | null | undefined;

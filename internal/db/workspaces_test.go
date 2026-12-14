@@ -162,6 +162,7 @@ func TestWorkspaces_UpdateWorkspace(t *testing.T) {
 			workspaceToUpdate.Metadata.ID = test.workspaceID
 			workspaceToUpdate.Metadata.Version = test.version
 			workspaceToUpdate.Description = test.description
+			workspaceToUpdate.DependencyLockFileObjectStoreKey = new("lock-key")
 
 			updatedWorkspace, err := testClient.client.Workspaces.UpdateWorkspace(ctx, &workspaceToUpdate)
 
@@ -174,6 +175,7 @@ func TestWorkspaces_UpdateWorkspace(t *testing.T) {
 			require.NotNil(t, updatedWorkspace)
 
 			assert.Equal(t, test.description, updatedWorkspace.Description)
+			assert.Equal(t, new("lock-key"), updatedWorkspace.DependencyLockFileObjectStoreKey)
 			assert.Equal(t, createdWorkspace.Metadata.Version+1, updatedWorkspace.Metadata.Version)
 		})
 	}

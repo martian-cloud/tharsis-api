@@ -54,6 +54,7 @@ const (
 	TypeGPGKey                          Type = "gpg_key"
 	TypeGroup                           Type = "group"
 	TypeJob                             Type = "job"
+	TypeLockedTerraformProvider         Type = "locked_terraform_provider"
 	TypeLogStream                       Type = "log_stream"
 	TypeLogStreamChunk                  Type = "log_stream_chunk"
 	TypeMaintenanceMode                 Type = "maintenance_mode"

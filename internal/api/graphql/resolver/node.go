@@ -331,6 +331,18 @@ func (r *NodeResolver) ToWorkspace() (*WorkspaceResolver, bool) {
 	}
 }
 
+// ToLockedTerraformProvider resolver
+func (r *NodeResolver) ToLockedTerraformProvider() (*LockedTerraformProviderResolver, bool) {
+	switch res := r.result.(type) {
+	case *LockedTerraformProviderResolver:
+		return res, true
+	case *models.LockedTerraformProvider:
+		return &LockedTerraformProviderResolver{provider: res}, true
+	default:
+		return nil, false
+	}
+}
+
 // ToWorkspaceAssessment resolver
 func (r *NodeResolver) ToWorkspaceAssessment() (*WorkspaceAssessmentResolver, bool) {
 	switch res := r.result.(type) {

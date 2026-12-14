@@ -82,6 +82,7 @@ function AuditEventToolbar({ value, onChange, maxDays, actorGroupPath, context, 
                     actorGroupPath={actorGroupPath}
                     context={context}
                     linkErrors={linkErrors}
+                    sx={{ flex: '1 1 340px', minWidth: 0 }}
                 />
                 <TextField
                     select

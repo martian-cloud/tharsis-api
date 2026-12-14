@@ -997,6 +997,7 @@ type CreateGPGKeyPayload {
 
 input CreateGroupInput {
   clientMutationId: String
+  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
   description: String!
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   name: String!
@@ -1425,6 +1426,7 @@ type CreateVCSRunPayload {
 
 input CreateWorkspaceInput {
   clientMutationId: String
+  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
   description: String!
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   groupId: String
@@ -1767,6 +1769,17 @@ type DeleteVCSProviderPayload {
   vcsProvider: VCSProvider
 }
 
+input DeleteWorkspaceDependencyLockFileInput {
+  clientMutationId: String
+  workspaceId: String!
+}
+
+type DeleteWorkspaceDependencyLockFilePayload {
+  clientMutationId: String
+  problems: [Problem!]!
+  workspace: Workspace
+}
+
 input DeleteWorkspaceInput {
   clientMutationId: String
   force: Boolean
@@ -2033,6 +2046,7 @@ type Group implements Namespace & Node {
   auditEvents(after: String, filter: AuditEventFilter, first: Int): AuditEventConnection!
   createdBy: String! @deprecated(reason: "Use createdByActor instead.")
   createdByActor: Actor
+  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnored!
   descendentGroups(after: String, before: String, first: Int, last: Int, sort: GroupSort): GroupConnection!
   description: String!
   driftDetectionEnabled: NamespaceDriftDetectionEnabled!
@@ -2042,6 +2056,7 @@ type Group implements Namespace & Node {
   gpgKeys(after: String, before: String, first: Int, includeInherited: Boolean, last: Int, sort: GPGKeySort): GPGKeyConnection!
   hasChildren: Boolean!
   id: ID!
+  lockedTerraformProviders(after: String, before: String, first: Int, last: Int, providerHostname: String, providerNamespace: String, providerType: String, sort: LockedTerraformProviderSort, version: String, versionOperator: LockedTerraformProviderVersionOperator): LockedTerraformProviderConnection!
   managedIdentities(after: String, before: String, first: Int, includeInherited: Boolean, last: Int, search: String, sort: ManagedIdentitySort): ManagedIdentityConnection!
   memberships: [NamespaceMembership!]!
   metadata: ResourceMetadata!
@@ -2278,6 +2293,47 @@ type LockWorkspacePayload {
   clientMutationId: String
   problems: [Problem!]!
   workspace: Workspace
+}
+
+type LockedTerraformProvider implements Node {
+  constraints: String
+  hashes: [String!]!
+  hostname: String!
+  id: ID!
+  metadata: ResourceMetadata!
+  namespace: String!
+  source: String!
+  type: String!
+  version: String!
+  workspace: Workspace!
+}
+
+type LockedTerraformProviderConnection {
+  edges: [LockedTerraformProviderEdge]
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type LockedTerraformProviderEdge {
+  cursor: String!
+  node: LockedTerraformProvider
+}
+
+enum LockedTerraformProviderSort {
+  CREATED_AT_ASC
+  CREATED_AT_DESC
+  PROVIDER_TYPE_ASC
+  PROVIDER_TYPE_DESC
+  WORKSPACE_PATH_ASC
+  WORKSPACE_PATH_DESC
+}
+
+enum LockedTerraformProviderVersionOperator {
+  EQUAL
+  GREATER_THAN
+  GREATER_THAN_OR_EQUAL
+  LESS_THAN
+  LESS_THAN_OR_EQUAL
 }
 
 type MCPServerConfig {
@@ -2540,6 +2596,7 @@ type Mutation {
   deleteUser(input: DeleteUserInput!): DeleteUserPayload!
   deleteVCSProvider(input: DeleteVCSProviderInput!): DeleteVCSProviderPayload!
   deleteWorkspace(input: DeleteWorkspaceInput!): DeleteWorkspacePayload!
+  deleteWorkspaceDependencyLockFile(input: DeleteWorkspaceDependencyLockFileInput!): DeleteWorkspaceDependencyLockFilePayload!
   deleteWorkspaceVCSProviderLink(input: DeleteWorkspaceVCSProviderLinkInput!): DeleteWorkspaceVCSProviderLinkPayload!
   destroyWorkspace(input: DestroyWorkspaceInput!): DestroyWorkspacePayload!
   disableMaintenanceMode(input: DisableMaintenanceModeInput!): DisableMaintenanceModePayload!
@@ -2602,6 +2659,7 @@ type Mutation {
 interface Namespace {
   activityEvents(actions: [ActivityEventAction!], after: String, before: String, first: Int, includeNested: Boolean, last: Int, serviceAccountId: String, serviceAccountPath: String, sort: ActivityEventSort, targetTypes: [ActivityEventTargetType!], timeRangeEnd: Time, timeRangeStart: Time, userId: String, username: String): ActivityEventConnection!
   auditEvents(after: String, filter: AuditEventFilter, first: Int): AuditEventConnection!
+  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnored!
   description: String!
   driftDetectionEnabled: NamespaceDriftDetectionEnabled!
   effectiveCleanupPolicies: [CleanupPolicy!]!
@@ -2623,6 +2681,17 @@ type NamespaceConnection {
   edges: [NamespaceEdge]
   pageInfo: PageInfo!
   totalCount: Int!
+}
+
+type NamespaceDependencyLockFileIgnored {
+  inherited: Boolean!
+  namespacePath: String!
+  value: Boolean!
+}
+
+input NamespaceDependencyLockFileIgnoredInput {
+  ignored: Boolean
+  inherit: Boolean!
 }
 
 type NamespaceDriftDetectionEnabled {
@@ -2961,6 +3030,7 @@ type Plan {
   changes: PlanChanges
   checkResults: [TerraformCheckResult!]!
   currentJob: Job
+  dependencyLockFile: String
   diffSize: Int!
   errorMessage: String
   hasChanges: Boolean!
@@ -4515,6 +4585,7 @@ input UpdateFederatedRegistryInput {
 
 input UpdateGroupInput {
   clientMutationId: String
+  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
   description: String
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   groupPath: String
@@ -4753,6 +4824,7 @@ type UpdateVCSProviderPayload {
 
 input UpdateWorkspaceInput {
   clientMutationId: String
+  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
   description: String
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   id: String
@@ -5025,6 +5097,8 @@ type Workspace implements Namespace & Node {
   currentApplyRun: Run
   currentJob: Job @deprecated(reason: "The workspace no longer tracks a current job after the run refactor; this is always null. Use currentApplyRun instead.")
   currentStateVersion: StateVersion
+  dependencyLockFile: String
+  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnored!
   description: String!
   destroyed: Boolean!
   dirtyState: Boolean!
@@ -5033,9 +5107,11 @@ type Workspace implements Namespace & Node {
   fullPath: String!
   group: Group!
   groupPath: String!
+  hasDependencyLockFile: Boolean!
   id: ID!
   labels: [WorkspaceLabel!]!
   locked: Boolean!
+  lockedTerraformProviders(after: String, before: String, first: Int, last: Int, sort: LockedTerraformProviderSort): LockedTerraformProviderConnection!
   managedIdentities(after: String, before: String, first: Int, includeInherited: Boolean, last: Int, search: String, sort: ManagedIdentitySort): ManagedIdentityConnection!
   maxJobDuration: Int!
   memberships: [NamespaceMembership!]!

@@ -509,6 +509,11 @@ func (r *GroupResolver) ProviderMirrorEnabled(ctx context.Context) (*namespace.P
 	return getServiceCatalog(ctx).GroupService.GetProviderMirrorEnabledSetting(ctx, r.group)
 }
 
+// DependencyLockFileIgnored resolver
+func (r *GroupResolver) DependencyLockFileIgnored(ctx context.Context) (*namespace.DependencyLockFileIgnoredSetting, error) {
+	return getServiceCatalog(ctx).GroupService.GetDependencyLockFileIgnoredSetting(ctx, r.group)
+}
+
 // OutputVisibility resolver
 func (r *GroupResolver) OutputVisibility(ctx context.Context) (*namespace.OutputVisibilitySetting, error) {
 	return getServiceCatalog(ctx).GroupService.GetOutputVisibilitySetting(ctx, r.group)
@@ -708,7 +713,9 @@ type CreateGroupInput struct {
 	DriftDetectionEnabled *NamespaceDriftDetectionEnabledInput
 	ProviderMirrorEnabled *NamespaceProviderMirrorEnabledInput
 	OutputVisibility      *NamespaceOutputVisibilityInput
-	Description           string
+	// DependencyLockFileIgnored stops plan runs from restoring workspaces' lock files.
+	DependencyLockFileIgnored *NamespaceDependencyLockFileIgnoredInput
+	Description               string
 }
 
 // UpdateGroupInput contains the input for updating a group
@@ -722,6 +729,8 @@ type UpdateGroupInput struct {
 	DriftDetectionEnabled *NamespaceDriftDetectionEnabledInput
 	ProviderMirrorEnabled *NamespaceProviderMirrorEnabledInput
 	OutputVisibility      *NamespaceOutputVisibilityInput
+	// DependencyLockFileIgnored stops plan runs from restoring workspaces' lock files.
+	DependencyLockFileIgnored *NamespaceDependencyLockFileIgnoredInput
 }
 
 // DeleteGroupInput contains the input for deleting a group
@@ -785,6 +794,10 @@ func createGroupMutation(ctx context.Context, input *CreateGroupInput) (*GroupMu
 		if input.ProviderMirrorEnabled.Enabled != nil {
 			groupCreateOptions.EnableProviderMirror = input.ProviderMirrorEnabled.Enabled
 		}
+	}
+
+	if err := input.DependencyLockFileIgnored.apply(&groupCreateOptions.IgnoreDependencyLockFile); err != nil {
+		return nil, err
 	}
 
 	if input.OutputVisibility != nil {
@@ -895,6 +908,10 @@ func updateGroupMutation(ctx context.Context, input *UpdateGroupInput) (*GroupMu
 		if input.ProviderMirrorEnabled.Inherit {
 			group.EnableProviderMirror = nil
 		}
+	}
+
+	if err = input.DependencyLockFileIgnored.apply(&group.IgnoreDependencyLockFile); err != nil {
+		return nil, err
 	}
 
 	if input.OutputVisibility != nil {

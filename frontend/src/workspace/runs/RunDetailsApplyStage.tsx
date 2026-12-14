@@ -21,6 +21,7 @@ import RunDetailsStageHeader from './RunDetailsStageHeader';
 import RunDetailsStageJobsCard from './RunDetailsStageJobsCard';
 import RunDetailsStageLogsPending from './RunDetailsStageLogsPending';
 import RunDetailsStageStatusCard from './RunDetailsStageStatusCard';
+import RunDetailsPlanLockFile from './RunDetailsPlanLockFile';
 import RunDetailsStageTabEmptyState from './RunDetailsStageTabEmptyState';
 import RunStageStatusTypes from './RunStageStatusTypes';
 import RunVariables from './RunVariables';
@@ -96,7 +97,7 @@ function RunDetailsApplyStage(props: Props) {
     // The tab lives in the URL like the plan stage's. Sanitize it: a stale value
     // carried over from the plan page (e.g. ?tab=changes) falls back to logs.
     const tabParam = searchParams.get('tab');
-    const tab = tabParam === 'variables' || tabParam === 'state' || tabParam === 'resources' ? tabParam : 'logs';
+    const tab = tabParam === 'variables' || tabParam === 'state' || tabParam === 'resources' || tabParam === 'lockfile' ? tabParam : 'logs';
 
     const data = useFragment<RunDetailsApplyStageFragment_apply$key>(
         graphql`
@@ -387,6 +388,7 @@ function RunDetailsApplyStage(props: Props) {
                         <Tab label="Logs" value="logs" />
                         <Tab label="Variables" value="variables" />
                         <Tab label="State" value="state" />
+                        <Tab label="Lock File" value="lockfile" />
                         <Tab label="Resource Usage" value="resources" />
                     </Tabs>
                 </Box>
@@ -420,6 +422,13 @@ function RunDetailsApplyStage(props: Props) {
                     }}>
                         <RunDetailsStageTabEmptyState message={stateEmptyMessage} />
                     </Box>)}
+                {tab === 'lockfile' && <Box sx={{
+                    marginTop: 2
+                }}>
+                    <Suspense fallback={<Box sx={{ minHeight: 120, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><CircularProgress /></Box>}>
+                        <RunDetailsPlanLockFile runId={data.id} stage="apply" />
+                    </Suspense>
+                </Box>}
                 {tab === 'resources' && <Box sx={{
                     marginTop: 2
                 }}>

@@ -16,7 +16,8 @@ import {
     LanConnect as ServiceAccountIcon,
     CubeOutline as TerraformModuleIcon,
     SourceMerge as VCSProviderIcon,
-    DeleteClockOutline as CleanupPolicyIcon
+    DeleteClockOutline as CleanupPolicyIcon,
+    ClipboardListOutline as InventoryIcon
 } from 'mdi-material-ui';
 import { Link } from 'react-router-dom';
 import Drawer from '../common/Drawer';
@@ -37,6 +38,7 @@ const NAV_SECTIONS = [
             { route: 'activity', label: 'Activity', icon: <ActivityIcon /> },
             { route: 'runs', label: 'Runs', icon: <RunIcon /> },
             { route: 'variables', label: 'Variables', icon: <VariablesIcon /> },
+            { route: 'inventory', label: 'Inventory', icon: <InventoryIcon /> },
         ],
     },
     {

@@ -531,3 +531,109 @@ func TestUploadPlanCache(t *testing.T) {
 		})
 	}
 }
+
+func TestUploadPlanDependencyLockFile(t *testing.T) {
+	tests := []struct {
+		name          string
+		retErr        error
+		expectErrCode errors.CodeType
+	}{
+		{
+			name: "success",
+		},
+		{
+			name:          "internal error",
+			retErr:        errInternal,
+			expectErrCode: errors.EInternal,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			run := models.Run{Metadata: models.ResourceMetadata{ID: "run-1"}, WorkspaceID: "ws-1"}
+
+			var uploadedKey string
+			mockObjectStore := objectstore.NewMockObjectStore(t)
+			mockObjectStore.On("UploadObject", mock.Anything, mock.Anything, mock.Anything).
+				Run(func(args mock.Arguments) {
+					uploadedKey = args.Get(1).(string)
+				}).Return(test.retErr)
+
+			mockRefs := db.NewMockObjectStoreRefs(t)
+			if test.retErr == nil {
+				mockRefs.On("LinkRef", mock.Anything, mock.Anything, db.ObjectStoreRefOwnerRun, run.Metadata.ID).Return(nil)
+			}
+
+			store := NewArtifactStore(mockObjectStore, mockRefs)
+			retainFn, key, err := store.UploadPlanDependencyLockFile(ctx, &run, bytes.NewBufferString("# lock"))
+			if test.expectErrCode != "" {
+				assert.Equal(t, test.expectErrCode, errors.ErrorCode(err))
+				return
+			}
+			require.NoError(t, err)
+
+			assert.Equal(t, uploadedKey, key)
+			assert.True(t, strings.HasPrefix(key, "workspaces/ws-1/runs/run-1/plan/"), "unexpected key %q", key)
+			assert.True(t, strings.HasSuffix(key, ".lock.hcl"), "unexpected key %q", key)
+			assert.NoError(t, retainFn(ctx, run.Metadata.ID))
+
+			// Each upload gets a fresh key.
+			_, secondKey, err := store.UploadPlanDependencyLockFile(ctx, &run, bytes.NewBufferString("# lock"))
+			require.NoError(t, err)
+			assert.NotEqual(t, key, secondKey)
+		})
+	}
+}
+
+func TestGetDependencyLockFile(t *testing.T) {
+	key := "workspaces/ws-1/runs/run-1/plan/abc.lock.hcl"
+
+	type testCase struct {
+		name            string
+		retErr          error
+		expectErrorCode errors.CodeType
+	}
+
+	testCases := []testCase{
+		{
+			name: "returns the lock file",
+		},
+		{
+			// Otherwise the runner would read a missing object as "no lock file".
+			name:            "a missing object is data loss, not not-found",
+			retErr:          errNotFound,
+			expectErrorCode: errors.EDataLoss,
+		},
+		{
+			name:            "other errors are returned as is",
+			retErr:          errInternal,
+			expectErrorCode: errors.EInternal,
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			mockObjectStore := objectstore.NewMockObjectStore(t)
+			var output *objectstore.GetObjectStreamOutput
+			if test.retErr == nil {
+				output = &objectstore.GetObjectStreamOutput{Body: io.NopCloser(strings.NewReader("# lock"))}
+			}
+			mockObjectStore.On("GetObjectStream", mock.Anything, key, mock.Anything).Return(output, test.retErr)
+
+			body, err := NewArtifactStore(mockObjectStore, nil).GetDependencyLockFile(context.Background(), key)
+			if test.expectErrorCode != "" {
+				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				return
+			}
+			require.NoError(t, err)
+			defer body.Close()
+
+			buf, err := io.ReadAll(body)
+			require.NoError(t, err)
+			assert.Equal(t, "# lock", string(buf))
+		})
+	}
+}

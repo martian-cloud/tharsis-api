@@ -19,8 +19,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	RunGates_ApproveRunGate_FullMethodName  = "/martiancloud.tharsis.api.run_gate.RunGates/ApproveRunGate"
-	RunGates_OverrideRunGate_FullMethodName = "/martiancloud.tharsis.api.run_gate.RunGates/OverrideRunGate"
+	RunGates_ApproveRunGate_FullMethodName                = "/martiancloud.tharsis.api.run_gate.RunGates/ApproveRunGate"
+	RunGates_OverrideRunGate_FullMethodName               = "/martiancloud.tharsis.api.run_gate.RunGates/OverrideRunGate"
+	RunGates_GetRunGatesAwaitingMyDecision_FullMethodName = "/martiancloud.tharsis.api.run_gate.RunGates/GetRunGatesAwaitingMyDecision"
 )
 
 // RunGatesClient is the client API for RunGates service.
@@ -35,6 +36,9 @@ type RunGatesClient interface {
 	ApproveRunGate(ctx context.Context, in *ApproveRunGateRequest, opts ...grpc.CallOption) (*RunGate, error)
 	// OverrideRunGate clears a pending run gate without collecting the approvals its rules require.
 	OverrideRunGate(ctx context.Context, in *OverrideRunGateRequest, opts ...grpc.CallOption) (*RunGate, error)
+	// GetRunGatesAwaitingMyDecision returns the caller's approvals inbox: pending run gates the caller
+	// is an eligible approver for and has not yet decided. Supports user and service-account callers.
+	GetRunGatesAwaitingMyDecision(ctx context.Context, in *GetRunGatesAwaitingMyDecisionRequest, opts ...grpc.CallOption) (*GetRunGatesAwaitingMyDecisionResponse, error)
 }
 
 type runGatesClient struct {
@@ -65,6 +69,16 @@ func (c *runGatesClient) OverrideRunGate(ctx context.Context, in *OverrideRunGat
 	return out, nil
 }
 
+func (c *runGatesClient) GetRunGatesAwaitingMyDecision(ctx context.Context, in *GetRunGatesAwaitingMyDecisionRequest, opts ...grpc.CallOption) (*GetRunGatesAwaitingMyDecisionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetRunGatesAwaitingMyDecisionResponse)
+	err := c.cc.Invoke(ctx, RunGates_GetRunGatesAwaitingMyDecision_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // RunGatesServer is the server API for RunGates service.
 // All implementations must embed UnimplementedRunGatesServer
 // for forward compatibility.
@@ -77,6 +91,9 @@ type RunGatesServer interface {
 	ApproveRunGate(context.Context, *ApproveRunGateRequest) (*RunGate, error)
 	// OverrideRunGate clears a pending run gate without collecting the approvals its rules require.
 	OverrideRunGate(context.Context, *OverrideRunGateRequest) (*RunGate, error)
+	// GetRunGatesAwaitingMyDecision returns the caller's approvals inbox: pending run gates the caller
+	// is an eligible approver for and has not yet decided. Supports user and service-account callers.
+	GetRunGatesAwaitingMyDecision(context.Context, *GetRunGatesAwaitingMyDecisionRequest) (*GetRunGatesAwaitingMyDecisionResponse, error)
 	mustEmbedUnimplementedRunGatesServer()
 }
 
@@ -92,6 +109,9 @@ func (UnimplementedRunGatesServer) ApproveRunGate(context.Context, *ApproveRunGa
 }
 func (UnimplementedRunGatesServer) OverrideRunGate(context.Context, *OverrideRunGateRequest) (*RunGate, error) {
 	return nil, status.Error(codes.Unimplemented, "method OverrideRunGate not implemented")
+}
+func (UnimplementedRunGatesServer) GetRunGatesAwaitingMyDecision(context.Context, *GetRunGatesAwaitingMyDecisionRequest) (*GetRunGatesAwaitingMyDecisionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRunGatesAwaitingMyDecision not implemented")
 }
 func (UnimplementedRunGatesServer) mustEmbedUnimplementedRunGatesServer() {}
 func (UnimplementedRunGatesServer) testEmbeddedByValue()                  {}
@@ -150,6 +170,24 @@ func _RunGates_OverrideRunGate_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RunGates_GetRunGatesAwaitingMyDecision_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRunGatesAwaitingMyDecisionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RunGatesServer).GetRunGatesAwaitingMyDecision(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RunGates_GetRunGatesAwaitingMyDecision_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RunGatesServer).GetRunGatesAwaitingMyDecision(ctx, req.(*GetRunGatesAwaitingMyDecisionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // RunGates_ServiceDesc is the grpc.ServiceDesc for RunGates service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -164,6 +202,10 @@ var RunGates_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OverrideRunGate",
 			Handler:    _RunGates_OverrideRunGate_Handler,
+		},
+		{
+			MethodName: "GetRunGatesAwaitingMyDecision",
+			Handler:    _RunGates_GetRunGatesAwaitingMyDecision_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

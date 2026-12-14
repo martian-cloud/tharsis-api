@@ -110,6 +110,36 @@ func (_m *MockService) CreateWorkspace(ctx context.Context, workspace *models.Wo
 	return r0, r1
 }
 
+// DeleteDependencyLockFile provides a mock function with given fields: ctx, workspace
+func (_m *MockService) DeleteDependencyLockFile(ctx context.Context, workspace *models.Workspace) (*models.Workspace, error) {
+	ret := _m.Called(ctx, workspace)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DeleteDependencyLockFile")
+	}
+
+	var r0 *models.Workspace
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, *models.Workspace) (*models.Workspace, error)); ok {
+		return rf(ctx, workspace)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, *models.Workspace) *models.Workspace); ok {
+		r0 = rf(ctx, workspace)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*models.Workspace)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, *models.Workspace) error); ok {
+		r1 = rf(ctx, workspace)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // DeleteWorkspace provides a mock function with given fields: ctx, workspace, force
 func (_m *MockService) DeleteWorkspace(ctx context.Context, workspace *models.Workspace, force bool) error {
 	ret := _m.Called(ctx, workspace, force)
@@ -278,6 +308,66 @@ func (_m *MockService) GetCurrentWorkspaceOutputs(ctx context.Context, workspace
 	return r0, r1
 }
 
+// GetDependencyLockFile provides a mock function with given fields: ctx, workspaceID
+func (_m *MockService) GetDependencyLockFile(ctx context.Context, workspaceID string) (io.ReadCloser, error) {
+	ret := _m.Called(ctx, workspaceID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetDependencyLockFile")
+	}
+
+	var r0 io.ReadCloser
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, string) (io.ReadCloser, error)); ok {
+		return rf(ctx, workspaceID)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, string) io.ReadCloser); ok {
+		r0 = rf(ctx, workspaceID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(io.ReadCloser)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = rf(ctx, workspaceID)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// GetDependencyLockFileIgnoredSetting provides a mock function with given fields: ctx, workspace
+func (_m *MockService) GetDependencyLockFileIgnoredSetting(ctx context.Context, workspace *models.Workspace) (*namespace.DependencyLockFileIgnoredSetting, error) {
+	ret := _m.Called(ctx, workspace)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetDependencyLockFileIgnoredSetting")
+	}
+
+	var r0 *namespace.DependencyLockFileIgnoredSetting
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, *models.Workspace) (*namespace.DependencyLockFileIgnoredSetting, error)); ok {
+		return rf(ctx, workspace)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, *models.Workspace) *namespace.DependencyLockFileIgnoredSetting); ok {
+		r0 = rf(ctx, workspace)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*namespace.DependencyLockFileIgnoredSetting)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, *models.Workspace) error); ok {
+		r1 = rf(ctx, workspace)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // GetDriftDetectionEnabledSetting provides a mock function with given fields: ctx, workspace
 func (_m *MockService) GetDriftDetectionEnabledSetting(ctx context.Context, workspace *models.Workspace) (*namespace.DriftDetectionEnabledSetting, error) {
 	ret := _m.Called(ctx, workspace)
@@ -301,6 +391,66 @@ func (_m *MockService) GetDriftDetectionEnabledSetting(ctx context.Context, work
 
 	if rf, ok := ret.Get(1).(func(context.Context, *models.Workspace) error); ok {
 		r1 = rf(ctx, workspace)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// GetLockedTerraformProviderByID provides a mock function with given fields: ctx, id
+func (_m *MockService) GetLockedTerraformProviderByID(ctx context.Context, id string) (*models.LockedTerraformProvider, error) {
+	ret := _m.Called(ctx, id)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetLockedTerraformProviderByID")
+	}
+
+	var r0 *models.LockedTerraformProvider
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, string) (*models.LockedTerraformProvider, error)); ok {
+		return rf(ctx, id)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, string) *models.LockedTerraformProvider); ok {
+		r0 = rf(ctx, id)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*models.LockedTerraformProvider)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = rf(ctx, id)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// GetLockedTerraformProviders provides a mock function with given fields: ctx, input
+func (_m *MockService) GetLockedTerraformProviders(ctx context.Context, input *GetLockedTerraformProvidersInput) (*db.LockedTerraformProvidersResult, error) {
+	ret := _m.Called(ctx, input)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetLockedTerraformProviders")
+	}
+
+	var r0 *db.LockedTerraformProvidersResult
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, *GetLockedTerraformProvidersInput) (*db.LockedTerraformProvidersResult, error)); ok {
+		return rf(ctx, input)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, *GetLockedTerraformProvidersInput) *db.LockedTerraformProvidersResult); ok {
+		r0 = rf(ctx, input)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*db.LockedTerraformProvidersResult)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, *GetLockedTerraformProvidersInput) error); ok {
+		r1 = rf(ctx, input)
 	} else {
 		r1 = ret.Error(1)
 	}
