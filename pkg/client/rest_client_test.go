@@ -739,3 +739,79 @@ func newTFEDiscoveryTestClient(t *testing.T, server *httptest.Server) *restClien
 		serviceDiscoverer: mockDiscoverer,
 	}
 }
+
+func TestUploadPlanDependencyLockFile(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPut, r.Method)
+		assert.Equal(t, "/v1/plans/plan-123/dependency_lock_file", r.URL.Path)
+		body, _ := io.ReadAll(r.Body)
+		assert.Equal(t, "lock", string(body))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	client, err := NewRESTClient(&RESTClientConfig{Endpoint: server.URL, TokenResolver: &mockTokenResolver{token: "test-token"}, UserAgent: ptr.String("test")})
+	require.NoError(t, err)
+
+	err = client.UploadPlanDependencyLockFile(t.Context(), &UploadPlanDependencyLockFileInput{
+		PlanID: "plan-123",
+		Reader: bytes.NewReader([]byte("lock")),
+	})
+	require.NoError(t, err)
+}
+
+// TestDownloadDependencyLockFile checks that a 404 surfaces as ErrDependencyLockFileNotFound, which the job
+// executor treats as "no lock file", while any other failure stays an ordinary error.
+func TestDownloadDependencyLockFile(t *testing.T) {
+	type testCase struct {
+		name         string
+		status       int
+		expectErr    error
+		errorMessage string
+	}
+
+	testCases := []testCase{
+		{name: "success", status: http.StatusOK},
+		{name: "not found yields the sentinel", status: http.StatusNotFound, expectErr: ErrDependencyLockFileNotFound},
+		{name: "other failure stays an error", status: http.StatusForbidden, errorMessage: "download failed with status code 403"},
+	}
+
+	downloads := map[string]func(RESTClient, io.Writer) error{
+		"/v1/plans/plan-123/dependency_lock_file": func(c RESTClient, w io.Writer) error {
+			return c.DownloadPlanDependencyLockFile(t.Context(), &DownloadPlanDependencyLockFileInput{PlanID: "plan-123", Writer: w})
+		},
+		"/v1/workspaces/ws-123/dependency_lock_file": func(c RESTClient, w io.Writer) error {
+			return c.DownloadWorkspaceDependencyLockFile(t.Context(), &DownloadWorkspaceDependencyLockFileInput{WorkspaceID: "ws-123", Writer: w})
+		},
+	}
+
+	for path, download := range downloads {
+		for _, test := range testCases {
+			t.Run(path+" "+test.name, func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					assert.Equal(t, http.MethodGet, r.Method)
+					assert.Equal(t, path, r.URL.Path)
+					w.WriteHeader(test.status)
+					_, _ = w.Write([]byte("lock"))
+				}))
+				defer server.Close()
+
+				client, err := NewRESTClient(&RESTClientConfig{Endpoint: server.URL, TokenResolver: &mockTokenResolver{token: "test-token"}, UserAgent: ptr.String("test")})
+				require.NoError(t, err)
+
+				var buf bytes.Buffer
+				err = download(client, &buf)
+				switch {
+				case test.expectErr != nil:
+					require.ErrorIs(t, err, test.expectErr)
+				case test.errorMessage != "":
+					require.Error(t, err)
+					assert.Contains(t, err.Error(), test.errorMessage)
+				default:
+					require.NoError(t, err)
+					assert.Equal(t, "lock", buf.String())
+				}
+			})
+		}
+	}
+}

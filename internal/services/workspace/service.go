@@ -18,11 +18,13 @@ import (
 	"time"
 
 	"github.com/aws/smithy-go/ptr"
+	goversion "github.com/hashicorp/go-version"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	corerun "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/terraform"
 	coreworkspace "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/workspace"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/workspace/inventory"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/events"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
@@ -85,28 +87,6 @@ const (
 type Event struct {
 	Type      EventType
 	Workspace models.Workspace
-}
-
-// workspaceEventType maps a database event's table and action to the semantic workspace
-// event type. The second return is false for any combination the subscription does not emit.
-func workspaceEventType(table, action string) (EventType, bool) {
-	switch events.SubscriptionType(table) {
-	case events.WorkspaceSubscription:
-		switch events.SubscriptionAction(action) {
-		case events.CreateAction:
-			return WorkspaceEventCreated, true
-		case events.UpdateAction:
-			return WorkspaceEventUpdated, true
-		}
-	case events.WorkspaceAssessmentSubscription:
-		switch events.SubscriptionAction(action) {
-		case events.CreateAction:
-			return WorkspaceEventAssessmentCreated, true
-		case events.UpdateAction:
-			return WorkspaceEventAssessmentUpdated, true
-		}
-	}
-	return "", false
 }
 
 // EventSubscriptionOptions provides options for subscribing to workspace events
@@ -180,6 +160,22 @@ type GetStateVersionsInput struct {
 	Workspace *models.Workspace
 }
 
+// GetLockedTerraformProvidersInput is the input for searching the Terraform providers locked by a workspace or by the workspaces in a group.
+type GetLockedTerraformProvidersInput struct {
+	Sort              *db.LockedTerraformProviderSortableField
+	PaginationOptions *pagination.Options
+	WorkspaceID       *string
+	// GroupPath limits results to workspaces at or under the group.
+	GroupPath         *string
+	ProviderHostname  *string
+	ProviderNamespace *string
+	ProviderType      *string
+	Version           *string
+	// VersionOperator compares versions with Version, which must then be a release version such as 5.0.0. It
+	// defaults to equal, which also takes a prerelease.
+	VersionOperator *db.ProviderVersionOperator
+}
+
 // CreateConfigurationVersionInput is the input for creating a new configuration version
 type CreateConfigurationVersionInput struct {
 	VCSEventID  *string
@@ -217,6 +213,10 @@ type Service interface {
 	GetStateVersionByID(ctx context.Context, stateVersionID string) (*models.StateVersion, error)
 	GetStateVersions(ctx context.Context, input *GetStateVersionsInput) (*db.StateVersionsResult, error)
 	GetStateVersionContent(ctx context.Context, stateVersionID string) (io.ReadCloser, error)
+	GetDependencyLockFile(ctx context.Context, workspaceID string) (io.ReadCloser, error)
+	DeleteDependencyLockFile(ctx context.Context, workspace *models.Workspace) (*models.Workspace, error)
+	GetLockedTerraformProviders(ctx context.Context, input *GetLockedTerraformProvidersInput) (*db.LockedTerraformProvidersResult, error)
+	GetLockedTerraformProviderByID(ctx context.Context, id string) (*models.LockedTerraformProvider, error)
 	UploadStateVersionJSON(ctx context.Context, stateVersionID string, reader io.Reader) error
 	GetStateVersionJSONContent(ctx context.Context, stateVersionID string) (io.ReadCloser, error)
 	GetStateVersionsByIDs(ctx context.Context, idList []string) ([]models.StateVersion, error)
@@ -239,6 +239,7 @@ type Service interface {
 	GetRunnerTagsSetting(ctx context.Context, workspace *models.Workspace) (*namespace.RunnerTagsSetting, error)
 	GetDriftDetectionEnabledSetting(ctx context.Context, workspace *models.Workspace) (*namespace.DriftDetectionEnabledSetting, error)
 	GetProviderMirrorEnabledSetting(ctx context.Context, workspace *models.Workspace) (*namespace.ProviderMirrorEnabledSetting, error)
+	GetDependencyLockFileIgnoredSetting(ctx context.Context, workspace *models.Workspace) (*namespace.DependencyLockFileIgnoredSetting, error)
 	GetOutputVisibilitySetting(ctx context.Context, workspace *models.Workspace) (*namespace.OutputVisibilitySetting, error)
 }
 
@@ -820,6 +821,130 @@ func (s *service) LockWorkspace(ctx context.Context, workspace *models.Workspace
 	return updatedWorkspace, nil
 }
 
+// GetLockedTerraformProviders searches the providers locked by workspaces' dependency lock files. Like the lock file
+// itself, the rows need ViewStateVersion.
+func (s *service) GetLockedTerraformProviders(ctx context.Context, input *GetLockedTerraformProvidersInput) (*db.LockedTerraformProvidersResult, error) {
+	ctx, span := tracer.Start(ctx, "svc.GetLockedTerraformProviders")
+	defer span.End()
+
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	switch {
+	case input.WorkspaceID != nil:
+		err = caller.RequirePermission(ctx, models.ViewStateVersionPermission, auth.WithWorkspaceID(*input.WorkspaceID))
+	case input.GroupPath != nil:
+		err = caller.RequirePermission(ctx, models.ViewStateVersionPermission, auth.WithNamespacePath(*input.GroupPath))
+	default:
+		err = errors.New("a workspace or group is required to search Terraform providers", errors.WithErrorCode(errors.EInvalid))
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	version, versionComparison, err := providerVersionFilter(input.Version, input.VersionOperator)
+	if err != nil {
+		return nil, err
+	}
+
+	result, err := s.dbClient.LockedTerraformProviders.GetLockedTerraformProviders(ctx, &db.GetLockedTerraformProvidersInput{
+		Sort:              input.Sort,
+		PaginationOptions: input.PaginationOptions,
+		Filter: &db.LockedTerraformProviderFilter{
+			WorkspaceID:         input.WorkspaceID,
+			NamespacePathPrefix: input.GroupPath,
+			ProviderHostname:    input.ProviderHostname,
+			ProviderNamespace:   input.ProviderNamespace,
+			ProviderType:        input.ProviderType,
+			Version:             version,
+			VersionComparison:   versionComparison,
+		},
+	})
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get locked Terraform providers", errors.WithSpan(span))
+	}
+
+	return result, nil
+}
+
+// GetLockedTerraformProviderByID returns one locked Terraform provider.
+func (s *service) GetLockedTerraformProviderByID(ctx context.Context, id string) (*models.LockedTerraformProvider, error) {
+	ctx, span := tracer.Start(ctx, "svc.GetLockedTerraformProviderByID")
+	defer span.End()
+
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	provider, err := s.dbClient.LockedTerraformProviders.GetLockedTerraformProviderByID(ctx, id)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get locked Terraform provider", errors.WithSpan(span))
+	}
+	if provider == nil {
+		return nil, caller.UnauthorizedError(ctx, false)
+	}
+
+	if err = caller.RequirePermission(ctx, models.ViewStateVersionPermission, auth.WithWorkspaceID(provider.WorkspaceID)); err != nil {
+		return nil, err
+	}
+
+	return provider, nil
+}
+
+// DeleteDependencyLockFile removes the workspace's lock file so the next run selects provider versions again.
+func (s *service) DeleteDependencyLockFile(ctx context.Context, workspace *models.Workspace) (*models.Workspace, error) {
+	ctx, span := tracer.Start(ctx, "svc.DeleteDependencyLockFile")
+	defer span.End()
+
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = caller.RequirePermission(ctx, models.UpdateWorkspacePermission, auth.WithWorkspaceID(workspace.Metadata.ID))
+	if err != nil {
+		return nil, err
+	}
+
+	if workspace.DependencyLockFileObjectStoreKey == nil {
+		return nil, errors.New("workspace has no dependency lock file", errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+	}
+
+	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to begin DB transaction", errors.WithSpan(span))
+	}
+
+	defer func() {
+		if txErr := s.dbClient.Transactions.RollbackTx(txContext); txErr != nil {
+			s.logger.WithContextFields(ctx).Errorf("failed to rollback tx for service layer DeleteDependencyLockFile: %v", txErr)
+		}
+	}()
+
+	if err = s.clearLockFile(txContext, workspace); err != nil {
+		return nil, errors.Wrap(err, "failed to clear dependency lock file", errors.WithSpan(span))
+	}
+
+	// The optimistic lock rejects a delete that raced a promotion.
+	updatedWorkspace, err := s.dbClient.Workspaces.UpdateWorkspace(txContext, workspace)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to update workspace", errors.WithSpan(span))
+	}
+
+	if err = audit.CreateAuditEvent(txContext, s.dbClient, audit.WorkspaceDependencyLockFileDelete(updatedWorkspace)); err != nil {
+		return nil, errors.Wrap(err, "failed to create audit event", errors.WithSpan(span))
+	}
+
+	if err := s.dbClient.Transactions.CommitTx(txContext); err != nil {
+		return nil, errors.Wrap(err, "failed to commit DB transaction", errors.WithSpan(span))
+	}
+
+	return updatedWorkspace, nil
+}
+
 func (s *service) UnlockWorkspace(ctx context.Context, workspace *models.Workspace) (*models.Workspace, error) {
 	ctx, span := tracer.Start(ctx, "svc.UnlockWorkspace")
 	// TODO: Consider setting trace/span attributes for the input.
@@ -1093,16 +1218,6 @@ func (s *service) GetStateVersionInventory(ctx context.Context, stateVersion *mo
 	}, nil
 }
 
-// requireStateVersionWritePermission authorizes writing a state version. The run ID is included when
-// the state version belongs to a run, so a job caller can be held to writing state only for its own
-// apply.
-func requireStateVersionWritePermission(ctx context.Context, caller auth.Caller, sv *models.StateVersion) error {
-	if sv.RunID != nil {
-		return caller.RequirePermission(ctx, models.CreateStateVersionPermission, auth.WithWorkspaceID(sv.WorkspaceID), auth.WithRunID(*sv.RunID))
-	}
-	return caller.RequirePermission(ctx, models.CreateStateVersionPermission, auth.WithWorkspaceID(sv.WorkspaceID))
-}
-
 func (s *service) CreateStateVersion(ctx context.Context, stateVersion *models.StateVersion, data string, jsonData *string) (*models.StateVersion, error) {
 	ctx, span := tracer.Start(ctx, "svc.CreateStateVersion")
 	// TODO: Consider setting trace/span attributes for the input.
@@ -1116,6 +1231,13 @@ func (s *service) CreateStateVersion(ctx context.Context, stateVersion *models.S
 	err = requireStateVersionWritePermission(ctx, caller, stateVersion)
 	if err != nil {
 		return nil, err
+	}
+
+	var run *models.Run
+	if stateVersion.RunID != nil {
+		if run, err = s.getApplyingRun(ctx, stateVersion); err != nil {
+			return nil, err
+		}
 	}
 
 	// We need to decode the base64 encoded string
@@ -1248,6 +1370,8 @@ func (s *service) CreateStateVersion(ctx context.Context, stateVersion *models.S
 	}
 	stateVersion.ObjectStoreKey = svKey
 
+	lockFile := s.prepareLockFilePromotion(ctx, stateVersion, run)
+
 	// Wrap a transaction around persisting the state version and the state version outputs.
 	txContext, err := s.dbClient.Transactions.BeginTx(ctx)
 	if err != nil {
@@ -1306,6 +1430,10 @@ func (s *service) CreateStateVersion(ctx context.Context, stateVersion *models.S
 	previousStateVersionID := workspace.CurrentStateVersionID
 	workspace.DirtyState = false
 	workspace.CurrentStateVersionID = createdStateVersion.Metadata.ID
+
+	if err = s.promoteLockFile(txContext, workspace, lockFile); err != nil {
+		return nil, errors.Wrap(err, "failed to promote dependency lock file", errors.WithSpan(span))
+	}
 
 	// Update the workspace and ignore the returned model since its not needed.
 	_, err = s.dbClient.Workspaces.UpdateWorkspace(txContext, workspace)
@@ -1407,6 +1535,39 @@ func (s *service) GetStateVersions(ctx context.Context, input *GetStateVersionsI
 			WorkspaceID: &input.Workspace.Metadata.ID,
 		},
 	})
+}
+
+// GetDependencyLockFile returns the workspace's .terraform.lock.hcl: the lock of the providers that wrote its
+// current state. Its read permission therefore matches the state version's.
+func (s *service) GetDependencyLockFile(ctx context.Context, workspaceID string) (io.ReadCloser, error) {
+	ctx, span := tracer.Start(ctx, "svc.GetDependencyLockFile")
+	defer span.End()
+
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = caller.RequirePermission(ctx, models.ViewStateVersionPermission, auth.WithWorkspaceID(workspaceID))
+	if err != nil {
+		return nil, err
+	}
+
+	workspace, err := s.getWorkspaceByID(ctx, workspaceID)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get workspace", errors.WithSpan(span))
+	}
+
+	if workspace.DependencyLockFileObjectStoreKey == nil {
+		return nil, errors.New("workspace has no dependency lock file", errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+	}
+
+	reader, err := s.artifactStore.GetDependencyLockFile(ctx, *workspace.DependencyLockFileObjectStoreKey)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get dependency lock file", errors.WithSpan(span))
+	}
+
+	return reader, nil
 }
 
 // GetStateVersionContent returns the contents of the state version file
@@ -1885,16 +2046,6 @@ func (s *service) UploadConfigurationVersion(ctx context.Context, configurationV
 	return nil
 }
 
-// byteCounter counts the bytes written to it, for an upload's size.
-type byteCounter struct {
-	n int64
-}
-
-func (c *byteCounter) Write(p []byte) (int, error) {
-	c.n += int64(len(p))
-	return len(p), nil
-}
-
 func (s *service) GetStateVersionOutputByID(ctx context.Context, id string) (*models.StateVersionOutput, error) {
 	ctx, span := tracer.Start(ctx, "svc.GetStateVersionOutputByID")
 	defer span.End()
@@ -2027,6 +2178,24 @@ func (s *service) GetProviderMirrorEnabledSetting(ctx context.Context, workspace
 	return s.inheritedSettingsResolver.GetProviderMirrorEnabled(ctx, workspace)
 }
 
+// GetDependencyLockFileIgnoredSetting returns the (inherited or direct) ignore dependency lock file setting for a workspace.
+func (s *service) GetDependencyLockFileIgnoredSetting(ctx context.Context, workspace *models.Workspace) (*namespace.DependencyLockFileIgnoredSetting, error) {
+	ctx, span := tracer.Start(ctx, "svc.GetDependencyLockFileIgnoredSetting")
+	defer span.End()
+
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = caller.RequirePermission(ctx, models.ViewWorkspacePermission, auth.WithNamespacePath(workspace.FullPath))
+	if err != nil {
+		return nil, err
+	}
+
+	return s.inheritedSettingsResolver.GetDependencyLockFileIgnored(ctx, workspace)
+}
+
 // GetOutputVisibilitySetting returns the (inherited or direct) output visibility setting for a workspace.
 func (s *service) GetOutputVisibilitySetting(ctx context.Context, workspace *models.Workspace) (*namespace.OutputVisibilitySetting, error) {
 	ctx, span := tracer.Start(ctx, "svc.GetOutputVisibilitySetting")
@@ -2048,21 +2217,6 @@ func (s *service) GetOutputVisibilitySetting(ctx context.Context, workspace *mod
 	}
 
 	return setting, nil
-}
-
-func (s *service) getWorkspaceByID(ctx context.Context, id string) (*models.Workspace, error) {
-	workspace, err := s.dbClient.Workspaces.GetWorkspaceByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-
-	if workspace == nil {
-		return nil, errors.New(
-			"workspace with id %s not found", id,
-			errors.WithErrorCode(errors.ENotFound))
-	}
-
-	return workspace, nil
 }
 
 func (s *service) MigrateWorkspace(ctx context.Context, workspaceID string, newGroupID string) (*models.Workspace, error) {
@@ -2353,6 +2507,227 @@ func (s *service) SetWorkspaceRoleBinding(ctx context.Context, options *SetWorks
 	}
 
 	return s.createOrUpdateWorkspaceRoleBinding(ctx, caller, workspace, existing, *options.RoleID)
+}
+
+// workspaceEventType maps a database event's table and action to the semantic workspace
+// event type. The second return is false for any combination the subscription does not emit.
+func workspaceEventType(table, action string) (EventType, bool) {
+	switch events.SubscriptionType(table) {
+	case events.WorkspaceSubscription:
+		switch events.SubscriptionAction(action) {
+		case events.CreateAction:
+			return WorkspaceEventCreated, true
+		case events.UpdateAction:
+			return WorkspaceEventUpdated, true
+		}
+	case events.WorkspaceAssessmentSubscription:
+		switch events.SubscriptionAction(action) {
+		case events.CreateAction:
+			return WorkspaceEventAssessmentCreated, true
+		case events.UpdateAction:
+			return WorkspaceEventAssessmentUpdated, true
+		}
+	}
+	return "", false
+}
+
+// providerVersionFilter splits a version filter into an exact version or a comparison with a release version.
+// Comparisons take only release versions: ordering prereleases needs more than the stored columns.
+func providerVersionFilter(version *string, operator *db.ProviderVersionOperator) (*string, *db.ProviderVersionComparison, error) {
+	if operator == nil || *operator == db.ProviderVersionEqual {
+		return version, nil, nil
+	}
+
+	switch *operator {
+	case db.ProviderVersionLessThan, db.ProviderVersionLessThanOrEqual, db.ProviderVersionGreaterThan, db.ProviderVersionGreaterThanOrEqual:
+	default:
+		return nil, nil, errors.New("unsupported version operator %q", *operator, errors.WithErrorCode(errors.EInvalid))
+	}
+	if version == nil {
+		return nil, nil, errors.New("a version operator needs a version", errors.WithErrorCode(errors.EInvalid))
+	}
+
+	v, err := goversion.NewSemver(*version)
+	if err != nil || v.String() != *version || v.Prerelease() != "" || v.Metadata() != "" {
+		return nil, nil, errors.New("version must be a release version such as 1.2.3 to compare with", errors.WithErrorCode(errors.EInvalid))
+	}
+
+	segments := v.Segments()
+	return nil, &db.ProviderVersionComparison{
+		Operator: *operator,
+		Bound:    db.ProviderVersionBound{Major: segments[0], Minor: segments[1], Patch: segments[2]},
+	}, nil
+}
+
+// requireStateVersionWritePermission authorizes writing a state version. The run ID is included when
+// the state version belongs to a run, so a job caller can be held to writing state only for its own
+// apply.
+func requireStateVersionWritePermission(ctx context.Context, caller auth.Caller, sv *models.StateVersion) error {
+	if sv.RunID != nil {
+		return caller.RequirePermission(ctx, models.CreateStateVersionPermission, auth.WithWorkspaceID(sv.WorkspaceID), auth.WithRunID(*sv.RunID))
+	}
+	return caller.RequirePermission(ctx, models.CreateStateVersionPermission, auth.WithWorkspaceID(sv.WorkspaceID))
+}
+
+// lockFilePromotion is a run's plan lock file, read and parsed before the transaction that saves it on the workspace.
+type lockFilePromotion struct {
+	key       string
+	providers []inventory.ParsedProvider
+}
+
+// getApplyingRun returns the run a state version names. It must be in the state version's workspace with its apply
+// running, so a state version's run is always the one whose apply wrote it. Failed applies and graceful cancels
+// still upload state while running.
+func (s *service) getApplyingRun(ctx context.Context, stateVersion *models.StateVersion) (*models.Run, error) {
+	run, err := s.dbClient.Runs.GetRunByID(ctx, *stateVersion.RunID)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get run")
+	}
+	if run == nil || run.WorkspaceID != stateVersion.WorkspaceID {
+		return nil, errors.New("run with id %s not found", *stateVersion.RunID, errors.WithErrorCode(errors.ENotFound))
+	}
+	if run.Apply == nil || run.Apply.Status != models.ApplyRunning {
+		return nil, errors.New("a state version can only be created for a run while its apply is running",
+			errors.WithErrorCode(errors.EInvalid))
+	}
+	return run, nil
+}
+
+// prepareLockFilePromotion reads the lock file of the run that wrote stateVersion, so the workspace's lock file is
+// always the one that wrote its current state. Failures only skip promotion: the state must be saved regardless.
+func (s *service) prepareLockFilePromotion(ctx context.Context, stateVersion *models.StateVersion, run *models.Run) *lockFilePromotion {
+	if run == nil {
+		// Manual state pushes have no run and leave the lock file alone.
+		return nil
+	}
+
+	logSkip := func(format string, a ...any) {
+		s.logger.WithContextFields(ctx).Errorf("skipping dependency lock file promotion for run %s: "+format, append([]any{run.Metadata.ID}, a...)...)
+	}
+
+	key := run.Plan.DependencyLockFileObjectStoreKey
+	if key == nil {
+		// Terraform before 0.14, runners older than this feature, or a configuration without providers.
+		return nil
+	}
+
+	workspace, err := s.dbClient.Workspaces.GetWorkspaceByID(ctx, stateVersion.WorkspaceID)
+	if err != nil || workspace == nil {
+		logSkip("failed to get workspace: %v", err)
+		return nil
+	}
+	if ptr.ToString(workspace.DependencyLockFileObjectStoreKey) == *key {
+		return nil
+	}
+
+	reader, err := s.artifactStore.GetDependencyLockFile(ctx, *key)
+	if err != nil {
+		logSkip("failed to download lock file: %v", err)
+		return nil
+	}
+	defer reader.Close()
+
+	body, err := io.ReadAll(io.LimitReader(reader, inventory.MaxDependencyLockFileSize+1))
+	if err != nil || len(body) > inventory.MaxDependencyLockFileSize {
+		logSkip("failed to read lock file: %v", err)
+		return nil
+	}
+
+	providers, err := inventory.ParseDependencyLockFile(body)
+	if err != nil {
+		logSkip("%v", err)
+		return nil
+	}
+
+	return &lockFilePromotion{key: *key, providers: providers}
+}
+
+// promoteLockFile points the workspace at the run's lock file and rebuilds its locked Terraform providers. The caller saves
+// the workspace.
+func (s *service) promoteLockFile(txContext context.Context, workspace *models.Workspace, p *lockFilePromotion) error {
+	// Re-checked against the workspace read inside the transaction.
+	if p == nil || ptr.ToString(workspace.DependencyLockFileObjectStoreKey) == p.key {
+		return nil
+	}
+
+	// init empties the lock file when the configuration drops its last provider; keeping the old one would leave
+	// the workspace listing providers it no longer uses.
+	if len(p.providers) == 0 {
+		return s.clearLockFile(txContext, workspace)
+	}
+
+	// Link first: if the object's ref is gone, leave the old lock file fully in place.
+	if err := s.dbClient.ObjectStoreRefs.LinkRef(txContext, p.key, db.ObjectStoreRefOwnerWorkspace, workspace.Metadata.ID); err != nil {
+		if errors.ErrorCode(err) == errors.ENotFound {
+			s.logger.WithContextFields(txContext).Errorf("skipping dependency lock file promotion: %v", err)
+			return nil
+		}
+		return err
+	}
+
+	if oldKey := workspace.DependencyLockFileObjectStoreKey; oldKey != nil {
+		if err := s.dbClient.ObjectStoreRefs.UnlinkRef(txContext, *oldKey, db.ObjectStoreRefOwnerWorkspace); err != nil {
+			return err
+		}
+	}
+
+	// Recreated on every promotion so each row's created_at is when an applied run last used it.
+	if err := s.dbClient.LockedTerraformProviders.DeleteLockedTerraformProviders(txContext, workspace.Metadata.ID); err != nil {
+		return err
+	}
+
+	if err := s.dbClient.LockedTerraformProviders.CreateLockedTerraformProviders(txContext, workspace.Metadata.ID,
+		inventory.ToLockedTerraformProviders(workspace.Metadata.ID, p.providers)); err != nil {
+		return err
+	}
+
+	workspace.DependencyLockFileObjectStoreKey = &p.key
+	return nil
+}
+
+// clearLockFile removes the workspace's lock file and locked Terraform providers. The caller saves the workspace.
+func (s *service) clearLockFile(txContext context.Context, workspace *models.Workspace) error {
+	oldKey := workspace.DependencyLockFileObjectStoreKey
+	if oldKey == nil {
+		return nil
+	}
+
+	// Only the workspace owner is dropped; the run that produced the file may still own it.
+	if err := s.dbClient.ObjectStoreRefs.UnlinkRef(txContext, *oldKey, db.ObjectStoreRefOwnerWorkspace); err != nil {
+		return err
+	}
+
+	if err := s.dbClient.LockedTerraformProviders.DeleteLockedTerraformProviders(txContext, workspace.Metadata.ID); err != nil {
+		return err
+	}
+
+	workspace.DependencyLockFileObjectStoreKey = nil
+	return nil
+}
+
+// byteCounter counts the bytes written to it, for an upload's size.
+type byteCounter struct {
+	n int64
+}
+
+func (c *byteCounter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	return len(p), nil
+}
+
+func (s *service) getWorkspaceByID(ctx context.Context, id string) (*models.Workspace, error) {
+	workspace, err := s.dbClient.Workspaces.GetWorkspaceByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	if workspace == nil {
+		return nil, errors.New(
+			"workspace with id %s not found", id,
+			errors.WithErrorCode(errors.ENotFound))
+	}
+
+	return workspace, nil
 }
 
 // createOrUpdateWorkspaceRoleBinding performs both halves of the escalation check against the

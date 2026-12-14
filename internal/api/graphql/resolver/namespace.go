@@ -247,6 +247,36 @@ func (r *NamespaceProviderMirrorEnabledInput) Validate() error {
 	return nil
 }
 
+// NamespaceDependencyLockFileIgnoredInput represents the setting for ignoring the workspace's dependency lock file
+type NamespaceDependencyLockFileIgnoredInput struct {
+	Ignored *bool
+	Inherit bool
+}
+
+// Validate returns an error if the input is not valid.
+func (r *NamespaceDependencyLockFileIgnoredInput) Validate() error {
+	if r != nil && r.Ignored != nil && r.Inherit {
+		return errors.New("cannot specify both ignored and inherit", errors.WithErrorCode(errors.EInvalid))
+	}
+	return nil
+}
+
+// apply sets the field the input targets, leaving it unchanged when the input is nil.
+func (r *NamespaceDependencyLockFileIgnoredInput) apply(target **bool) error {
+	if r == nil {
+		return nil
+	}
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	if r.Inherit {
+		*target = nil
+	} else if r.Ignored != nil {
+		*target = r.Ignored
+	}
+	return nil
+}
+
 // NamespaceOutputVisibilityInput represents the settings for output visibility
 type NamespaceOutputVisibilityInput struct {
 	Visibility *models.NamespaceOutputVisibilityLevel
@@ -279,6 +309,17 @@ func (r *NamespaceResolver) ProviderMirrorEnabled(ctx context.Context) (*namespa
 		return v.ProviderMirrorEnabled(ctx)
 	case *WorkspaceResolver:
 		return v.ProviderMirrorEnabled(ctx)
+	}
+	return nil, r.invalidNamespaceType()
+}
+
+// DependencyLockFileIgnored resolver
+func (r *NamespaceResolver) DependencyLockFileIgnored(ctx context.Context) (*namespace.DependencyLockFileIgnoredSetting, error) {
+	switch v := r.result.(type) {
+	case *GroupResolver:
+		return v.DependencyLockFileIgnored(ctx)
+	case *WorkspaceResolver:
+		return v.DependencyLockFileIgnored(ctx)
 	}
 	return nil, r.invalidNamespaceType()
 }

@@ -225,8 +225,24 @@ type Workspace implements Node, Namespace {
   runnerTags: NamespaceRunnerTags!
   driftDetectionEnabled: NamespaceDriftDetectionEnabled!
   providerMirrorEnabled: NamespaceProviderMirrorEnabled!
+  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnored!
   outputVisibility: NamespaceOutputVisibility!
   effectiveCleanupPolicies: [CleanupPolicy!]!
+  """
+  The dependency lock file (.terraform.lock.hcl) of the providers that wrote the current state. Null when the
+  workspace has none.
+  """
+  dependencyLockFile: String @complexity(value: 5)
+  "Whether the workspace has a dependency lock file, without reading it."
+  hasDependencyLockFile: Boolean!
+  "The Terraform providers locked by the dependency lock file."
+  lockedTerraformProviders(
+    after: String
+    before: String
+    first: Int
+    last: Int
+    sort: LockedTerraformProviderSort
+  ): LockedTerraformProviderConnection!
 }
 
 input CreateWorkspaceInput {
@@ -244,6 +260,7 @@ input CreateWorkspaceInput {
   runnerTags: NamespaceRunnerTagsInput
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   providerMirrorEnabled: NamespaceProviderMirrorEnabledInput
+  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
   outputVisibility: NamespaceOutputVisibilityInput
   labels: [WorkspaceLabelInput!]
 }
@@ -263,6 +280,7 @@ input UpdateWorkspaceInput {
   runnerTags: NamespaceRunnerTagsInput
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   providerMirrorEnabled: NamespaceProviderMirrorEnabledInput
+  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
   outputVisibility: NamespaceOutputVisibilityInput
   labels: [WorkspaceLabelInput!]
 }

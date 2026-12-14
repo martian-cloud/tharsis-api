@@ -22,6 +22,8 @@ type Group struct {
 	EnableDriftDetection *bool
 	EnableProviderMirror *bool
 	OutputVisibility     *NamespaceOutputVisibilityLevel
+	// IgnoreDependencyLockFile stops plan runs from restoring the workspace's lock file.
+	IgnoreDependencyLockFile *bool
 }
 
 // GetID returns the Metadata ID.
@@ -106,6 +108,11 @@ func (g *Group) DriftDetectionEnabled() *bool {
 // ProviderMirrorEnabled returns the provider mirror enabled setting
 func (g *Group) ProviderMirrorEnabled() *bool {
 	return g.EnableProviderMirror
+}
+
+// DependencyLockFileIgnored returns the ignore dependency lock file setting
+func (g *Group) DependencyLockFileIgnored() *bool {
+	return g.IgnoreDependencyLockFile
 }
 
 // GetOutputVisibility returns the output visibility setting

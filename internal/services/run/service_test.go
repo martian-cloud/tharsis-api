@@ -1345,7 +1345,7 @@ func TestUploadPlanBinary(t *testing.T) {
 			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
 			// Authorization happens before the command runs, so a missing plan never reaches the permission check.
 			if !test.missingRun {
-				mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunPermission, mock.Anything, mock.Anything).Return(test.authError)
+				mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunPermission, mock.Anything, mock.Anything, mock.Anything).Return(test.authError)
 			}
 
 			mockRuns := db.NewMockRuns(t)
@@ -1442,7 +1442,7 @@ func TestProcessPlanData(t *testing.T) {
 
 			mockRuns.On("GetRunByNodeID", mock.Anything, planID).Return(run, nil)
 
-			mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunPermission, mock.Anything, mock.Anything).Return(test.authError)
+			mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunPermission, mock.Anything, mock.Anything, mock.Anything).Return(test.authError)
 
 			dbClient := &db.Client{
 				Runs: mockRuns,
@@ -2016,7 +2016,7 @@ func TestSetVariablesIncludedInTFConfig(t *testing.T) {
 			mockRuns.On("GetRunByID", mock.Anything, runID).Return(tc.run, nil)
 
 			if tc.run != nil {
-				mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunPermission, mock.Anything, mock.Anything).Return(tc.authError)
+				mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunPermission, mock.Anything, mock.Anything, mock.Anything).Return(tc.authError)
 
 				if tc.authError == nil {
 					data, err := json.Marshal(sampleVariables)
@@ -2110,7 +2110,7 @@ func TestUpdateApply(t *testing.T) {
 
 			mockRuns.On("GetRunByNodeID", mock.Anything, applyID).Return(&models.Run{Metadata: models.ResourceMetadata{ID: "run-1"}, Apply: &models.Apply{ID: applyID}}, nil)
 
-			mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunPermission, mock.Anything, mock.Anything).Return(test.authError)
+			mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunPermission, mock.Anything, mock.Anything, mock.Anything).Return(test.authError)
 
 			dbClient := &db.Client{
 				Runs: mockRuns,
@@ -2201,7 +2201,7 @@ func TestUpdatePlan(t *testing.T) {
 
 			mockRuns.On("GetRunByNodeID", mock.Anything, planID).Return(&models.Run{Metadata: models.ResourceMetadata{ID: "run-1"}}, nil)
 
-			mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunPermission, mock.Anything, mock.Anything).Return(test.authError)
+			mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunPermission, mock.Anything, mock.Anything, mock.Anything).Return(test.authError)
 
 			dbClient := &db.Client{
 				Runs: mockRuns,
@@ -3263,7 +3263,7 @@ func TestService_ReportRunPolicyOutcomes(t *testing.T) {
 			testLogger, _ := logger.NewForTest()
 			mockProcessor := engine.NewMockCmdProcessor(t)
 			if test.expectPermissionSet {
-				mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunPermission, mock.Anything, mock.Anything).Return(test.authError)
+				mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunPermission, mock.Anything, mock.Anything, mock.Anything).Return(test.authError)
 			}
 			if test.expectErrorCode == "" {
 				mockProcessor.On("ProcessCommand", mock.Anything, mock.Anything).Return(nil)
@@ -3607,6 +3607,115 @@ func TestService_GetRunGatesAwaitingDecision(t *testing.T) {
 	}
 }
 
+func TestService_GetRunGateApprovalsForApprover(t *testing.T) {
+	saID := "service-account-1"
+	userID := "user-1"
+	approvals := []models.RunGateApproval{
+		{RunGateID: "gate-1", UserID: ptr.String("other-user"), Decision: models.RunGateDecisionApprove},
+		{RunGateID: "gate-1", ServiceAccountID: ptr.String("other-sa"), Decision: models.RunGateDecisionApprove},
+	}
+
+	type testCase struct {
+		name              string
+		isAdmin           bool
+		useServiceAccount bool
+		gateIDs           []string
+		// authorizedGates are the gates the approver-scoped gate query returns.
+		authorizedGates []models.RunGate
+		expectApprovals []models.RunGateApproval
+	}
+
+	testCases := []testCase{
+		{
+			name:            "a user gets approvals for only the gates they may approve",
+			gateIDs:         []string{"gate-1", "gate-2"},
+			authorizedGates: []models.RunGate{{Metadata: models.ResourceMetadata{ID: "gate-1"}}},
+			expectApprovals: approvals,
+		},
+		{
+			name:              "a service account gets approvals for only the gates it may approve",
+			useServiceAccount: true,
+			gateIDs:           []string{"gate-1", "gate-2"},
+			authorizedGates:   []models.RunGate{{Metadata: models.ResourceMetadata{ID: "gate-1"}}},
+			expectApprovals:   approvals,
+		},
+		{
+			name:            "an admin is not scoped to root namespace memberships",
+			isAdmin:         true,
+			gateIDs:         []string{"gate-1"},
+			authorizedGates: []models.RunGate{{Metadata: models.ResourceMetadata{ID: "gate-1"}}},
+			expectApprovals: approvals,
+		},
+		{
+			name:    "no authorized gates skips the approvals query",
+			gateIDs: []string{"gate-2"},
+		},
+		{
+			name: "no gate IDs skips both queries",
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			mockRunGates := db.NewMockRunGates(t)
+			mockRunGateApprovals := db.NewMockRunGateApprovals(t)
+			mockAuthorizer := auth.NewMockAuthorizer(t)
+			mockMaintenanceMonitor := maintenance.NewMockMonitor(t)
+			mockUsers := db.NewMockUsers(t)
+
+			dbClient := &db.Client{
+				RunGates:         mockRunGates,
+				RunGateApprovals: mockRunGateApprovals,
+				Users:            mockUsers,
+			}
+
+			var rootNamespaceMemberships []models.MembershipNamespace
+			if !test.isAdmin {
+				rootNamespaceMemberships = []models.MembershipNamespace{{ID: "root-namespace-1", Path: "root-namespace-path"}}
+				mockAuthorizer.On("GetRootNamespaces", mock.Anything).Return(rootNamespaceMemberships, nil).Maybe()
+			}
+
+			eligibility := &db.RunGateEligibilityFilter{IncludeDecided: true}
+			var testCaller auth.Caller
+			if test.useServiceAccount {
+				eligibility.ServiceAccountID = &saID
+				testCaller = auth.NewServiceAccountCaller(saID, "sa/service-account-1", mockAuthorizer, dbClient, mockMaintenanceMonitor)
+			} else {
+				eligibility.UserID = &userID
+				callerUser := &models.User{Metadata: models.ResourceMetadata{ID: userID}, Admin: test.isAdmin}
+				if test.isAdmin {
+					expiration := time.Now().Add(time.Hour)
+					callerUser.AdminModeExpiration = &expiration
+				}
+				mockUsers.On("GetUserByID", mock.Anything, userID).Return(callerUser, nil).Maybe()
+				testCaller = auth.NewUserCaller(callerUser, mockAuthorizer, dbClient, mockMaintenanceMonitor, nil)
+			}
+
+			if len(test.gateIDs) > 0 {
+				mockRunGates.On("GetRunGates", mock.Anything, &db.GetRunGatesInput{
+					Filter: &db.RunGateFilter{
+						RunGateIDs:               test.gateIDs,
+						Eligibility:              eligibility,
+						RootNamespaceMemberships: rootNamespaceMemberships,
+					},
+				}).Return(&db.RunGatesResult{RunGates: test.authorizedGates, PageInfo: &pagination.PageInfo{}}, nil).Once()
+			}
+
+			if len(test.authorizedGates) > 0 {
+				mockRunGateApprovals.On("GetRunGateApprovalsByGateIDs", mock.Anything, []string{"gate-1"}).
+					Return(approvals, nil).Once()
+			}
+
+			service := &service{dbClient: dbClient}
+
+			result, err := service.GetRunGateApprovalsForApprover(auth.WithCaller(context.Background(), testCaller), test.gateIDs)
+
+			require.NoError(t, err)
+			assert.Equal(t, test.expectApprovals, result)
+		})
+	}
+}
+
 // mockCallerActor returns a valid user actor for mock caller GetActor stubs.
 func mockCallerActor() models.Actor {
 	return models.NewUserActor("9c8b7a6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d")
@@ -3742,7 +3851,7 @@ func TestRunIDMethodsMissingMatchesDenied(t *testing.T) {
 				caller := auth.NewUserCaller(&models.User{Username: "no-access"}, mockAuthorizer, nil, mockMonitor, nil)
 				denied := caller.UnauthorizedError(t.Context(), false)
 				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
-				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
+				mockAuthorizer.On("RequireAccess", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(denied).Maybe()
 
 				svc := &service{dbClient: &db.Client{Runs: mockRuns, RunGates: mockRunGates}}
 
@@ -3757,6 +3866,154 @@ func TestRunIDMethodsMissingMatchesDenied(t *testing.T) {
 			assert.Equal(t, errors.ENotFound, errors.ErrorCode(missingErr))
 			assert.Equal(t, errors.ErrorCode(deniedErr), errors.ErrorCode(missingErr))
 			assert.Equal(t, deniedErr.Error(), missingErr.Error())
+		})
+	}
+}
+
+func TestUploadPlanDependencyLockFile(t *testing.T) {
+	run := &models.Run{
+		Metadata:    models.ResourceMetadata{ID: "run1"},
+		WorkspaceID: "ws1",
+		Plan:        models.Plan{ID: "plan-1"},
+	}
+
+	type testCase struct {
+		name            string
+		authError       error
+		missingRun      bool
+		processorErr    error
+		expectProcessed bool
+		expectErrorCode errors.CodeType
+	}
+
+	testCases := []testCase{
+		{
+			name:            "subject does not have permission to update the run",
+			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:            "plan does not exist",
+			missingRun:      true,
+			expectErrorCode: errors.ENotFound,
+		},
+		{
+			name:            "upload dependency lock file",
+			expectProcessed: true,
+		},
+		{
+			name:            "a command error keeps its error code",
+			processorErr:    errors.New("bad lock file", errors.WithErrorCode(errors.EInvalid)),
+			expectProcessed: true,
+			expectErrorCode: errors.EInvalid,
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
+			if !test.missingRun {
+				mockCaller.On("RequirePermission", mock.Anything, models.UpdateRunPermission, mock.Anything, mock.Anything, mock.Anything).Return(test.authError)
+			}
+
+			mockRuns := db.NewMockRuns(t)
+			if test.missingRun {
+				mockRuns.On("GetRunByNodeID", mock.Anything, "plan-1").Return(nil, nil)
+			} else {
+				mockRuns.On("GetRunByNodeID", mock.Anything, "plan-1").Return(run, nil)
+			}
+
+			mockCmdProcessor := engine.NewMockCmdProcessor(t)
+			if test.expectProcessed {
+				mockCmdProcessor.On("ProcessCommand", mock.Anything, mock.AnythingOfType("*commands.UploadPlanDependencyLockFile")).
+					Return(test.processorErr).Once()
+			}
+
+			service := &service{
+				dbClient:     &db.Client{Runs: mockRuns},
+				cmdProcessor: mockCmdProcessor,
+				cmdFactory:   &commands.Factory{},
+			}
+
+			err := service.UploadPlanDependencyLockFile(auth.WithCaller(ctx, mockCaller), "plan-1", strings.NewReader("lock"))
+			if test.expectErrorCode != "" {
+				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestGetPlanDependencyLockFile(t *testing.T) {
+	key := "workspaces/ws1/runs/run1/plan/abc.lock.hcl"
+
+	type testCase struct {
+		name            string
+		authError       error
+		key             *string
+		expectErrorCode errors.CodeType
+	}
+
+	testCases := []testCase{
+		{
+			name:            "subject does not have permission to view the run",
+			key:             &key,
+			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:            "plan has no lock file",
+			expectErrorCode: errors.ENotFound,
+		},
+		{
+			name: "returns the lock file",
+			key:  &key,
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			run := &models.Run{
+				Metadata:    models.ResourceMetadata{ID: "run1"},
+				WorkspaceID: "ws1",
+				Plan:        models.Plan{ID: "plan-1", DependencyLockFileObjectStoreKey: test.key},
+			}
+
+			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("RequirePermission", mock.Anything, models.ViewStateVersionPermission, mock.Anything).Return(test.authError)
+
+			mockRuns := db.NewMockRuns(t)
+			mockRuns.On("GetRunByNodeID", mock.Anything, "plan-1").Return(run, nil)
+
+			mockArtifactStore := workspace.NewMockArtifactStore(t)
+			if test.authError == nil && test.key != nil {
+				mockArtifactStore.On("GetDependencyLockFile", mock.Anything, key).Return(io.NopCloser(strings.NewReader("lock")), nil)
+			}
+
+			service := &service{
+				dbClient:      &db.Client{Runs: mockRuns},
+				artifactStore: mockArtifactStore,
+			}
+
+			reader, err := service.GetPlanDependencyLockFile(auth.WithCaller(ctx, mockCaller), "plan-1")
+			if test.expectErrorCode != "" {
+				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				return
+			}
+			require.NoError(t, err)
+			defer reader.Close()
+
+			body, err := io.ReadAll(reader)
+			require.NoError(t, err)
+			assert.Equal(t, "lock", string(body))
 		})
 	}
 }

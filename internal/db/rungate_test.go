@@ -414,6 +414,32 @@ func TestRunGates_GetRunGates(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	serviceAccount, err := testClient.client.ServiceAccounts.CreateServiceAccount(ctx, &models.ServiceAccount{
+		Name:      "test-sa-rungate-list",
+		GroupID:   workspace.GroupID,
+		CreatedBy: models.Actor{Subject: "db-integration-tests"},
+	})
+	require.NoError(t, err)
+
+	_, saRun := createTestRunForGate(ctx, t, testClient, "test-group-rungate-list-sa")
+	saGate, err := testClient.client.RunGates.CreateRunGate(ctx, &models.RunGate{
+		RunID:         saRun.Metadata.ID,
+		WorkspaceID:   workspace.Metadata.ID,
+		PolicyCheckID: "check-3",
+		Type:          models.RunGateTypeOPAPolicy,
+		Status:        models.RunGatePending,
+		ApprovalRules: []*models.RunGateApprovalRule{
+			{
+				Name:              "policy-3",
+				RequiredApprovals: 1,
+				AllowedSubjects: []*models.RunGateAllowedSubject{
+					{ID: serviceAccount.Metadata.ID, TRN: serviceAccount.Metadata.TRN, Type: models.RunGateSubjectServiceAccount},
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+
 	type testCase struct {
 		name            string
 		expectErrorCode errors.CodeType
@@ -425,7 +451,7 @@ func TestRunGates_GetRunGates(t *testing.T) {
 		{
 			name:        "get all run gates",
 			input:       &GetRunGatesInput{},
-			expectCount: 2,
+			expectCount: 3,
 		},
 		{
 			name: "get run gates filtered by run id",
@@ -439,7 +465,7 @@ func TestRunGates_GetRunGates(t *testing.T) {
 			input: &GetRunGatesInput{
 				Filter: &RunGateFilter{Statuses: []models.RunGateStatus{models.RunGatePending}},
 			},
-			expectCount: 1,
+			expectCount: 2,
 		},
 		{
 			name: "get run gates filtered by policy check ids",
@@ -462,6 +488,20 @@ func TestRunGates_GetRunGates(t *testing.T) {
 			},
 			expectCount: 0,
 		},
+		{
+			name: "get run gates filtered by service account eligibility",
+			input: &GetRunGatesInput{
+				Filter: &RunGateFilter{Eligibility: &RunGateEligibilityFilter{ServiceAccountID: &serviceAccount.Metadata.ID}},
+			},
+			expectCount: 1,
+		},
+		{
+			name: "get run gates filtered by eligibility with no matching service account",
+			input: &GetRunGatesInput{
+				Filter: &RunGateFilter{Eligibility: &RunGateEligibilityFilter{ServiceAccountID: ptr.String(nonExistentID)}},
+			},
+			expectCount: 0,
+		},
 	}
 
 	for _, test := range testCases {
@@ -475,6 +515,46 @@ func TestRunGates_GetRunGates(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Len(t, result.RunGates, test.expectCount)
+		})
+	}
+
+	// Recording a decision, approve or reject, removes the gate from that principal's eligible set.
+	_, err = testClient.client.RunGateApprovals.CreateRunGateApproval(ctx, &models.RunGateApproval{
+		RunGateID: createdGate.Metadata.ID,
+		UserID:    &user.Metadata.ID,
+		CreatedBy: models.Actor{Subject: "db-integration-tests"},
+		Decision:  models.RunGateDecisionReject,
+	})
+	require.NoError(t, err)
+
+	_, err = testClient.client.RunGateApprovals.CreateRunGateApproval(ctx, &models.RunGateApproval{
+		RunGateID:        saGate.Metadata.ID,
+		ServiceAccountID: &serviceAccount.Metadata.ID,
+		CreatedBy:        models.Actor{Subject: "db-integration-tests"},
+		Decision:         models.RunGateDecisionApprove,
+	})
+	require.NoError(t, err)
+
+	for name, eligibility := range map[string]*RunGateEligibilityFilter{
+		"user":            {UserID: &user.Metadata.ID},
+		"service account": {ServiceAccountID: &serviceAccount.Metadata.ID},
+	} {
+		t.Run("a gate the "+name+" already decided is excluded", func(t *testing.T) {
+			result, err := testClient.client.RunGates.GetRunGates(ctx, &GetRunGatesInput{
+				Filter: &RunGateFilter{Eligibility: eligibility},
+			})
+			require.NoError(t, err)
+			assert.Empty(t, result.RunGates)
+		})
+
+		t.Run("a gate the "+name+" already decided is kept with IncludeDecided", func(t *testing.T) {
+			withDecided := *eligibility
+			withDecided.IncludeDecided = true
+			result, err := testClient.client.RunGates.GetRunGates(ctx, &GetRunGatesInput{
+				Filter: &RunGateFilter{Eligibility: &withDecided},
+			})
+			require.NoError(t, err)
+			assert.Len(t, result.RunGates, 1)
 		})
 	}
 }

@@ -189,6 +189,7 @@ func TestRuns_UpdateRun(t *testing.T) {
 		upd.Plan.HasChanges = true
 		upd.Plan.DiffSize = 7
 		upd.Plan.Summary.ResourceAdditions = 9
+		upd.Plan.DependencyLockFileObjectStoreKey = new("lock-key")
 		upd.Apply.Status = models.ApplyQueued
 		upd.Apply.Comment = "updated comment"
 		planIdentityIDs := []string{uuid.NewString(), uuid.NewString()}
@@ -221,6 +222,7 @@ func TestRuns_UpdateRun(t *testing.T) {
 		assert.Equal(t, models.ApplyQueued, fetched.Apply.Status)
 		assert.Equal(t, "updated comment", fetched.Apply.Comment)
 		assert.Equal(t, planIdentityIDs, fetched.Plan.ManagedIdentityIDs)
+		assert.Equal(t, new("lock-key"), fetched.Plan.DependencyLockFileObjectStoreKey)
 		assert.Equal(t, applyIdentityIDs, fetched.Apply.ManagedIdentityIDs)
 		assert.Equal(t, forceCanceledBy, fetched.ForceCanceledBy)
 	})

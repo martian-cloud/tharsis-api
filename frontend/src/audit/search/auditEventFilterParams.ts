@@ -100,7 +100,7 @@ export function filtersToParams(filters: AuditEventFilterState, context: SearchC
         const key = paramKey(field, isExcluded(filters, field));
         for (const option of field.selected(filters, context)) {
             // List values are written as they're typed, such as denied for DENIED.
-            next.append(key, field.suggestions === 'list' ? normalize(option.value) : option.value);
+            next.append(key, field.suggestions.kind === 'list' ? normalize(option.value) : option.value);
         }
     }
     return next;
@@ -118,7 +118,7 @@ export function withKnownOptions(known: KnownOptions, filters: AuditEventFilterS
     let next: Map<string, SearchOption> | null = null;
     for (const field of SEARCH_FIELDS) {
         // A list field's values read back into their options from the list.
-        if (field.suggestions === 'list') {
+        if (field.suggestions.kind === 'list') {
             continue;
         }
         for (const option of field.selected(filters, context)) {

@@ -1,11 +1,11 @@
 import graphql from 'babel-plugin-relay/macro';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useLazyLoadQuery, usePaginationFragment } from 'react-relay/hooks';
 import { ALL_LOGS_MAX_DAYS, AuditEventFilterState, AuditEventFilterInput, DEFAULT_AUDIT_EVENT_FILTERS, NAMESPACE_MAX_DAYS } from '../../audit/search/AuditEventFilters';
 import { AuditEventViewOptions, useAuditEventSearch } from '../../audit/search/useAuditEventSearch';
 import AuditEventList, { AUDIT_EVENTS_PAGE_SIZE } from '../../audit/AuditEventList';
 import AuditEventsView, { AuditEventResults } from '../../audit/AuditEventsView';
-import { useAuditEventsRefetch } from '../../audit/useAuditEventsRefetch';
+import { useSearchRefetch } from '../../common/search/useSearchRefetch';
 import AdminAreaBreadcrumbs from '../AdminAreaBreadcrumbs';
 import { AdminAreaAuditEventsFragment_events$key } from './__generated__/AdminAreaAuditEventsFragment_events.graphql';
 import { AdminAreaAuditEventsPaginationQuery } from './__generated__/AdminAreaAuditEventsPaginationQuery.graphql';
@@ -28,10 +28,7 @@ interface EventsProps {
 }
 
 function Events({ filter, namespacePath, systemLogOnly, onClearFilters }: EventsProps) {
-    const variables = useMemo(
-        () => ({ first: AUDIT_EVENTS_PAGE_SIZE, namespacePath, systemLogOnly: systemLogOnly || null, filter }),
-        [filter, namespacePath, systemLogOnly]
-    );
+    const variables = { first: AUDIT_EVENTS_PAGE_SIZE, namespacePath, systemLogOnly: systemLogOnly || null, filter };
     // The first results load with the page; later filters are fetched without suspending.
     const [initialVariables] = useState(variables);
 
@@ -52,7 +49,7 @@ function Events({ filter, namespacePath, systemLogOnly, onClearFilters }: Events
         }
     `, queryData);
 
-    const { isRefreshing, error } = useAuditEventsRefetch(query, variables, refetch);
+    const { isRefreshing, error } = useSearchRefetch(query, variables, refetch);
 
     return (
         <AuditEventResults

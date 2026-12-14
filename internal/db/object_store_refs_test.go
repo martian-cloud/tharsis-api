@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/smithy-go/ptr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
@@ -191,6 +192,55 @@ func TestObjectStoreRefs_LinkRef(t *testing.T) {
 		for _, ref := range after {
 			assert.NotEqual(t, key, ref.ObjectKey, "linked ref must not appear in orphan claim")
 		}
+	})
+}
+
+func TestObjectStoreRefs_UnlinkRef(t *testing.T) {
+	ctx := context.Background()
+	testClient := newTestClient(ctx, t)
+	defer testClient.close(ctx)
+
+	group, err := testClient.client.Groups.CreateGroup(ctx, &models.Group{
+		Name:      "osr-unlink-group",
+		FullPath:  "osr-unlink-group",
+		CreatedBy: models.Actor{Subject: "db-integration-tests"},
+	})
+	require.NoError(t, err)
+
+	workspace, err := testClient.client.Workspaces.CreateWorkspace(ctx, &models.Workspace{
+		Name:           "osr-unlink-workspace",
+		GroupID:        group.Metadata.ID,
+		CreatedBy:      models.Actor{Subject: "db-integration-tests"},
+		MaxJobDuration: ptr.Int32(1),
+	})
+	require.NoError(t, err)
+
+	isClaimed := func(t *testing.T, key string) bool {
+		t.Helper()
+		claimed, err := testClient.client.ObjectStoreRefs.ClaimOrphanedRefs(ctx, 100)
+		require.NoError(t, err)
+		for _, ref := range claimed {
+			if ref.ObjectKey == key {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("unlinking the only owner makes the ref orphaned", func(t *testing.T) {
+		key := "unlink/workspace-ref"
+		require.NoError(t, testClient.client.ObjectStoreRefs.CreateRef(ctx, &CreateObjectStoreRefInput{ObjectKey: key}))
+		require.NoError(t, testClient.client.ObjectStoreRefs.LinkRef(ctx, key, ObjectStoreRefOwnerWorkspace, workspace.Metadata.ID))
+
+		assert.False(t, isClaimed(t, key), "workspace-owned ref must not be claimed")
+
+		require.NoError(t, testClient.client.ObjectStoreRefs.UnlinkRef(ctx, key, ObjectStoreRefOwnerWorkspace))
+
+		assert.True(t, isClaimed(t, key), "unlinked ref must be claimable")
+	})
+
+	t.Run("missing ref is not an error", func(t *testing.T) {
+		require.NoError(t, testClient.client.ObjectStoreRefs.UnlinkRef(ctx, "unlink/missing", ObjectStoreRefOwnerWorkspace))
 	})
 }
 

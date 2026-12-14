@@ -597,6 +597,15 @@ func (c *Catalog) Init(dbClient *db.Client) {
 		},
 	)
 
+	c.addModelFetchers(types.LockedTerraformProviderModelType,
+		func(ctx context.Context, value string) (models.Model, error) {
+			return c.WorkspaceService.GetLockedTerraformProviderByID(ctx, value)
+		},
+		func(ctx context.Context, value string) (models.Model, error) {
+			return asModel(c.dbClient.LockedTerraformProviders.GetLockedTerraformProviderByTRN(ctx, value))
+		},
+	)
+
 	// Agent Session
 	c.addModelFetchers(types.AgentSessionModelType,
 		func(ctx context.Context, value string) (models.Model, error) {

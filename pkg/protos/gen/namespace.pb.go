@@ -157,6 +157,92 @@ func (*NamespaceDriftDetectionEnabledInput_Inherit) isNamespaceDriftDetectionEna
 
 func (*NamespaceDriftDetectionEnabledInput_Enabled) isNamespaceDriftDetectionEnabledInput_Value() {}
 
+// NamespaceDependencyLockFileIgnoredInput is the input for setting whether plan runs ignore the workspace's
+// dependency lock file.
+type NamespaceDependencyLockFileIgnoredInput struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Value:
+	//
+	//	*NamespaceDependencyLockFileIgnoredInput_Inherit
+	//	*NamespaceDependencyLockFileIgnoredInput_Ignored
+	Value         isNamespaceDependencyLockFileIgnoredInput_Value `protobuf_oneof:"value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NamespaceDependencyLockFileIgnoredInput) Reset() {
+	*x = NamespaceDependencyLockFileIgnoredInput{}
+	mi := &file_namespace_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NamespaceDependencyLockFileIgnoredInput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NamespaceDependencyLockFileIgnoredInput) ProtoMessage() {}
+
+func (x *NamespaceDependencyLockFileIgnoredInput) ProtoReflect() protoreflect.Message {
+	mi := &file_namespace_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NamespaceDependencyLockFileIgnoredInput.ProtoReflect.Descriptor instead.
+func (*NamespaceDependencyLockFileIgnoredInput) Descriptor() ([]byte, []int) {
+	return file_namespace_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *NamespaceDependencyLockFileIgnoredInput) GetValue() isNamespaceDependencyLockFileIgnoredInput_Value {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
+func (x *NamespaceDependencyLockFileIgnoredInput) GetInherit() bool {
+	if x != nil {
+		if x, ok := x.Value.(*NamespaceDependencyLockFileIgnoredInput_Inherit); ok {
+			return x.Inherit
+		}
+	}
+	return false
+}
+
+func (x *NamespaceDependencyLockFileIgnoredInput) GetIgnored() bool {
+	if x != nil {
+		if x, ok := x.Value.(*NamespaceDependencyLockFileIgnoredInput_Ignored); ok {
+			return x.Ignored
+		}
+	}
+	return false
+}
+
+type isNamespaceDependencyLockFileIgnoredInput_Value interface {
+	isNamespaceDependencyLockFileIgnoredInput_Value()
+}
+
+type NamespaceDependencyLockFileIgnoredInput_Inherit struct {
+	Inherit bool `protobuf:"varint,1,opt,name=inherit,proto3,oneof"`
+}
+
+type NamespaceDependencyLockFileIgnoredInput_Ignored struct {
+	Ignored bool `protobuf:"varint,2,opt,name=ignored,proto3,oneof"`
+}
+
+func (*NamespaceDependencyLockFileIgnoredInput_Inherit) isNamespaceDependencyLockFileIgnoredInput_Value() {
+}
+
+func (*NamespaceDependencyLockFileIgnoredInput_Ignored) isNamespaceDependencyLockFileIgnoredInput_Value() {
+}
+
 // NamespaceProviderMirrorEnabledInput is the input for setting provider mirror on a namespace.
 type NamespaceProviderMirrorEnabledInput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -171,7 +257,7 @@ type NamespaceProviderMirrorEnabledInput struct {
 
 func (x *NamespaceProviderMirrorEnabledInput) Reset() {
 	*x = NamespaceProviderMirrorEnabledInput{}
-	mi := &file_namespace_proto_msgTypes[2]
+	mi := &file_namespace_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -183,7 +269,7 @@ func (x *NamespaceProviderMirrorEnabledInput) String() string {
 func (*NamespaceProviderMirrorEnabledInput) ProtoMessage() {}
 
 func (x *NamespaceProviderMirrorEnabledInput) ProtoReflect() protoreflect.Message {
-	mi := &file_namespace_proto_msgTypes[2]
+	mi := &file_namespace_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -196,7 +282,7 @@ func (x *NamespaceProviderMirrorEnabledInput) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use NamespaceProviderMirrorEnabledInput.ProtoReflect.Descriptor instead.
 func (*NamespaceProviderMirrorEnabledInput) Descriptor() ([]byte, []int) {
-	return file_namespace_proto_rawDescGZIP(), []int{2}
+	return file_namespace_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *NamespaceProviderMirrorEnabledInput) GetValue() isNamespaceProviderMirrorEnabledInput_Value {
@@ -251,6 +337,10 @@ const file_namespace_proto_rawDesc = "" +
 	"#NamespaceDriftDetectionEnabledInput\x12\x1a\n" +
 	"\ainherit\x18\x01 \x01(\bH\x00R\ainherit\x12\x1a\n" +
 	"\aenabled\x18\x02 \x01(\bH\x00R\aenabledB\a\n" +
+	"\x05value\"j\n" +
+	"'NamespaceDependencyLockFileIgnoredInput\x12\x1a\n" +
+	"\ainherit\x18\x01 \x01(\bH\x00R\ainherit\x12\x1a\n" +
+	"\aignored\x18\x02 \x01(\bH\x00R\aignoredB\a\n" +
 	"\x05value\"f\n" +
 	"#NamespaceProviderMirrorEnabledInput\x12\x1a\n" +
 	"\ainherit\x18\x01 \x01(\bH\x00R\ainherit\x12\x1a\n" +
@@ -269,11 +359,12 @@ func file_namespace_proto_rawDescGZIP() []byte {
 	return file_namespace_proto_rawDescData
 }
 
-var file_namespace_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_namespace_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_namespace_proto_goTypes = []any{
-	(*NamespaceRunnerTagsInput)(nil),            // 0: martiancloud.tharsis.api.namespace.NamespaceRunnerTagsInput
-	(*NamespaceDriftDetectionEnabledInput)(nil), // 1: martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
-	(*NamespaceProviderMirrorEnabledInput)(nil), // 2: martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
+	(*NamespaceRunnerTagsInput)(nil),                // 0: martiancloud.tharsis.api.namespace.NamespaceRunnerTagsInput
+	(*NamespaceDriftDetectionEnabledInput)(nil),     // 1: martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
+	(*NamespaceDependencyLockFileIgnoredInput)(nil), // 2: martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInput
+	(*NamespaceProviderMirrorEnabledInput)(nil),     // 3: martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
 }
 var file_namespace_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -293,6 +384,10 @@ func file_namespace_proto_init() {
 		(*NamespaceDriftDetectionEnabledInput_Enabled)(nil),
 	}
 	file_namespace_proto_msgTypes[2].OneofWrappers = []any{
+		(*NamespaceDependencyLockFileIgnoredInput_Inherit)(nil),
+		(*NamespaceDependencyLockFileIgnoredInput_Ignored)(nil),
+	}
+	file_namespace_proto_msgTypes[3].OneofWrappers = []any{
 		(*NamespaceProviderMirrorEnabledInput_Inherit)(nil),
 		(*NamespaceProviderMirrorEnabledInput_Enabled)(nil),
 	}
@@ -302,7 +397,7 @@ func file_namespace_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_namespace_proto_rawDesc), len(file_namespace_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

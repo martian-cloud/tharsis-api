@@ -362,3 +362,84 @@ func TestRunGateApprovals_GetRunGateApprovalsByGateID(t *testing.T) {
 		})
 	}
 }
+
+func TestRunGateApprovals_GetRunGateApprovalsByGateIDs(t *testing.T) {
+	ctx := context.Background()
+	testClient := newTestClient(ctx, t)
+	defer testClient.close(ctx)
+
+	gate1 := createTestRunGateForApproval(ctx, t, testClient, "test-group-rungateapproval-batch-1")
+	gate2 := createTestRunGateForApproval(ctx, t, testClient, "test-group-rungateapproval-batch-2")
+	gate3 := createTestRunGateForApproval(ctx, t, testClient, "test-group-rungateapproval-batch-3")
+
+	user, err := testClient.client.Users.CreateUser(ctx, &models.User{
+		Username: "test-user-rungateapproval-batch",
+		Email:    "test-user-rungateapproval-batch@test.com",
+	})
+	require.NoError(t, err)
+
+	workspace, err := testClient.client.Workspaces.GetWorkspaceByID(ctx, gate1.WorkspaceID)
+	require.NoError(t, err)
+
+	serviceAccount, err := testClient.client.ServiceAccounts.CreateServiceAccount(ctx, &models.ServiceAccount{
+		Name:      "test-sa-rungateapproval-batch",
+		GroupID:   workspace.GroupID,
+		CreatedBy: models.Actor{Subject: "db-integration-tests"},
+	})
+	require.NoError(t, err)
+
+	for _, approval := range []*models.RunGateApproval{
+		{RunGateID: gate1.Metadata.ID, UserID: &user.Metadata.ID, Decision: models.RunGateDecisionApprove},
+		{RunGateID: gate1.Metadata.ID, ServiceAccountID: &serviceAccount.Metadata.ID, Decision: models.RunGateDecisionApprove},
+		{RunGateID: gate2.Metadata.ID, ServiceAccountID: &serviceAccount.Metadata.ID, Decision: models.RunGateDecisionReject},
+		{RunGateID: gate3.Metadata.ID, UserID: &user.Metadata.ID, Decision: models.RunGateDecisionApprove},
+	} {
+		approval.CreatedBy = models.Actor{Subject: "db-integration-tests"}
+		_, err = testClient.client.RunGateApprovals.CreateRunGateApproval(ctx, approval)
+		require.NoError(t, err)
+	}
+
+	type testCase struct {
+		name            string
+		gateIDs         []string
+		expectPerGateID map[string]int
+	}
+
+	testCases := []testCase{
+		{
+			name:            "returns user and service account approvals for only the given gates",
+			gateIDs:         []string{gate1.Metadata.ID, gate2.Metadata.ID},
+			expectPerGateID: map[string]int{gate1.Metadata.ID: 2, gate2.Metadata.ID: 1},
+		},
+		{
+			name:            "ignores gates with no approvals",
+			gateIDs:         []string{gate3.Metadata.ID, nonExistentID},
+			expectPerGateID: map[string]int{gate3.Metadata.ID: 1},
+		},
+		{
+			name:            "returns nothing for no gate IDs",
+			expectPerGateID: map[string]int{},
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := testClient.client.RunGateApprovals.GetRunGateApprovalsByGateIDs(ctx, test.gateIDs)
+			require.NoError(t, err)
+
+			perGateID := map[string]int{}
+			for _, approval := range result {
+				perGateID[approval.RunGateID]++
+			}
+			assert.Equal(t, test.expectPerGateID, perGateID)
+		})
+	}
+
+	// Service account approvals keep their principal column.
+	result, err := testClient.client.RunGateApprovals.GetRunGateApprovalsByGateIDs(ctx, []string{gate2.Metadata.ID})
+	require.NoError(t, err)
+	require.Len(t, result, 1)
+	require.NotNil(t, result[0].ServiceAccountID)
+	assert.Equal(t, serviceAccount.Metadata.ID, *result[0].ServiceAccountID)
+	assert.Nil(t, result[0].UserID)
+}

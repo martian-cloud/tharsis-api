@@ -61,8 +61,12 @@ type Workspace struct {
 	RunnerTags            []string
 	EnableDriftDetection  *bool
 	EnableProviderMirror  *bool
-	OutputVisibility      *NamespaceOutputVisibilityLevel
-	Labels                map[string]string
+	// IgnoreDependencyLockFile stops plan runs from restoring the workspace's lock file.
+	IgnoreDependencyLockFile *bool
+	OutputVisibility         *NamespaceOutputVisibilityLevel
+	Labels                   map[string]string
+	// DependencyLockFileObjectStoreKey is the key of the workspace's promoted .terraform.lock.hcl.
+	DependencyLockFileObjectStoreKey *string
 }
 
 // GetID returns the Metadata ID.
@@ -144,6 +148,11 @@ func (w *Workspace) DriftDetectionEnabled() *bool {
 // ProviderMirrorEnabled returns the provider mirror enabled setting
 func (w *Workspace) ProviderMirrorEnabled() *bool {
 	return w.EnableProviderMirror
+}
+
+// DependencyLockFileIgnored returns the ignore dependency lock file setting
+func (w *Workspace) DependencyLockFileIgnored() *bool {
+	return w.IgnoreDependencyLockFile
 }
 
 // GetOutputVisibility returns the output visibility setting

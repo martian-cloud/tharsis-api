@@ -49,6 +49,7 @@ func TestWorkspaceConstructors(t *testing.T) {
 	updated.EnableDriftDetection = &enabled
 	updated.EnableProviderMirror = &enabled
 	updated.OutputVisibility = &visibility
+	updated.IgnoreDependencyLockFile = &enabled
 	updated.Labels = map[string]string{"env": "staging", "tier": "gold"}
 	changes := &models.LabelChangePayload{
 		Added:   map[string]string{"tier": "gold"},
@@ -87,7 +88,8 @@ func TestWorkspaceConstructors(t *testing.T) {
 			namespace: "acme/team/ws",
 			targets:   []audit.Target{target},
 			details: `{"labels":{"env":"prod","team":"payments"},"max_job_duration_minutes":60,"prevent_destroy_plan":false,` +
-				`"runner_tags":null,"drift_detection_enabled":null,"provider_mirror_enabled":null,"output_visibility":null}`,
+				`"runner_tags":null,"drift_detection_enabled":null,"provider_mirror_enabled":null,"output_visibility":null,` +
+				`"dependency_lock_file_ignored":null}`,
 			expect: &groupTestActivity{
 				action: models.ActionCreate, targetType: models.TargetWorkspace, targetID: workspaceTestWorkspaceID,
 				namespacePath: "acme/team/ws", payload: `{"labels":{"env":"prod","team":"payments"}}`,
@@ -100,10 +102,12 @@ func TestWorkspaceConstructors(t *testing.T) {
 			namespace: "acme/team/ws",
 			targets:   []audit.Target{target},
 			details: `{"changed_fields":["description","max_job_duration_minutes","terraform_version","prevent_destroy_plan",` +
-				`"runner_tags","drift_detection_enabled","provider_mirror_enabled","output_visibility","labels"],` +
+				`"runner_tags","drift_detection_enabled","provider_mirror_enabled","output_visibility",` +
+				`"dependency_lock_file_ignored","labels"],` +
 				`"label_changes":{"added":{"tier":"gold"},"updated":{"env":"staging"},"removed":["team"]},` +
 				`"terraform_version":"1.9.0","max_job_duration_minutes":120,"prevent_destroy_plan":true,"runner_tags":["a"],` +
-				`"drift_detection_enabled":true,"provider_mirror_enabled":true,"output_visibility":"direct_group_only"}`,
+				`"drift_detection_enabled":true,"provider_mirror_enabled":true,"output_visibility":"direct_group_only",` +
+				`"dependency_lock_file_ignored":true}`,
 			expect: &groupTestActivity{
 				action: models.ActionUpdate, targetType: models.TargetWorkspace, targetID: workspaceTestWorkspaceID,
 				namespacePath: "acme/team/ws",
@@ -117,7 +121,8 @@ func TestWorkspaceConstructors(t *testing.T) {
 			namespace: "acme/team/ws",
 			targets:   []audit.Target{target},
 			details: `{"changed_fields":[],"max_job_duration_minutes":60,"prevent_destroy_plan":false,` +
-				`"runner_tags":null,"drift_detection_enabled":null,"provider_mirror_enabled":null,"output_visibility":null}`,
+				`"runner_tags":null,"drift_detection_enabled":null,"provider_mirror_enabled":null,"output_visibility":null,` +
+				`"dependency_lock_file_ignored":null}`,
 			expect: &groupTestActivity{
 				action: models.ActionUpdate, targetType: models.TargetWorkspace, targetID: workspaceTestWorkspaceID,
 				namespacePath: "acme/team/ws",
@@ -169,6 +174,14 @@ func TestWorkspaceConstructors(t *testing.T) {
 				action: models.ActionLock, targetType: models.TargetWorkspace, targetID: workspaceTestWorkspaceID,
 				namespacePath: "acme/team/ws",
 			},
+		},
+		{
+			name:      "workspace.dependency_lock_file_delete",
+			input:     audit.WorkspaceDependencyLockFileDelete(workspace),
+			action:    audit.ActionWorkspaceDependencyLockFileDelete,
+			namespace: "acme/team/ws",
+			targets:   []audit.Target{target},
+			details:   `{}`,
 		},
 		{
 			name:      "workspace.unlock",

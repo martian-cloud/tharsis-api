@@ -74,6 +74,7 @@ const ACTION_TITLES: Record<string, { done: string, attempted: string }> = {
     'variable.set': { done: 'Variables set', attempted: 'Variables set' },
     'run.auto_apply_set': { done: 'Auto-apply changed', attempted: 'Auto-apply change' },
     'run.node_retry': { done: 'Run stage retried', attempted: 'Run stage retry' },
+    'workspace.dependency_lock_file_delete': { done: 'Dependency lock file deleted', attempted: 'Dependency lock file deletion' },
     'managed_identity.alias_create': { done: 'Alias created', attempted: 'Alias creation' },
     'managed_identity.alias_delete': { done: 'Alias deleted', attempted: 'Alias deletion' },
     'managed_identity.credentials_issue': { done: 'Credentials issued', attempted: 'Credentials request' },

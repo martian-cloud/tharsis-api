@@ -34,6 +34,10 @@ var ErrPackageNotFound = errors.New("package not found")
 // detect it with errors.Is and proceed without the rendering.
 var ErrStateVersionJSONNotFound = errors.New("state version JSON not found")
 
+// ErrDependencyLockFileNotFound is returned when a plan or workspace has no dependency lock file, which is
+// expected for plans made before the feature and for workspaces that never had one.
+var ErrDependencyLockFileNotFound = errors.New("dependency lock file not found")
+
 var _ RESTClient = (*restClient)(nil)
 
 // RESTClientConfig holds configuration for creating a new REST client.
@@ -139,6 +143,24 @@ type DownloadPlanCacheInput struct {
 	Writer io.Writer
 }
 
+// UploadPlanDependencyLockFileInput is the input for uploading the lock file a plan used.
+type UploadPlanDependencyLockFileInput struct {
+	PlanID string
+	Reader io.Reader
+}
+
+// DownloadPlanDependencyLockFileInput is the input for downloading the lock file a plan used.
+type DownloadPlanDependencyLockFileInput struct {
+	PlanID string
+	Writer io.Writer
+}
+
+// DownloadWorkspaceDependencyLockFileInput is the input for downloading a workspace's lock file.
+type DownloadWorkspaceDependencyLockFileInput struct {
+	WorkspaceID string
+	Writer      io.Writer
+}
+
 // DownloadPlanJSONInput is the input for downloading a plan's JSON representation.
 type DownloadPlanJSONInput struct {
 	PlanID string
@@ -170,6 +192,9 @@ type RESTClient interface {
 	DownloadPlanCache(ctx context.Context, input *DownloadPlanCacheInput) error
 	DownloadPlanJSON(ctx context.Context, input *DownloadPlanJSONInput) error
 	DownloadPackage(ctx context.Context, input *DownloadPackageInput) error
+	UploadPlanDependencyLockFile(ctx context.Context, input *UploadPlanDependencyLockFileInput) error
+	DownloadPlanDependencyLockFile(ctx context.Context, input *DownloadPlanDependencyLockFileInput) error
+	DownloadWorkspaceDependencyLockFile(ctx context.Context, input *DownloadWorkspaceDependencyLockFileInput) error
 }
 
 // restClient handles REST API calls to the upstream Terraform-compatible API.
@@ -478,6 +503,29 @@ func (c *restClient) DownloadPlanCache(ctx context.Context, input *DownloadPlanC
 	return c.doGet(ctx, downloadURL, input.Writer, contentTypeOctetStream)
 }
 
+// UploadPlanDependencyLockFile uploads the .terraform.lock.hcl a plan used.
+func (c *restClient) UploadPlanDependencyLockFile(ctx context.Context, input *UploadPlanDependencyLockFileInput) error {
+	uploadURL := c.baseURL.JoinPath("v1", "plans", input.PlanID, "dependency_lock_file").String()
+
+	return c.doPut(ctx, uploadURL, input.Reader, -1)
+}
+
+// DownloadPlanDependencyLockFile downloads the .terraform.lock.hcl a plan used, or returns
+// ErrDependencyLockFileNotFound.
+func (c *restClient) DownloadPlanDependencyLockFile(ctx context.Context, input *DownloadPlanDependencyLockFileInput) error {
+	downloadURL := c.baseURL.JoinPath("v1", "plans", input.PlanID, "dependency_lock_file").String()
+
+	return c.doGetOrNotFound(ctx, downloadURL, input.Writer, "", ErrDependencyLockFileNotFound)
+}
+
+// DownloadWorkspaceDependencyLockFile downloads a workspace's .terraform.lock.hcl, or returns
+// ErrDependencyLockFileNotFound.
+func (c *restClient) DownloadWorkspaceDependencyLockFile(ctx context.Context, input *DownloadWorkspaceDependencyLockFileInput) error {
+	downloadURL := c.baseURL.JoinPath("v1", "workspaces", input.WorkspaceID, "dependency_lock_file").String()
+
+	return c.doGetOrNotFound(ctx, downloadURL, input.Writer, "", ErrDependencyLockFileNotFound)
+}
+
 // DownloadPlanJSON downloads a plan's JSON representation.
 func (c *restClient) DownloadPlanJSON(ctx context.Context, input *DownloadPlanJSONInput) error {
 	serviceURL, err := c.tfeServiceURL(ctx)
@@ -585,6 +633,11 @@ func (c *restClient) doPut(ctx context.Context, url string, body io.Reader, leng
 }
 
 func (c *restClient) doGet(ctx context.Context, url string, writer io.Writer, accept string) error {
+	return c.doGetOrNotFound(ctx, url, writer, accept, nil)
+}
+
+// doGetOrNotFound is doGet, except that a 404 returns notFoundErr when it is set.
+func (c *restClient) doGetOrNotFound(ctx context.Context, url string, writer io.Writer, accept string, notFoundErr error) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -606,6 +659,11 @@ func (c *restClient) doGet(ctx context.Context, url string, writer io.Writer, ac
 		return err
 	}
 	defer resp.Body.Close()
+
+	if notFoundErr != nil && resp.StatusCode == http.StatusNotFound {
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return fmt.Errorf("%w: %s", notFoundErr, string(bodyBytes))
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))

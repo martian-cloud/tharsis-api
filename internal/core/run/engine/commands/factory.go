@@ -163,6 +163,11 @@ func (f *Factory) NewUploadPlanBinary(in *UploadPlanBinaryInput) *UploadPlanBina
 	return &UploadPlanBinary{dbClient: f.dbClient, artifactStore: f.artifactStore, in: in}
 }
 
+// NewUploadPlanDependencyLockFile creates an UploadPlanDependencyLockFile command.
+func (f *Factory) NewUploadPlanDependencyLockFile(in *UploadPlanDependencyLockFileInput) *UploadPlanDependencyLockFile {
+	return &UploadPlanDependencyLockFile{dbClient: f.dbClient, artifactStore: f.artifactStore, in: in}
+}
+
 // NewUpdatePlanSummary creates an UpdatePlanSummary command.
 func (f *Factory) NewUpdatePlanSummary(in *UpdatePlanSummaryInput) *UpdatePlanSummary {
 	return &UpdatePlanSummary{dbClient: f.dbClient, planParser: f.planParser, artifactStore: f.artifactStore, in: in}

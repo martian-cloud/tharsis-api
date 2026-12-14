@@ -2,7 +2,9 @@ package resolver
 
 import (
 	"context"
+	"io"
 
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/workspace/inventory"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plan"
@@ -206,6 +208,27 @@ func (r *PlanResolver) Summary() models.PlanSummary {
 // DiffSize resolver
 func (r *PlanResolver) DiffSize() int32 {
 	return int32(r.run.Plan.DiffSize)
+}
+
+// DependencyLockFile resolver
+func (r *PlanResolver) DependencyLockFile(ctx context.Context) (*string, error) {
+	if r.run.Plan.DependencyLockFileObjectStoreKey == nil {
+		return nil, nil
+	}
+
+	reader, err := getServiceCatalog(ctx).RunService.GetPlanDependencyLockFile(ctx, r.run.Plan.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+
+	body, err := io.ReadAll(io.LimitReader(reader, inventory.MaxDependencyLockFileSize))
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to read dependency lock file")
+	}
+
+	content := string(body)
+	return &content, nil
 }
 
 // ResourceAdditions resolver

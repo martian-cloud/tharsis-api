@@ -166,6 +166,8 @@ func (s *WorkspaceServer) CreateWorkspace(ctx context.Context, req *pb.CreateWor
 		}
 	}
 
+	applyDependencyLockFileIgnored(req.DependencyLockFileIgnored, &toCreate.IgnoreDependencyLockFile)
+
 	createdWorkspace, err := s.serviceCatalog.WorkspaceService.CreateWorkspace(ctx, toCreate)
 	if err != nil {
 		return nil, err
@@ -229,6 +231,8 @@ func (s *WorkspaceServer) UpdateWorkspace(ctx context.Context, req *pb.UpdateWor
 			gotWorkspace.EnableProviderMirror = &enabled
 		}
 	}
+
+	applyDependencyLockFileIgnored(req.DependencyLockFileIgnored, &gotWorkspace.IgnoreDependencyLockFile)
 
 	if len(req.Labels) > 0 {
 		gotWorkspace.Labels = req.Labels

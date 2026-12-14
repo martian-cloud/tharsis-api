@@ -55,14 +55,16 @@ func (sf RunGateSortableField) getSortDirection() pagination.SortDirection {
 	return pagination.AscSort
 }
 
-// RunGateEligibilityFilter restricts a run gate query to gates a specific caller may act on and
-// excludes gates the caller has already decided. Matching is done against the run_gate_allowed_*
+// RunGateEligibilityFilter restricts a run gate query to gates a specific caller may act on and, by
+// default, excludes gates the caller has already decided. Matching is done against the run_gate_allowed_*
 // query-index tables (raw principal IDs) and the run_gate_approvals table. When UserID is set, team
 // eligibility is derived from the user's team_members rows via a subquery, so the caller does not
 // need to resolve and pass in the user's team memberships.
 type RunGateEligibilityFilter struct {
 	UserID           *string
 	ServiceAccountID *string
+	// IncludeDecided keeps gates the caller has already decided.
+	IncludeDecided bool
 }
 
 // RunGateFilter contains the supported fields for filtering RunGate resources.
@@ -226,7 +228,7 @@ func (m *runGates) GetRunGates(ctx context.Context, input *GetRunGatesInput) (*R
 			if e.ServiceAccountID != nil {
 				decided = append(decided, goqu.Ex{"service_account_id": *e.ServiceAccountID})
 			}
-			if len(decided) > 0 {
+			if len(decided) > 0 && !e.IncludeDecided {
 				ex = ex.Append(goqu.L("NOT EXISTS ?",
 					dialect.From("run_gate_approvals").
 						Select(goqu.L("1")).

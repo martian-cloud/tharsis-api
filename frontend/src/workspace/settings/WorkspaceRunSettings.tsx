@@ -1,9 +1,11 @@
 import React, { useState } from 'react'
 import { Alert, Box, Button } from '@mui/material'
 import { MutationError } from '../../common/error';
+import { FormData } from '../../common/InheritableToggleSetting';
 import MaxJobDurationSetting from './MaxJobDurationSetting'
 import TerraformCLIVersionSetting from './TerraformCLIVersionSetting'
 import PreventDestroyRunSetting from './PreventDestroyRunSetting'
+import DependencyLockFileSetting, { dependencyLockFileIgnoredInput } from '../../namespace/DependencyLockFileSetting';
 import { useFragment, useMutation } from 'react-relay'
 import { useSnackbar } from 'notistack';
 import SettingsSection from '../../common/SettingsSection';
@@ -19,6 +21,7 @@ interface RunSettings {
     maxJobDuration: any
     terraformVersion: string
     preventDestroyPlan: boolean
+    dependencyLockFileIgnored: FormData
 }
 
 function WorkspaceRunSettings(props: Props) {
@@ -34,6 +37,11 @@ function WorkspaceRunSettings(props: Props) {
             maxJobDuration
             terraformVersion
             preventDestroyPlan
+            dependencyLockFileIgnored {
+                inherited
+                namespacePath
+                value
+            }
             ...MaxJobDurationSettingFragment_workspace
         }
     `, props.fragmentRef
@@ -44,7 +52,8 @@ function WorkspaceRunSettings(props: Props) {
     const [runSettings, setRunSettings] = useState<RunSettings>({
         maxJobDuration: data.maxJobDuration,
         terraformVersion: data.terraformVersion,
-        preventDestroyPlan: data.preventDestroyPlan
+        preventDestroyPlan: data.preventDestroyPlan,
+        dependencyLockFileIgnored: { inherit: data.dependencyLockFileIgnored.inherited, enabled: data.dependencyLockFileIgnored.value },
     })
 
     const [commit, isInFlight] = useMutation<WorkspaceRunSettingsUpdateMutation>(
@@ -56,6 +65,11 @@ function WorkspaceRunSettings(props: Props) {
                     maxJobDuration
                     terraformVersion
                     preventDestroyPlan
+                    dependencyLockFileIgnored {
+                        inherited
+                        namespacePath
+                        value
+                    }
                 }
                 problems {
                     message
@@ -79,7 +93,8 @@ function WorkspaceRunSettings(props: Props) {
                         workspacePath: data.fullPath,
                         maxJobDuration: parseInt(runSettings.maxJobDuration),
                         terraformVersion: runSettings.terraformVersion,
-                        preventDestroyPlan: runSettings.preventDestroyPlan
+                        preventDestroyPlan: runSettings.preventDestroyPlan,
+                        dependencyLockFileIgnored: dependencyLockFileIgnoredInput(runSettings.dependencyLockFileIgnored),
                     }
                 },
                 onCompleted: data => {
@@ -140,6 +155,12 @@ function WorkspaceRunSettings(props: Props) {
                         onChange={(event: any) => {
                             onChange({ ...runSettings, preventDestroyPlan: event.target.checked })
                         }}
+                    />
+                    <DependencyLockFileSetting
+                        namespacePath={data.fullPath}
+                        setting={data.dependencyLockFileIgnored}
+                        formData={runSettings.dependencyLockFileIgnored}
+                        onChange={dependencyLockFileIgnored => onChange({ ...runSettings, dependencyLockFileIgnored })}
                     />
                     <Box>
                         <Button

@@ -117,7 +117,8 @@ func GroupMigratedIn(previous, migrated *models.Group, migrationID string) *Crea
 
 // groupSettings returns the settings a group sets for itself.
 func groupSettings(group *models.Group) NamespaceSettings {
-	return namespaceSettings(group.RunnerTags, group.EnableDriftDetection, group.EnableProviderMirror, group.OutputVisibility)
+	return namespaceSettings(group.RunnerTags, group.EnableDriftDetection, group.EnableProviderMirror,
+		group.IgnoreDependencyLockFile, group.OutputVisibility)
 }
 
 func groupTarget(group *models.Group) Target {
@@ -155,6 +156,9 @@ func groupChangedFields(previous, updated *models.Group) []string {
 	}
 	if !namespaceSettingEqual(previous.OutputVisibility, updated.OutputVisibility) {
 		fields = append(fields, "output_visibility")
+	}
+	if !namespaceSettingEqual(previous.IgnoreDependencyLockFile, updated.IgnoreDependencyLockFile) {
+		fields = append(fields, "dependency_lock_file_ignored")
 	}
 	return fields
 }

@@ -2013,6 +2013,8 @@ func TestCreateStateVersion(t *testing.T) {
 		injectSVsPerWorkspace int32
 		outputLimit           int
 		expectStoredOutputs   []string
+		// run overrides the state version's run, which defaults to one whose apply is running.
+		run *models.Run
 	}
 
 	/*
@@ -2207,6 +2209,47 @@ func TestCreateStateVersion(t *testing.T) {
 			expectResult:          outputStateVersion,
 		},
 		{
+			name:     "a discarded run is rejected",
+			toCreate: toCreate,
+			data:     goodData,
+			run: &models.Run{
+				Metadata: models.ResourceMetadata{ID: runID}, WorkspaceID: workspaceID, Status: models.RunDiscarded,
+				Apply: &models.Apply{Status: models.ApplyCreated},
+			},
+			expectNoWrites:  true,
+			expectErrorCode: errors.EInvalid,
+		},
+		{
+			name:     "a run whose apply finished is rejected",
+			toCreate: toCreate,
+			data:     goodData,
+			run: &models.Run{
+				Metadata: models.ResourceMetadata{ID: runID}, WorkspaceID: workspaceID, Status: models.RunApplied,
+				Apply: &models.Apply{Status: models.ApplyFinished},
+			},
+			expectNoWrites:  true,
+			expectErrorCode: errors.EInvalid,
+		},
+		{
+			name:            "a speculative run is rejected",
+			toCreate:        toCreate,
+			data:            goodData,
+			run:             &models.Run{Metadata: models.ResourceMetadata{ID: runID}, WorkspaceID: workspaceID},
+			expectNoWrites:  true,
+			expectErrorCode: errors.EInvalid,
+		},
+		{
+			name:     "a run in another workspace is not found",
+			toCreate: toCreate,
+			data:     goodData,
+			run: &models.Run{
+				Metadata: models.ResourceMetadata{ID: runID}, WorkspaceID: "other-workspace",
+				Apply: &models.Apply{Status: models.ApplyRunning},
+			},
+			expectNoWrites:  true,
+			expectErrorCode: errors.ENotFound,
+		},
+		{
 			// Decoding happens before any write, so a malformed rendering costs nothing: no object is
 			// uploaded and no transaction is opened.
 			name:            "malformed json rendering is rejected before anything is written",
@@ -2311,6 +2354,18 @@ func TestCreateStateVersion(t *testing.T) {
 					return mockObjectStoreRefs.LinkRef(ctx, "workspaces/ws/state_versions/uuid.json", db.ObjectStoreRefOwnerStateVersion, ownerID)
 				}), "workspaces/ws/state_versions/uuid.json", test.jsonUploadError).Maybe()
 
+			// The run has no lock file, so promotion is a no-op; TestCreateStateVersion_PromotesDependencyLockFile covers it.
+			run := test.run
+			if run == nil {
+				run = &models.Run{
+					Metadata:    models.ResourceMetadata{ID: runID},
+					WorkspaceID: workspaceID,
+					Apply:       &models.Apply{Status: models.ApplyRunning},
+				}
+			}
+			mockRuns := db.NewMockRuns(t)
+			mockRuns.On("GetRunByID", mock.Anything, runID).Return(run, nil).Maybe()
+
 			testLogger, _ := logger.NewForTest()
 			dbClient := &db.Client{
 				Transactions:        mockTransactions,
@@ -2318,6 +2373,7 @@ func TestCreateStateVersion(t *testing.T) {
 				StateVersionOutputs: mockStateVersionOutputs,
 				ResourceLimits:      mockResourceLimits,
 				Workspaces:          mockWorkspaces,
+				Runs:                mockRuns,
 			}
 			recorder := audittest.Stub(t, dbClient)
 
@@ -4794,6 +4850,507 @@ func TestGetWorkspacesByIDs(t *testing.T) {
 				ids = append(ids, ws.Metadata.ID)
 			}
 			assert.Equal(t, test.expectIDs, ids)
+		})
+	}
+}
+
+func TestGetDependencyLockFile(t *testing.T) {
+	key := "workspaces/ws1/runs/run1/plan/abc.lock.hcl"
+
+	type testCase struct {
+		name            string
+		authError       error
+		workspace       *models.Workspace
+		expectErrorCode errors.CodeType
+	}
+
+	testCases := []testCase{
+		{
+			name:            "subject does not have permission to view state versions",
+			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:            "workspace not found",
+			expectErrorCode: errors.ENotFound,
+		},
+		{
+			name:            "workspace has no lock file",
+			workspace:       &models.Workspace{Metadata: models.ResourceMetadata{ID: "ws1"}},
+			expectErrorCode: errors.ENotFound,
+		},
+		{
+			name:      "returns the lock file",
+			workspace: &models.Workspace{Metadata: models.ResourceMetadata{ID: "ws1"}, DependencyLockFileObjectStoreKey: &key},
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("RequirePermission", mock.Anything, models.ViewStateVersionPermission, mock.Anything).Return(test.authError)
+
+			mockWorkspaces := db.NewMockWorkspaces(t)
+			if test.authError == nil {
+				mockWorkspaces.On("GetWorkspaceByID", mock.Anything, "ws1").Return(test.workspace, nil)
+			}
+
+			mockArtifactStore := coreworkspace.NewMockArtifactStore(t)
+			if test.workspace != nil && test.workspace.DependencyLockFileObjectStoreKey != nil {
+				mockArtifactStore.On("GetDependencyLockFile", mock.Anything, key).Return(io.NopCloser(strings.NewReader("lock")), nil)
+			}
+
+			service := &service{
+				dbClient:      &db.Client{Workspaces: mockWorkspaces},
+				artifactStore: mockArtifactStore,
+			}
+
+			reader, err := service.GetDependencyLockFile(auth.WithCaller(ctx, mockCaller), "ws1")
+			if test.expectErrorCode != "" {
+				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				return
+			}
+			require.NoError(t, err)
+			defer reader.Close()
+
+			body, err := io.ReadAll(reader)
+			require.NoError(t, err)
+			assert.Equal(t, "lock", string(body))
+		})
+	}
+}
+
+func TestCreateStateVersion_PromotesDependencyLockFile(t *testing.T) {
+	const (
+		oldKey   = "workspaces/ws/runs/old/plan/old.lock.hcl"
+		planKey  = "workspaces/ws/runs/run/plan/new.lock.hcl"
+		lockFile = "provider \"registry.terraform.io/hashicorp/aws\" {\n  version = \"5.31.0\"\n}\n"
+		// What init writes once the configuration drops its last provider.
+		emptyLockFile = "# This file is maintained automatically by \"terraform init\".\n# Manual edits may be lost in future updates.\n"
+	)
+
+	type testCase struct {
+		name             string
+		planKey          *string
+		workspaceKey     *string
+		downloadErr      error
+		body             string
+		linkErr          error
+		expectPromoted   bool
+		expectCleared    bool
+		expectUnlinkOld  bool
+		expectDownloaded bool
+	}
+
+	testCases := []testCase{
+		{
+			name:             "a new lock file replaces the workspace's",
+			planKey:          new(planKey),
+			workspaceKey:     new(oldKey),
+			body:             lockFile,
+			expectPromoted:   true,
+			expectUnlinkOld:  true,
+			expectDownloaded: true,
+		},
+		{
+			name:             "first lock file for the workspace",
+			planKey:          new(planKey),
+			body:             lockFile,
+			expectPromoted:   true,
+			expectDownloaded: true,
+		},
+		{
+			name:         "the same lock file is a no-op",
+			planKey:      new(planKey),
+			workspaceKey: new(planKey),
+		},
+		{
+			name:         "a run without a lock file leaves the workspace's alone",
+			workspaceKey: new(oldKey),
+		},
+		{
+			name:             "a download failure skips promotion but saves the state",
+			planKey:          new(planKey),
+			workspaceKey:     new(oldKey),
+			downloadErr:      errors.New("s3 error"),
+			expectDownloaded: true,
+		},
+		{
+			name:             "an invalid lock file skips promotion but saves the state",
+			planKey:          new(planKey),
+			body:             "junk = [",
+			expectDownloaded: true,
+		},
+		{
+			name:             "a lock file without providers clears the workspace's",
+			planKey:          new(planKey),
+			workspaceKey:     new(oldKey),
+			body:             emptyLockFile,
+			expectCleared:    true,
+			expectUnlinkOld:  true,
+			expectDownloaded: true,
+		},
+		{
+			name:             "a lock file without providers saves nothing on a workspace without one",
+			planKey:          new(planKey),
+			body:             emptyLockFile,
+			expectDownloaded: true,
+		},
+		{
+			name:             "a missing object ref skips promotion but saves the state",
+			planKey:          new(planKey),
+			workspaceKey:     new(oldKey),
+			body:             lockFile,
+			linkErr:          errors.New("not found", errors.WithErrorCode(errors.ENotFound)),
+			expectDownloaded: true,
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			runID := testRunUUID
+			toCreate := &models.StateVersion{WorkspaceID: testWorkspaceUUID, RunID: &runID}
+			created := &models.StateVersion{
+				Metadata:    models.ResourceMetadata{ID: testStateUUID, CreationTimestamp: new(time.Now().UTC())},
+				WorkspaceID: testWorkspaceUUID,
+				RunID:       &runID,
+			}
+
+			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("RequirePermission", mock.Anything, models.CreateStateVersionPermission, mock.Anything, mock.Anything).Return(nil)
+			mockCaller.On("GetActor").Return(mockCallerActor().WithSubject("mockSubject"))
+
+			mockTransactions := db.NewMockTransactions(t)
+			mockTransactions.On("BeginTx", mock.Anything).Return(testAuditUser(ctx), nil)
+			mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+			mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+
+			mockStateVersions := db.NewMockStateVersions(t)
+			mockStateVersions.On("CreateStateVersion", mock.Anything, toCreate).Return(created, nil)
+			mockStateVersions.On("GetStateVersions", mock.Anything, mock.Anything).
+				Return(&db.StateVersionsResult{PageInfo: &pagination.PageInfo{TotalCount: pagination.StaticCount(0)}}, nil)
+
+			mockResourceLimits := db.NewMockResourceLimits(t)
+			mockResourceLimits.On("GetResourceLimit", mock.Anything, mock.Anything).Return(&models.ResourceLimit{Value: 100}, nil)
+
+			mockRuns := db.NewMockRuns(t)
+			mockRuns.On("GetRunByID", mock.Anything, runID).Return(&models.Run{
+				Metadata:    models.ResourceMetadata{ID: runID},
+				WorkspaceID: testWorkspaceUUID,
+				Plan:        models.Plan{DependencyLockFileObjectStoreKey: test.planKey},
+				Apply:       &models.Apply{Status: models.ApplyRunning},
+			}, nil)
+
+			mockWorkspaces := db.NewMockWorkspaces(t)
+			mockWorkspaces.On("GetWorkspaceByID", mock.Anything, testWorkspaceUUID).
+				Return(func(context.Context, string) (*models.Workspace, error) {
+					// A fresh copy per read, as the database would return.
+					return &models.Workspace{
+						Metadata:                         models.ResourceMetadata{ID: testWorkspaceUUID},
+						FullPath:                         "group/ws",
+						DependencyLockFileObjectStoreKey: test.workspaceKey,
+					}, nil
+				})
+
+			var updated *models.Workspace
+			mockWorkspaces.On("UpdateWorkspace", mock.Anything, mock.Anything).
+				Run(func(args mock.Arguments) { updated = args.Get(1).(*models.Workspace) }).
+				Return(&models.Workspace{Metadata: models.ResourceMetadata{ID: testWorkspaceUUID}}, nil)
+
+			mockObjectStoreRefs := db.NewMockObjectStoreRefs(t)
+			mockObjectStoreRefs.On("LinkRef", mock.Anything, mock.Anything, db.ObjectStoreRefOwnerStateVersion, mock.Anything).Return(nil)
+			if test.expectPromoted || test.linkErr != nil {
+				mockObjectStoreRefs.On("LinkRef", mock.Anything, planKey, db.ObjectStoreRefOwnerWorkspace, testWorkspaceUUID).Return(test.linkErr).Once()
+			}
+			if test.expectUnlinkOld {
+				mockObjectStoreRefs.On("UnlinkRef", mock.Anything, oldKey, db.ObjectStoreRefOwnerWorkspace).Return(nil).Once()
+			}
+
+			mockLockedTerraformProviders := db.NewMockLockedTerraformProviders(t)
+			if test.expectCleared {
+				mockLockedTerraformProviders.On("DeleteLockedTerraformProviders", mock.Anything, testWorkspaceUUID).Return(nil).Once()
+			}
+			if test.expectPromoted {
+				mockLockedTerraformProviders.On("DeleteLockedTerraformProviders", mock.Anything, testWorkspaceUUID).Return(nil).Once()
+				mockLockedTerraformProviders.On("CreateLockedTerraformProviders", mock.Anything, testWorkspaceUUID, mock.Anything).
+					Run(func(args mock.Arguments) {
+						rows := args.Get(2).([]*models.LockedTerraformProvider)
+						require.Len(t, rows, 1)
+						assert.Equal(t, "registry.terraform.io/hashicorp/aws", rows[0].ProviderAddress())
+						assert.Equal(t, "5.31.0", rows[0].Version)
+					}).
+					Return(nil).Once()
+			}
+
+			mockArtifactStore := coreworkspace.NewMockArtifactStore(t)
+			mockArtifactStore.On("UploadStateVersion", mock.Anything, mock.Anything, mock.Anything).
+				Return(db.RetainObjectRefFunc(func(ctx context.Context, ownerID string) error {
+					return mockObjectStoreRefs.LinkRef(ctx, "sv", db.ObjectStoreRefOwnerStateVersion, ownerID)
+				}), "sv", nil)
+			if test.expectDownloaded {
+				mockArtifactStore.On("GetDependencyLockFile", mock.Anything, planKey).
+					Return(io.NopCloser(strings.NewReader(test.body)), test.downloadErr)
+			}
+
+			testLogger, _ := logger.NewForTest()
+			dbClient := &db.Client{
+				Transactions:             mockTransactions,
+				StateVersions:            mockStateVersions,
+				StateVersionOutputs:      db.NewMockStateVersionOutputs(t),
+				ResourceLimits:           mockResourceLimits,
+				Workspaces:               mockWorkspaces,
+				Runs:                     mockRuns,
+				ObjectStoreRefs:          mockObjectStoreRefs,
+				LockedTerraformProviders: mockLockedTerraformProviders,
+			}
+			audittest.Stub(t, dbClient)
+
+			service := NewService(testLogger, dbClient, limits.NewLimitChecker(dbClient), mockArtifactStore, nil, "", nil)
+
+			_, err := service.CreateStateVersion(auth.WithCaller(ctx, mockCaller), toCreate, string(buildEncodedData(`{"version": 4}`)), nil)
+			require.NoError(t, err)
+
+			require.NotNil(t, updated)
+			assert.Equal(t, testStateUUID, updated.CurrentStateVersionID)
+			switch {
+			case test.expectPromoted:
+				assert.Equal(t, new(planKey), updated.DependencyLockFileObjectStoreKey)
+			case test.expectCleared:
+				assert.Nil(t, updated.DependencyLockFileObjectStoreKey)
+			default:
+				assert.Equal(t, test.workspaceKey, updated.DependencyLockFileObjectStoreKey)
+			}
+		})
+	}
+}
+
+func TestDeleteDependencyLockFile(t *testing.T) {
+	key := "workspaces/ws/runs/run/plan/abc.lock.hcl"
+
+	type testCase struct {
+		name            string
+		authError       error
+		key             *string
+		expectErrorCode errors.CodeType
+	}
+
+	testCases := []testCase{
+		{
+			name:            "subject is not authorized",
+			key:             &key,
+			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:            "workspace has no lock file",
+			expectErrorCode: errors.ENotFound,
+		},
+		{
+			name: "deletes the lock file",
+			key:  &key,
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			workspace := &models.Workspace{
+				Metadata:                         models.ResourceMetadata{ID: testWorkspaceUUID},
+				FullPath:                         "group-1/workspace-1",
+				DependencyLockFileObjectStoreKey: test.key,
+			}
+
+			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("RequirePermission", mock.Anything, models.UpdateWorkspacePermission, mock.Anything).Return(test.authError)
+
+			mockTransactions := db.NewMockTransactions(t)
+			mockWorkspaces := db.NewMockWorkspaces(t)
+			mockObjectStoreRefs := db.NewMockObjectStoreRefs(t)
+			mockLockedTerraformProviders := db.NewMockLockedTerraformProviders(t)
+
+			if test.expectErrorCode == "" {
+				mockTransactions.On("BeginTx", mock.Anything).Return(testAuditUser(ctx), nil)
+				mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+				mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+				mockWorkspaces.On("UpdateWorkspace", mock.Anything, mock.MatchedBy(func(ws *models.Workspace) bool {
+					return ws.DependencyLockFileObjectStoreKey == nil
+				})).Return(workspace, nil)
+				mockObjectStoreRefs.On("UnlinkRef", mock.Anything, key, db.ObjectStoreRefOwnerWorkspace).Return(nil)
+				mockLockedTerraformProviders.On("DeleteLockedTerraformProviders", mock.Anything, testWorkspaceUUID).Return(nil)
+			}
+
+			dbClient := &db.Client{
+				Transactions:             mockTransactions,
+				Workspaces:               mockWorkspaces,
+				ObjectStoreRefs:          mockObjectStoreRefs,
+				LockedTerraformProviders: mockLockedTerraformProviders,
+			}
+			recorder := audittest.Stub(t, dbClient)
+
+			testLogger, _ := logger.NewForTest()
+			service := &service{dbClient: dbClient, logger: testLogger}
+
+			_, err := service.DeleteDependencyLockFile(auth.WithCaller(ctx, mockCaller), workspace)
+			if test.expectErrorCode != "" {
+				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				assert.Empty(t, recorder.Actions())
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, []audit.Action{audit.ActionWorkspaceDependencyLockFileDelete}, recorder.Actions())
+		})
+	}
+}
+
+func TestGetLockedTerraformProviders(t *testing.T) {
+	type testCase struct {
+		name            string
+		input           *GetLockedTerraformProvidersInput
+		authError       error
+		expectFilter    *db.LockedTerraformProviderFilter
+		expectErrorCode errors.CodeType
+	}
+
+	testCases := []testCase{
+		{
+			name:         "locked Terraform providers need view state version on the workspace",
+			input:        &GetLockedTerraformProvidersInput{WorkspaceID: new("ws1")},
+			expectFilter: &db.LockedTerraformProviderFilter{WorkspaceID: new("ws1")},
+		},
+		{
+			name: "group search with a version comparison",
+			input: &GetLockedTerraformProvidersInput{
+				GroupPath:         new("acme"),
+				ProviderNamespace: new("hashicorp"),
+				ProviderType:      new("aws"),
+				Version:           new("4.1.0"),
+				VersionOperator:   new(db.ProviderVersionGreaterThanOrEqual),
+			},
+			expectFilter: &db.LockedTerraformProviderFilter{
+				NamespacePathPrefix: new("acme"),
+				ProviderNamespace:   new("hashicorp"),
+				ProviderType:        new("aws"),
+				VersionComparison: &db.ProviderVersionComparison{
+					Operator: db.ProviderVersionGreaterThanOrEqual,
+					Bound:    db.ProviderVersionBound{Major: 4, Minor: 1},
+				},
+			},
+		},
+		{
+			name:         "equal takes a prerelease as an exact version",
+			input:        &GetLockedTerraformProvidersInput{GroupPath: new("acme"), Version: new("5.0.0-beta1"), VersionOperator: new(db.ProviderVersionEqual)},
+			expectFilter: &db.LockedTerraformProviderFilter{NamespacePathPrefix: new("acme"), Version: new("5.0.0-beta1")},
+		},
+		{
+			name:            "group search without permission",
+			input:           &GetLockedTerraformProvidersInput{GroupPath: new("acme")},
+			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{
+			name:            "a search without a workspace or group is invalid",
+			input:           &GetLockedTerraformProvidersInput{},
+			expectErrorCode: errors.EInvalid,
+		},
+		{
+			name:            "prerelease comparison is invalid",
+			input:           &GetLockedTerraformProvidersInput{GroupPath: new("acme"), Version: new("5.0.0-beta1"), VersionOperator: new(db.ProviderVersionLessThan)},
+			expectErrorCode: errors.EInvalid,
+		},
+		{
+			name:            "partial version comparison is invalid",
+			input:           &GetLockedTerraformProvidersInput{GroupPath: new("acme"), Version: new("5"), VersionOperator: new(db.ProviderVersionGreaterThan)},
+			expectErrorCode: errors.EInvalid,
+		},
+		{
+			name:            "comparison without a version is invalid",
+			input:           &GetLockedTerraformProvidersInput{GroupPath: new("acme"), VersionOperator: new(db.ProviderVersionLessThan)},
+			expectErrorCode: errors.EInvalid,
+		},
+		{
+			name:            "unknown version operator is invalid",
+			input:           &GetLockedTerraformProvidersInput{GroupPath: new("acme"), Version: new("5.0.0"), VersionOperator: new(db.ProviderVersionOperator("ABOUT"))},
+			expectErrorCode: errors.EInvalid,
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("RequirePermission", mock.Anything, models.ViewStateVersionPermission, mock.Anything).Return(test.authError).Maybe()
+
+			mockLockedTerraformProviders := db.NewMockLockedTerraformProviders(t)
+			if test.expectFilter != nil {
+				mockLockedTerraformProviders.On("GetLockedTerraformProviders", mock.Anything, &db.GetLockedTerraformProvidersInput{Filter: test.expectFilter}).
+					Return(&db.LockedTerraformProvidersResult{}, nil)
+			}
+
+			service := &service{dbClient: &db.Client{LockedTerraformProviders: mockLockedTerraformProviders}}
+
+			_, err := service.GetLockedTerraformProviders(auth.WithCaller(ctx, mockCaller), test.input)
+			if test.expectErrorCode != "" {
+				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestGetLockedTerraformProviderByID(t *testing.T) {
+	provider := &models.LockedTerraformProvider{Metadata: models.ResourceMetadata{ID: "wsp1"}, WorkspaceID: "ws1"}
+
+	type testCase struct {
+		name            string
+		found           *models.LockedTerraformProvider
+		authError       error
+		expectErrorCode errors.CodeType
+	}
+
+	testCases := []testCase{
+		{name: "returns the provider", found: provider},
+		{
+			name:            "subject cannot view state versions",
+			found:           provider,
+			authError:       errors.New("Forbidden", errors.WithErrorCode(errors.EForbidden)),
+			expectErrorCode: errors.EForbidden,
+		},
+		{name: "not found", expectErrorCode: errors.ENotFound},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			mockCaller := auth.NewMockCaller(t)
+			mockCaller.On("RequirePermission", mock.Anything, models.ViewStateVersionPermission, mock.Anything).Return(test.authError).Maybe()
+			mockCaller.On("UnauthorizedError", mock.Anything, false).Return(errors.New("not found", errors.WithErrorCode(errors.ENotFound))).Maybe()
+
+			mockLockedTerraformProviders := db.NewMockLockedTerraformProviders(t)
+			mockLockedTerraformProviders.On("GetLockedTerraformProviderByID", mock.Anything, "wsp1").Return(test.found, nil)
+
+			service := &service{dbClient: &db.Client{LockedTerraformProviders: mockLockedTerraformProviders}}
+
+			got, err := service.GetLockedTerraformProviderByID(auth.WithCaller(ctx, mockCaller), "wsp1")
+			if test.expectErrorCode != "" {
+				assert.Equal(t, test.expectErrorCode, errors.ErrorCode(err))
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, provider, got)
 		})
 	}
 }

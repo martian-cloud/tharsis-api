@@ -69,6 +69,8 @@ type Service interface {
 	GetDriftDetectionEnabledSetting(ctx context.Context, group *models.Group) (*namespace.DriftDetectionEnabledSetting, error)
 	// GetProviderMirrorEnabledSetting returns the (inherited or direct) provider mirror enabled setting for a group.
 	GetProviderMirrorEnabledSetting(ctx context.Context, group *models.Group) (*namespace.ProviderMirrorEnabledSetting, error)
+	// GetDependencyLockFileIgnoredSetting returns the (inherited or direct) ignore dependency lock file setting for a group.
+	GetDependencyLockFileIgnoredSetting(ctx context.Context, group *models.Group) (*namespace.DependencyLockFileIgnoredSetting, error)
 	// GetOutputVisibilitySetting returns the (inherited or direct) output visibility setting for a group.
 	GetOutputVisibilitySetting(ctx context.Context, group *models.Group) (*namespace.OutputVisibilitySetting, error)
 }
@@ -749,6 +751,24 @@ func (s *service) GetProviderMirrorEnabledSetting(ctx context.Context, group *mo
 	}
 
 	return s.inheritedSettingsResolver.GetProviderMirrorEnabled(ctx, group)
+}
+
+// GetDependencyLockFileIgnoredSetting returns the (inherited or direct) ignore dependency lock file setting for a group.
+func (s *service) GetDependencyLockFileIgnoredSetting(ctx context.Context, group *models.Group) (*namespace.DependencyLockFileIgnoredSetting, error) {
+	ctx, span := tracer.Start(ctx, "svc.GetDependencyLockFileIgnoredSetting")
+	defer span.End()
+
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = caller.RequirePermission(ctx, models.ViewGroupPermission, auth.WithNamespacePath(group.FullPath))
+	if err != nil {
+		return nil, err
+	}
+
+	return s.inheritedSettingsResolver.GetDependencyLockFileIgnored(ctx, group)
 }
 
 // GetOutputVisibilitySetting returns the (inherited or direct) output visibility setting for a group.

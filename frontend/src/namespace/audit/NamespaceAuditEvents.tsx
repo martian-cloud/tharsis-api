@@ -1,5 +1,5 @@
 import graphql from 'babel-plugin-relay/macro';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useFragment, useLazyLoadQuery, usePaginationFragment } from 'react-relay/hooks';
 import { Route, Routes, useParams } from 'react-router-dom';
 import AuditEventPage from '../../audit/AuditEventPage';
@@ -8,7 +8,7 @@ import { AuditEventFilterInput, DEFAULT_AUDIT_EVENT_FILTERS, NAMESPACE_MAX_DAYS 
 import { AuditEventViewOptions, useAuditEventSearch } from '../../audit/search/useAuditEventSearch';
 import AuditEventList, { AUDIT_EVENTS_PAGE_SIZE } from '../../audit/AuditEventList';
 import AuditEventsView, { AuditEventResults } from '../../audit/AuditEventsView';
-import { useAuditEventsRefetch } from '../../audit/useAuditEventsRefetch';
+import { useSearchRefetch } from '../../common/search/useSearchRefetch';
 import NamespaceBreadcrumbs from '../NamespaceBreadcrumbs';
 import { NamespaceAuditEventsFragment_namespace$data, NamespaceAuditEventsFragment_namespace$key } from './__generated__/NamespaceAuditEventsFragment_namespace.graphql';
 import { NamespaceAuditEventsPaginationQuery } from './__generated__/NamespaceAuditEventsPaginationQuery.graphql';
@@ -37,7 +37,7 @@ interface ResultsProps {
 }
 
 function NamespaceAuditEventResults({ namespaceId, filter, onClearFilters }: ResultsProps) {
-    const variables = useMemo(() => ({ id: namespaceId, first: AUDIT_EVENTS_PAGE_SIZE, filter }), [namespaceId, filter]);
+    const variables = { id: namespaceId, first: AUDIT_EVENTS_PAGE_SIZE, filter };
     // The first results load with the page; later filters are fetched without suspending.
     const [initialVariables] = useState(variables);
 
@@ -58,7 +58,7 @@ function NamespaceAuditEventResults({ namespaceId, filter, onClearFilters }: Res
         }
     `, queryData.node?.namespace ?? null);
 
-    const { isRefreshing, error } = useAuditEventsRefetch(query, variables, refetch);
+    const { isRefreshing, error } = useSearchRefetch(query, variables, refetch);
 
     const connection = data?.auditEvents;
 
@@ -101,7 +101,9 @@ function NamespaceAuditEventList({ namespace }: { namespace: Namespace }) {
             description={DESCRIPTION}
             search={search}
         >
+            {/* Keyed so another namespace remounts and suspends; only filter changes refetch in place. */}
             <NamespaceAuditEventResults
+                key={namespace.id}
                 namespaceId={namespace.id}
                 filter={search.filter}
                 onClearFilters={() => search.setFilters(DEFAULT_AUDIT_EVENT_FILTERS)}

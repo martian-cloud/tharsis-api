@@ -70,6 +70,8 @@ type OPAJobData struct {
 // Job Property Keys
 const (
 	JobPropertyProviderMirrorEnabled = "providerMirrorEnabled"
+	// JobPropertyDependencyLockFileIgnored stops a plan job from restoring the workspace's lock file.
+	JobPropertyDependencyLockFileIgnored = "dependencyLockFileIgnored"
 )
 
 // CurrentJobProtocolVersion is the current version of the job protocol.

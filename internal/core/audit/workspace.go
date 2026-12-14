@@ -111,6 +111,16 @@ func WorkspaceUnlock(workspace *models.Workspace) *CreateAuditEventInput {
 	return workspaceLockInput(ActionWorkspaceUnlock, models.ActionUnlock, workspace)
 }
 
+// WorkspaceDependencyLockFileDelete records a workspace's dependency lock file being deleted, so the next run
+// selects provider versions again.
+func WorkspaceDependencyLockFileDelete(workspace *models.Workspace) *CreateAuditEventInput {
+	return &CreateAuditEventInput{
+		action:        ActionWorkspaceDependencyLockFileDelete,
+		namespacePath: workspace.FullPath,
+		targets:       []Target{workspaceTarget(workspace)},
+	}
+}
+
 // WorkspaceRoleBindingCreate records a role being bound to a workspace. The feed item is on the workspace's
 // parent group, whose namespace the binding grants the role in.
 func WorkspaceRoleBindingCreate(workspace *models.Workspace, binding *models.WorkspaceRoleBinding, role *models.Role) *CreateAuditEventInput {
@@ -218,7 +228,7 @@ var lineagePattern = regexp.MustCompile(`^[0-9A-Za-z-]+$`)
 func workspaceSettings(workspace *models.Workspace) WorkspaceSettings {
 	return WorkspaceSettings{
 		NamespaceSettings: namespaceSettings(workspace.RunnerTags, workspace.EnableDriftDetection,
-			workspace.EnableProviderMirror, workspace.OutputVisibility),
+			workspace.EnableProviderMirror, workspace.IgnoreDependencyLockFile, workspace.OutputVisibility),
 		TerraformVersion:      workspace.TerraformVersion,
 		MaxJobDurationMinutes: workspace.MaxJobDuration,
 		PreventDestroyPlan:    workspace.PreventDestroyPlan,
@@ -228,10 +238,14 @@ func workspaceSettings(workspace *models.Workspace) WorkspaceSettings {
 // namespaceSettings returns a group's or workspace's settings, nil meaning inherited.
 func namespaceSettings(
 	runnerTags []string,
-	driftDetection, providerMirror *bool,
+	driftDetection, providerMirror, ignoreLockFile *bool,
 	outputVisibility *models.NamespaceOutputVisibilityLevel,
 ) NamespaceSettings {
-	settings := NamespaceSettings{DriftDetectionEnabled: driftDetection, ProviderMirrorEnabled: providerMirror}
+	settings := NamespaceSettings{
+		DriftDetectionEnabled:     driftDetection,
+		ProviderMirrorEnabled:     providerMirror,
+		DependencyLockFileIgnored: ignoreLockFile,
+	}
 	if runnerTags != nil {
 		settings.RunnerTags = &runnerTags
 	}
@@ -319,6 +333,9 @@ func workspaceChangedFields(previous, updated *models.Workspace) []string {
 	}
 	if !namespaceSettingEqual(previous.OutputVisibility, updated.OutputVisibility) {
 		fields = append(fields, "output_visibility")
+	}
+	if !namespaceSettingEqual(previous.IgnoreDependencyLockFile, updated.IgnoreDependencyLockFile) {
+		fields = append(fields, "dependency_lock_file_ignored")
 	}
 	if !maps.Equal(previous.Labels, updated.Labels) {
 		fields = append(fields, "labels")

@@ -129,6 +129,8 @@ func (s *GroupServer) CreateGroup(ctx context.Context, req *pb.CreateGroupReques
 		}
 	}
 
+	applyDependencyLockFileIgnored(req.DependencyLockFileIgnored, &toCreate.IgnoreDependencyLockFile)
+
 	if req.ParentId != nil {
 		parentID, err := s.serviceCatalog.FetchModelID(ctx, *req.ParentId)
 		if err != nil {
@@ -189,6 +191,8 @@ func (s *GroupServer) UpdateGroup(ctx context.Context, req *pb.UpdateGroupReques
 			gotGroup.EnableProviderMirror = &enabled
 		}
 	}
+
+	applyDependencyLockFileIgnored(req.DependencyLockFileIgnored, &gotGroup.IgnoreDependencyLockFile)
 
 	updatedGroup, err := s.serviceCatalog.GroupService.UpdateGroup(ctx, gotGroup)
 	if err != nil {

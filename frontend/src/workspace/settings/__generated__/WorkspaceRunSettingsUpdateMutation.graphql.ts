@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<b94c961a38e826f3c460c4c346893aa4>>
+ * @generated SignedSource<<be1ae165d7039f917f70fdc736d90ab9>>
  * @lightSyntaxTransform
  */
 
@@ -12,6 +12,7 @@ export type NamespaceOutputVisibilityLevel = "direct_group_and_subgroups" | "dir
 export type ProblemType = "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN" | "NOT_FOUND" | "SERVICE_UNAVAILABLE" | "%future added value";
 export type UpdateWorkspaceInput = {
   clientMutationId?: string | null | undefined;
+  dependencyLockFileIgnored?: NamespaceDependencyLockFileIgnoredInput | null | undefined;
   description?: string | null | undefined;
   driftDetectionEnabled?: NamespaceDriftDetectionEnabledInput | null | undefined;
   id?: string | null | undefined;
@@ -24,6 +25,10 @@ export type UpdateWorkspaceInput = {
   runnerTags?: NamespaceRunnerTagsInput | null | undefined;
   terraformVersion?: string | null | undefined;
   workspacePath?: string | null | undefined;
+};
+export type NamespaceDependencyLockFileIgnoredInput = {
+  ignored?: boolean | null | undefined;
+  inherit: boolean;
 };
 export type NamespaceDriftDetectionEnabledInput = {
   enabled?: boolean | null | undefined;
@@ -59,6 +64,11 @@ export type WorkspaceRunSettingsUpdateMutation$data = {
       readonly type: ProblemType;
     }>;
     readonly workspace: {
+      readonly dependencyLockFileIgnored: {
+        readonly inherited: boolean;
+        readonly namespacePath: string;
+        readonly value: boolean;
+      };
       readonly fullPath: string;
       readonly maxJobDuration: number;
       readonly preventDestroyPlan: boolean;
@@ -117,6 +127,38 @@ v5 = {
 v6 = {
   "alias": null,
   "args": null,
+  "concreteType": "NamespaceDependencyLockFileIgnored",
+  "kind": "LinkedField",
+  "name": "dependencyLockFileIgnored",
+  "plural": false,
+  "selections": [
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "inherited",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "namespacePath",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "value",
+      "storageKey": null
+    }
+  ],
+  "storageKey": null
+},
+v7 = {
+  "alias": null,
+  "args": null,
   "concreteType": "Problem",
   "kind": "LinkedField",
   "name": "problems",
@@ -172,11 +214,12 @@ return {
               (v2/*:: as any*/),
               (v3/*:: as any*/),
               (v4/*:: as any*/),
-              (v5/*:: as any*/)
+              (v5/*:: as any*/),
+              (v6/*:: as any*/)
             ],
             "storageKey": null
           },
-          (v6/*:: as any*/)
+          (v7/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -210,6 +253,7 @@ return {
               (v3/*:: as any*/),
               (v4/*:: as any*/),
               (v5/*:: as any*/),
+              (v6/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -220,23 +264,23 @@ return {
             ],
             "storageKey": null
           },
-          (v6/*:: as any*/)
+          (v7/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "eb8b32157a4e82bb2c8963ec1c888cff",
+    "cacheID": "adb13c23d4b4f0af7acffb832c5759f9",
     "id": null,
     "metadata": {},
     "name": "WorkspaceRunSettingsUpdateMutation",
     "operationKind": "mutation",
-    "text": "mutation WorkspaceRunSettingsUpdateMutation(\n  $input: UpdateWorkspaceInput!\n) {\n  updateWorkspace(input: $input) {\n    workspace {\n      fullPath\n      maxJobDuration\n      terraformVersion\n      preventDestroyPlan\n      id\n    }\n    problems {\n      message\n      field\n      type\n    }\n  }\n}\n"
+    "text": "mutation WorkspaceRunSettingsUpdateMutation(\n  $input: UpdateWorkspaceInput!\n) {\n  updateWorkspace(input: $input) {\n    workspace {\n      fullPath\n      maxJobDuration\n      terraformVersion\n      preventDestroyPlan\n      dependencyLockFileIgnored {\n        inherited\n        namespacePath\n        value\n      }\n      id\n    }\n    problems {\n      message\n      field\n      type\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "cc707e1576fb4c638158da024851a016";
+(node as any).hash = "0e7df6ed4c7ac46fb12134c48036e49c";
 
 export default node;

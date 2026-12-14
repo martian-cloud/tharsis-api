@@ -272,6 +272,8 @@ type Service interface {
 	DownloadPlan(ctx context.Context, planID string) (io.ReadCloser, error)
 	DownloadPlanJSON(ctx context.Context, planID string) (io.ReadCloser, error)
 	UploadPlanBinary(ctx context.Context, planID string, reader io.Reader) error
+	UploadPlanDependencyLockFile(ctx context.Context, planID string, reader io.Reader) error
+	GetPlanDependencyLockFile(ctx context.Context, planID string) (io.ReadCloser, error)
 	ProcessPlanData(ctx context.Context, planID string, plan *tfjson.Plan, providerSchemas *tfjson.ProviderSchemas) error
 	UpdateApply(ctx context.Context, input *UpdateApplyInput) (*models.Apply, error)
 	SubscribeToRunEvents(ctx context.Context, options *EventSubscriptionOptions) (<-chan *Event, error)
@@ -283,6 +285,7 @@ type Service interface {
 	GetRunGateApprovalByID(ctx context.Context, id string) (*models.RunGateApproval, error)
 	GetRunGateApprovalsByGateID(ctx context.Context, gateID string) ([]models.RunGateApproval, error)
 	GetRunGatesAwaitingDecision(ctx context.Context, input *GetRunGatesAwaitingDecisionInput) (*db.RunGatesResult, error)
+	GetRunGateApprovalsForApprover(ctx context.Context, gateIDs []string) ([]models.RunGateApproval, error)
 	ApproveRunGate(ctx context.Context, input *ApproveRunGateInput) (*models.RunGate, error)
 	OverrideRunGate(ctx context.Context, gateID string, comment *string) (*models.RunGate, error)
 }
@@ -940,7 +943,7 @@ func (s *service) UpdatePlan(ctx context.Context, input *UpdatePlanInput) (*mode
 		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
-	err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithPlanID(input.PlanID))
+	err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithWorkspaceID(run.WorkspaceID), auth.WithPlanID(input.PlanID))
 	if err != nil {
 		return nil, err
 	}
@@ -974,7 +977,7 @@ func (s *service) ReportRunPolicyOutcomes(ctx context.Context, input *ReportRunP
 		return caller.UnauthorizedError(ctx, false)
 	}
 
-	if err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithPolicyCheckID(input.PolicyCheckID)); err != nil {
+	if err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithWorkspaceID(run.WorkspaceID), auth.WithPolicyCheckID(input.PolicyCheckID)); err != nil {
 		return err
 	}
 
@@ -1162,7 +1165,7 @@ func (s *service) SetVariablesIncludedInTFConfig(ctx context.Context, input *Set
 	}
 
 	// Since variables should only be updated during the plan operation, we're requiring that permission here.
-	if err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithPlanID(run.Plan.GetID())); err != nil {
+	if err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithWorkspaceID(run.WorkspaceID), auth.WithPlanID(run.Plan.GetID())); err != nil {
 		return err
 	}
 
@@ -1232,7 +1235,7 @@ func (s *service) UploadPlanBinary(ctx context.Context, planID string, reader io
 		return caller.UnauthorizedError(ctx, false)
 	}
 
-	err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithPlanID(planID))
+	err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithWorkspaceID(run.WorkspaceID), auth.WithPlanID(planID))
 	if err != nil {
 		return err
 	}
@@ -1247,6 +1250,78 @@ func (s *service) UploadPlanBinary(ctx context.Context, planID string, reader io
 	}
 
 	return nil
+}
+
+func (s *service) UploadPlanDependencyLockFile(ctx context.Context, planID string, reader io.Reader) error {
+	ctx, span := tracer.Start(ctx, "svc.UploadPlanDependencyLockFile")
+	defer span.End()
+
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
+		return err
+	}
+
+	run, err := s.dbClient.Runs.GetRunByNodeID(ctx, planID)
+	if err != nil {
+		return errors.Wrap(err, "failed to get run by plan ID", errors.WithSpan(span))
+	}
+
+	if run == nil {
+		return caller.UnauthorizedError(ctx, false)
+	}
+
+	err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithWorkspaceID(run.WorkspaceID), auth.WithPlanID(planID))
+	if err != nil {
+		return err
+	}
+
+	cmd := s.cmdFactory.NewUploadPlanDependencyLockFile(&commands.UploadPlanDependencyLockFileInput{
+		PlanID: planID,
+		Body:   reader,
+	})
+
+	if err := s.cmdProcessor.ProcessCommand(ctx, cmd); err != nil {
+		return errors.Wrap(err, "failed to upload plan dependency lock file", errors.WithSpan(span))
+	}
+
+	return nil
+}
+
+// GetPlanDependencyLockFile returns the .terraform.lock.hcl the plan job used.
+// It needs the same permission as the workspace's copy, which this file becomes on apply.
+func (s *service) GetPlanDependencyLockFile(ctx context.Context, planID string) (io.ReadCloser, error) {
+	ctx, span := tracer.Start(ctx, "svc.GetPlanDependencyLockFile")
+	defer span.End()
+
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	run, err := s.dbClient.Runs.GetRunByNodeID(ctx, planID)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get run by plan ID", errors.WithSpan(span))
+	}
+
+	if run == nil {
+		return nil, caller.UnauthorizedError(ctx, false)
+	}
+
+	err = caller.RequirePermission(ctx, models.ViewStateVersionPermission, auth.WithWorkspaceID(run.WorkspaceID))
+	if err != nil {
+		return nil, err
+	}
+
+	if run.Plan.DependencyLockFileObjectStoreKey == nil {
+		return nil, errors.New("plan has no dependency lock file", errors.WithErrorCode(errors.ENotFound), errors.WithSpan(span))
+	}
+
+	reader, err := s.artifactStore.GetDependencyLockFile(ctx, *run.Plan.DependencyLockFileObjectStoreKey)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get plan dependency lock file", errors.WithSpan(span))
+	}
+
+	return reader, nil
 }
 
 func (s *service) ProcessPlanData(ctx context.Context, planID string, tfPlan *tfjson.Plan, tfProviderSchemas *tfjson.ProviderSchemas) error {
@@ -1266,7 +1341,7 @@ func (s *service) ProcessPlanData(ctx context.Context, planID string, tfPlan *tf
 		return caller.UnauthorizedError(ctx, false)
 	}
 
-	err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithPlanID(planID))
+	err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithWorkspaceID(run.WorkspaceID), auth.WithPlanID(planID))
 	if err != nil {
 		return err
 	}
@@ -1481,7 +1556,7 @@ func (s *service) UpdateApply(ctx context.Context, input *UpdateApplyInput) (*mo
 		return nil, caller.UnauthorizedError(ctx, false)
 	}
 
-	err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithApplyID(input.ApplyID))
+	err = caller.RequirePermission(ctx, models.UpdateRunPermission, auth.WithRunID(run.Metadata.ID), auth.WithWorkspaceID(run.WorkspaceID), auth.WithApplyID(input.ApplyID))
 	if err != nil {
 		return nil, err
 	}
@@ -1749,6 +1824,73 @@ func (s *service) GetRunGatesAwaitingDecision(ctx context.Context, input *GetRun
 		return nil, err
 	}
 
+	filter, err := approverGateFilter(ctx, caller)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to build approver filter", errors.WithSpan(span))
+	}
+	filter.Statuses = []models.RunGateStatus{models.RunGatePending}
+
+	sort := db.RunGateSortableFieldCreatedAtDesc
+	if input.Sort != nil {
+		sort = *input.Sort
+	}
+
+	return s.dbClient.RunGates.GetRunGates(ctx, &db.GetRunGatesInput{
+		Sort:              &sort,
+		PaginationOptions: input.PaginationOptions,
+		Filter:            filter,
+	})
+}
+
+// GetRunGateApprovalsForApprover returns the approvals on those of the given gates the caller is an
+// eligible approver for, under the same scoping as GetRunGatesAwaitingDecision but including gates
+// the caller has already decided. Other gate IDs are ignored. Authorizing in the gate query keeps
+// the cost fixed; a ViewRun check per gate's workspace would cost a lookup per gate.
+func (s *service) GetRunGateApprovalsForApprover(ctx context.Context, gateIDs []string) ([]models.RunGateApproval, error) {
+	ctx, span := tracer.Start(ctx, "svc.GetRunGateApprovalsForApprover")
+	defer span.End()
+
+	caller, err := auth.AuthorizeCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(gateIDs) == 0 {
+		return nil, nil
+	}
+
+	filter, err := approverGateFilter(ctx, caller)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to build approver filter", errors.WithSpan(span))
+	}
+	filter.RunGateIDs = gateIDs
+	filter.Eligibility.IncludeDecided = true
+
+	result, err := s.dbClient.RunGates.GetRunGates(ctx, &db.GetRunGatesInput{Filter: filter})
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get run gates", errors.WithSpan(span))
+	}
+
+	if len(result.RunGates) == 0 {
+		return nil, nil
+	}
+
+	allowedIDs := make([]string, len(result.RunGates))
+	for i := range result.RunGates {
+		allowedIDs[i] = result.RunGates[i].Metadata.ID
+	}
+
+	approvals, err := s.dbClient.RunGateApprovals.GetRunGateApprovalsByGateIDs(ctx, allowedIDs)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get run gate approvals", errors.WithSpan(span))
+	}
+
+	return approvals, nil
+}
+
+// approverGateFilter restricts a run gate query to gates the caller is an eligible approver for,
+// within the caller's root member namespaces unless admin mode is active.
+func approverGateFilter(ctx context.Context, caller auth.Caller) (*db.RunGateFilter, error) {
 	eligibility := &db.RunGateEligibilityFilter{}
 	if err := auth.HandleCaller(
 		ctx,
@@ -1768,33 +1910,20 @@ func (s *service) GetRunGatesAwaitingDecision(ctx context.Context, input *GetRun
 		return nil, err
 	}
 
+	filter := &db.RunGateFilter{Eligibility: eligibility}
+
 	// Being a valid approver on a gate does not by itself grant access to the gate's workspace, so
-	// additionally scope the inbox to the caller's root member namespaces (and their descendants).
-	// A nil slice means no membership filter (an admin sees all); a non-nil (possibly empty) slice
-	// restricts to those namespaces.
-	var rootNamespaceMemberships []models.MembershipNamespace
+	// also scope to the caller's root member namespaces (and their descendants). A nil slice means
+	// no membership filter (an admin sees all); a non-nil (possibly empty) slice restricts to them.
 	if !caller.IsAdminModeActivated(ctx) {
-		rootNamespaces, rErr := caller.GetRootNamespaceMemberships(ctx)
-		if rErr != nil {
-			return nil, errors.Wrap(rErr, "failed to get root namespaces", errors.WithSpan(span))
+		rootNamespaces, err := caller.GetRootNamespaceMemberships(ctx)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to get root namespaces")
 		}
-		rootNamespaceMemberships = rootNamespaces
+		filter.RootNamespaceMemberships = rootNamespaces
 	}
 
-	sort := db.RunGateSortableFieldCreatedAtDesc
-	if input.Sort != nil {
-		sort = *input.Sort
-	}
-
-	return s.dbClient.RunGates.GetRunGates(ctx, &db.GetRunGatesInput{
-		Sort:              &sort,
-		PaginationOptions: input.PaginationOptions,
-		Filter: &db.RunGateFilter{
-			Statuses:                 []models.RunGateStatus{models.RunGatePending},
-			Eligibility:              eligibility,
-			RootNamespaceMemberships: rootNamespaceMemberships,
-		},
-	})
+	return filter, nil
 }
 
 // ApproveRunGate records an approve/reject decision on a run gate by an eligible approver.

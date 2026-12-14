@@ -179,6 +179,11 @@ func (p *PlanHandler) Execute(ctx context.Context) error {
 	})
 
 	eg.Go(func() error {
+		// A failed upload fails the job: the apply needs this exact file.
+		return p.terraformWorkspace.uploadDependencyLockFile(ctx, planID)
+	})
+
+	eg.Go(func() error {
 		if err = p.client.UploadPlanData(ctx, planID, planJSON, providerSchemasJSON); err != nil {
 			// Log error and continue
 			p.jobLogger.Errorf("failed to upload plan json output %v", err)

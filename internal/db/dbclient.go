@@ -105,6 +105,7 @@ type Client struct {
 	Jobs                             Jobs
 	ConfigurationVersions            ConfigurationVersions
 	StateVersionOutputs              StateVersionOutputs
+	LockedTerraformProviders         LockedTerraformProviders
 	Workspaces                       Workspaces
 	StateVersions                    StateVersions
 	ManagedIdentities                ManagedIdentities
@@ -246,6 +247,7 @@ func NewClient(
 	dbClient.Jobs = NewJobs(dbClient)
 	dbClient.ConfigurationVersions = NewConfigurationVersions(dbClient)
 	dbClient.StateVersionOutputs = NewStateVersionOutputs(dbClient)
+	dbClient.LockedTerraformProviders = NewLockedTerraformProviders(dbClient)
 	dbClient.Workspaces = NewWorkspaces(dbClient)
 	dbClient.StateVersions = NewStateVersions(dbClient)
 	dbClient.ManagedIdentities = NewManagedIdentities(dbClient)

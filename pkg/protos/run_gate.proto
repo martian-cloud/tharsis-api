@@ -6,6 +6,7 @@ option go_package = "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pk
 
 import "actor.proto";
 import "metadata.proto";
+import "pagination.proto";
 
 // RunGates defines the RPCs for deciding on run gates, the approval blocks on soft-failed policy checks.
 service RunGates {
@@ -15,6 +16,15 @@ service RunGates {
   rpc ApproveRunGate(ApproveRunGateRequest) returns (RunGate);
   // OverrideRunGate clears a pending run gate without collecting the approvals its rules require.
   rpc OverrideRunGate(OverrideRunGateRequest) returns (RunGate);
+  // GetRunGatesAwaitingMyDecision returns the caller's approvals inbox: pending run gates the caller
+  // is an eligible approver for and has not yet decided. Supports user and service-account callers.
+  rpc GetRunGatesAwaitingMyDecision(GetRunGatesAwaitingMyDecisionRequest) returns (GetRunGatesAwaitingMyDecisionResponse);
+}
+
+// RunGateSortableField defines the fields a paginated list of run gates can be sorted by.
+enum RunGateSortableField {
+  CREATED_AT_ASC  = 0;
+  CREATED_AT_DESC = 1;
 }
 
 // RunGateType identifies the kind of policy check a run gate governs.
@@ -79,4 +89,17 @@ message ApproveRunGateRequest {
 message OverrideRunGateRequest {
   string          gate_id = 1;
   optional string comment = 2;
+}
+
+// GetRunGatesAwaitingMyDecisionRequest is the input for retrieving the caller's approvals inbox.
+message GetRunGatesAwaitingMyDecisionRequest {
+  optional pagination.PaginationOptions pagination_options = 1;
+  // sort defaults to newest first when omitted.
+  optional RunGateSortableField         sort               = 2;
+}
+
+// GetRunGatesAwaitingMyDecisionResponse is the paginated list of run gates awaiting the caller's decision.
+message GetRunGatesAwaitingMyDecisionResponse {
+  repeated RunGate    run_gates = 1;
+  pagination.PageInfo page_info = 2;
 }

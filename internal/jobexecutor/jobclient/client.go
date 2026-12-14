@@ -76,6 +76,9 @@ type Client interface {
 	DownloadStateVersionJSON(ctx context.Context, stateVersionID string, writer io.Writer) error
 	DownloadPlanCache(ctx context.Context, planID string, writer io.Writer) error
 	DownloadPlanJSON(ctx context.Context, planID string, writer io.Writer) error
+	UploadPlanDependencyLockFile(ctx context.Context, planID string, body io.Reader) error
+	DownloadPlanDependencyLockFile(ctx context.Context, planID string, writer io.Writer) error
+	DownloadWorkspaceDependencyLockFile(ctx context.Context, workspaceID string, writer io.Writer) error
 	Close() error
 	CreateServiceAccountToken(ctx context.Context, serviceAccountPath string, token string) (string, *time.Duration, error)
 	SetVariablesIncludedInTFConfig(ctx context.Context, runID string, variableKeys []string) error
@@ -391,6 +394,32 @@ func (c *jobClient) DownloadPlanJSON(ctx context.Context, planID string, writer 
 	return c.restClient.DownloadPlanJSON(ctx, &client.DownloadPlanJSONInput{
 		PlanID: planID,
 		Writer: writer,
+	})
+}
+
+// UploadPlanDependencyLockFile uploads the .terraform.lock.hcl the plan used.
+func (c *jobClient) UploadPlanDependencyLockFile(ctx context.Context, planID string, body io.Reader) error {
+	return c.restClient.UploadPlanDependencyLockFile(ctx, &client.UploadPlanDependencyLockFileInput{
+		PlanID: planID,
+		Reader: body,
+	})
+}
+
+// DownloadPlanDependencyLockFile downloads the plan's lock file. A plan without one yields
+// client.ErrDependencyLockFileNotFound.
+func (c *jobClient) DownloadPlanDependencyLockFile(ctx context.Context, planID string, writer io.Writer) error {
+	return c.restClient.DownloadPlanDependencyLockFile(ctx, &client.DownloadPlanDependencyLockFileInput{
+		PlanID: planID,
+		Writer: writer,
+	})
+}
+
+// DownloadWorkspaceDependencyLockFile downloads the workspace's lock file. A workspace without one yields
+// client.ErrDependencyLockFileNotFound.
+func (c *jobClient) DownloadWorkspaceDependencyLockFile(ctx context.Context, workspaceID string, writer io.Writer) error {
+	return c.restClient.DownloadWorkspaceDependencyLockFile(ctx, &client.DownloadWorkspaceDependencyLockFileInput{
+		WorkspaceID: workspaceID,
+		Writer:      writer,
 	})
 }
 

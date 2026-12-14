@@ -601,6 +601,11 @@ func (r *WorkspaceResolver) ProviderMirrorEnabled(ctx context.Context) (*namespa
 	return getServiceCatalog(ctx).WorkspaceService.GetProviderMirrorEnabledSetting(ctx, r.workspace)
 }
 
+// DependencyLockFileIgnored resolver
+func (r *WorkspaceResolver) DependencyLockFileIgnored(ctx context.Context) (*namespace.DependencyLockFileIgnoredSetting, error) {
+	return getServiceCatalog(ctx).WorkspaceService.GetDependencyLockFileIgnoredSetting(ctx, r.workspace)
+}
+
 // OutputVisibility resolver
 func (r *WorkspaceResolver) OutputVisibility(ctx context.Context) (*namespace.OutputVisibilitySetting, error) {
 	return getServiceCatalog(ctx).WorkspaceService.GetOutputVisibilitySetting(ctx, r.workspace)
@@ -720,6 +725,8 @@ type CreateWorkspaceInput struct {
 	ProviderMirrorEnabled *NamespaceProviderMirrorEnabledInput
 	OutputVisibility      *NamespaceOutputVisibilityInput
 	Labels                *[]WorkspaceLabelInput
+	// DependencyLockFileIgnored stops plan runs from restoring the workspace's lock file.
+	DependencyLockFileIgnored *NamespaceDependencyLockFileIgnoredInput
 }
 
 // UpdateWorkspaceInput contains the input for updating a workspace
@@ -739,6 +746,8 @@ type UpdateWorkspaceInput struct {
 	ProviderMirrorEnabled *NamespaceProviderMirrorEnabledInput
 	OutputVisibility      *NamespaceOutputVisibilityInput
 	Labels                *[]WorkspaceLabelInput
+	// DependencyLockFileIgnored stops plan runs from restoring the workspace's lock file.
+	DependencyLockFileIgnored *NamespaceDependencyLockFileIgnoredInput
 }
 
 // DeleteWorkspaceInput contains the input for deleting a workspace
@@ -868,6 +877,10 @@ func createWorkspaceMutation(ctx context.Context, input *CreateWorkspaceInput) (
 		}
 	}
 
+	if err = input.DependencyLockFileIgnored.apply(&wsCreateOptions.IgnoreDependencyLockFile); err != nil {
+		return nil, err
+	}
+
 	if input.OutputVisibility != nil {
 		if err = input.OutputVisibility.Validate(); err != nil {
 			return nil, err
@@ -969,6 +982,10 @@ func updateWorkspaceMutation(ctx context.Context, input *UpdateWorkspaceInput) (
 		if input.ProviderMirrorEnabled.Inherit {
 			ws.EnableProviderMirror = nil
 		}
+	}
+
+	if err = input.DependencyLockFileIgnored.apply(&ws.IgnoreDependencyLockFile); err != nil {
+		return nil, err
 	}
 
 	if input.OutputVisibility != nil {

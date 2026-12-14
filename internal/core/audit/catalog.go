@@ -14,53 +14,54 @@ type Action string
 // Catalog actions. Each one has an entry in catalog and a constructor that builds its CreateAuditEventInput.
 const (
 	// Groups and workspaces.
-	ActionGroupCreate                     Action = "group.create"
-	ActionGroupUpdate                     Action = "group.update"
-	ActionGroupDelete                     Action = "group.delete"
-	ActionGroupMigrate                    Action = "group.migrate"
-	ActionGroupMigratedOut                Action = "group.migrated_out"
-	ActionGroupMigratedIn                 Action = "group.migrated_in"
-	ActionWorkspaceCreate                 Action = "workspace.create"
-	ActionWorkspaceUpdate                 Action = "workspace.update"
-	ActionWorkspaceDelete                 Action = "workspace.delete"
-	ActionWorkspaceMigrate                Action = "workspace.migrate"
-	ActionWorkspaceLock                   Action = "workspace.lock"
-	ActionWorkspaceUnlock                 Action = "workspace.unlock"
-	ActionWorkspaceRoleBindingCreate      Action = "workspace_role_binding.create"
-	ActionWorkspaceRoleBindingUpdate      Action = "workspace_role_binding.update"
-	ActionWorkspaceRoleBindingDelete      Action = "workspace_role_binding.delete"
-	ActionWorkspaceVCSProviderLinkCreate  Action = "workspace_vcs_provider_link.create"
-	ActionWorkspaceVCSProviderLinkUpdate  Action = "workspace_vcs_provider_link.update"
-	ActionWorkspaceVCSProviderLinkDelete  Action = "workspace_vcs_provider_link.delete"
-	ActionStateVersionCreate              Action = "state_version.create"
-	ActionConfigurationVersionUpload      Action = "configuration_version.upload"
-	ActionVariableCreate                  Action = "variable.create"
-	ActionVariableUpdate                  Action = "variable.update"
-	ActionVariableDelete                  Action = "variable.delete"
-	ActionVariableSet                     Action = "variable.set"
-	ActionRunCreate                       Action = "run.create"
-	ActionRunApply                        Action = "run.apply"
-	ActionRunCancel                       Action = "run.cancel"
-	ActionRunDiscard                      Action = "run.discard"
-	ActionRunUndiscard                    Action = "run.undiscard"
-	ActionRunAutoApplySet                 Action = "run.auto_apply_set"
-	ActionRunNodeRetry                    Action = "run.node_retry"
-	ActionRunGateApprove                  Action = "run_gate.approve"
-	ActionRunGateReject                   Action = "run_gate.reject"
-	ActionRunGateOverride                 Action = "run_gate.override"
-	ActionJobClaim                        Action = "job.claim"
-	ActionManagedIdentityCreate           Action = "managed_identity.create"
-	ActionManagedIdentityUpdate           Action = "managed_identity.update"
-	ActionManagedIdentityDelete           Action = "managed_identity.delete"
-	ActionManagedIdentityAliasCreate      Action = "managed_identity.alias_create"
-	ActionManagedIdentityAliasDelete      Action = "managed_identity.alias_delete"
-	ActionManagedIdentityMove             Action = "managed_identity.move"
-	ActionManagedIdentityAssign           Action = "managed_identity.assign"
-	ActionManagedIdentityUnassign         Action = "managed_identity.unassign"
-	ActionManagedIdentityCredentialsIssue Action = "managed_identity.credentials_issue"
-	ActionManagedIdentityAccessRuleCreate Action = "managed_identity_access_rule.create"
-	ActionManagedIdentityAccessRuleUpdate Action = "managed_identity_access_rule.update"
-	ActionManagedIdentityAccessRuleDelete Action = "managed_identity_access_rule.delete"
+	ActionGroupCreate                       Action = "group.create"
+	ActionGroupUpdate                       Action = "group.update"
+	ActionGroupDelete                       Action = "group.delete"
+	ActionGroupMigrate                      Action = "group.migrate"
+	ActionGroupMigratedOut                  Action = "group.migrated_out"
+	ActionGroupMigratedIn                   Action = "group.migrated_in"
+	ActionWorkspaceCreate                   Action = "workspace.create"
+	ActionWorkspaceUpdate                   Action = "workspace.update"
+	ActionWorkspaceDelete                   Action = "workspace.delete"
+	ActionWorkspaceMigrate                  Action = "workspace.migrate"
+	ActionWorkspaceLock                     Action = "workspace.lock"
+	ActionWorkspaceUnlock                   Action = "workspace.unlock"
+	ActionWorkspaceDependencyLockFileDelete Action = "workspace.dependency_lock_file_delete"
+	ActionWorkspaceRoleBindingCreate        Action = "workspace_role_binding.create"
+	ActionWorkspaceRoleBindingUpdate        Action = "workspace_role_binding.update"
+	ActionWorkspaceRoleBindingDelete        Action = "workspace_role_binding.delete"
+	ActionWorkspaceVCSProviderLinkCreate    Action = "workspace_vcs_provider_link.create"
+	ActionWorkspaceVCSProviderLinkUpdate    Action = "workspace_vcs_provider_link.update"
+	ActionWorkspaceVCSProviderLinkDelete    Action = "workspace_vcs_provider_link.delete"
+	ActionStateVersionCreate                Action = "state_version.create"
+	ActionConfigurationVersionUpload        Action = "configuration_version.upload"
+	ActionVariableCreate                    Action = "variable.create"
+	ActionVariableUpdate                    Action = "variable.update"
+	ActionVariableDelete                    Action = "variable.delete"
+	ActionVariableSet                       Action = "variable.set"
+	ActionRunCreate                         Action = "run.create"
+	ActionRunApply                          Action = "run.apply"
+	ActionRunCancel                         Action = "run.cancel"
+	ActionRunDiscard                        Action = "run.discard"
+	ActionRunUndiscard                      Action = "run.undiscard"
+	ActionRunAutoApplySet                   Action = "run.auto_apply_set"
+	ActionRunNodeRetry                      Action = "run.node_retry"
+	ActionRunGateApprove                    Action = "run_gate.approve"
+	ActionRunGateReject                     Action = "run_gate.reject"
+	ActionRunGateOverride                   Action = "run_gate.override"
+	ActionJobClaim                          Action = "job.claim"
+	ActionManagedIdentityCreate             Action = "managed_identity.create"
+	ActionManagedIdentityUpdate             Action = "managed_identity.update"
+	ActionManagedIdentityDelete             Action = "managed_identity.delete"
+	ActionManagedIdentityAliasCreate        Action = "managed_identity.alias_create"
+	ActionManagedIdentityAliasDelete        Action = "managed_identity.alias_delete"
+	ActionManagedIdentityMove               Action = "managed_identity.move"
+	ActionManagedIdentityAssign             Action = "managed_identity.assign"
+	ActionManagedIdentityUnassign           Action = "managed_identity.unassign"
+	ActionManagedIdentityCredentialsIssue   Action = "managed_identity.credentials_issue"
+	ActionManagedIdentityAccessRuleCreate   Action = "managed_identity_access_rule.create"
+	ActionManagedIdentityAccessRuleUpdate   Action = "managed_identity_access_rule.update"
+	ActionManagedIdentityAccessRuleDelete   Action = "managed_identity_access_rule.delete"
 
 	// Memberships, teams and roles.
 	ActionNamespaceMembershipCreate Action = "namespace_membership.create"
@@ -205,49 +206,50 @@ var catalog = map[Action]actionDefinition{
 	ActionGroupDelete:  {routing: rootGroupOrSystemLog, detailsSchema: DetailsSchemaDelete, writesActivity: true},
 	ActionGroupMigrate: {routing: rootGroupLog, detailsSchema: DetailsSchemaMove, writesActivity: true},
 	// A move to another tenant ends the moved group's history in its old log and starts it in its new one.
-	ActionGroupMigratedOut:                {routing: rootGroupLog, detailsSchema: DetailsSchemaMove},
-	ActionGroupMigratedIn:                 {routing: rootGroupLog, detailsSchema: DetailsSchemaMove, writesActivity: true},
-	ActionWorkspaceCreate:                 {routing: rootGroupLog, detailsSchema: DetailsSchemaWorkspaceCreate, writesActivity: true},
-	ActionWorkspaceUpdate:                 {routing: rootGroupLog, detailsSchema: DetailsSchemaWorkspaceUpdate, writesActivity: true},
-	ActionWorkspaceDelete:                 {routing: rootGroupLog, detailsSchema: DetailsSchemaDelete, writesActivity: true},
-	ActionWorkspaceMigrate:                {routing: rootGroupLog, detailsSchema: DetailsSchemaMove, writesActivity: true},
-	ActionWorkspaceLock:                   {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty, writesActivity: true},
-	ActionWorkspaceUnlock:                 {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty, writesActivity: true},
-	ActionWorkspaceRoleBindingCreate:      {routing: rootGroupLog, detailsSchema: DetailsSchemaRoleBinding, writesActivity: true},
-	ActionWorkspaceRoleBindingUpdate:      {routing: rootGroupLog, detailsSchema: DetailsSchemaRoleBinding, writesActivity: true},
-	ActionWorkspaceRoleBindingDelete:      {routing: rootGroupLog, detailsSchema: DetailsSchemaRoleBinding, writesActivity: true},
-	ActionWorkspaceVCSProviderLinkCreate:  {routing: rootGroupLog, detailsSchema: DetailsSchemaVCSLink},
-	ActionWorkspaceVCSProviderLinkUpdate:  {routing: rootGroupLog, detailsSchema: DetailsSchemaVCSLinkUpdate},
-	ActionWorkspaceVCSProviderLinkDelete:  {routing: rootGroupLog, detailsSchema: DetailsSchemaDelete},
-	ActionStateVersionCreate:              {routing: rootGroupLog, detailsSchema: DetailsSchemaStateVersionCreate, writesActivity: true},
-	ActionConfigurationVersionUpload:      {routing: rootGroupLog, detailsSchema: DetailsSchemaUpload},
-	ActionVariableCreate:                  {routing: rootGroupLog, detailsSchema: DetailsSchemaVariable, writesActivity: true},
-	ActionVariableUpdate:                  {routing: rootGroupLog, detailsSchema: DetailsSchemaVariableUpdate, writesActivity: true},
-	ActionVariableDelete:                  {routing: rootGroupLog, detailsSchema: DetailsSchemaDelete, writesActivity: true},
-	ActionVariableSet:                     {routing: rootGroupLog, detailsSchema: DetailsSchemaVariableSet, writesActivity: true},
-	ActionRunCreate:                       {routing: rootGroupLog, detailsSchema: DetailsSchemaRunCreate, writesActivity: true},
-	ActionRunApply:                        {routing: rootGroupLog, detailsSchema: DetailsSchemaRunApply},
-	ActionRunCancel:                       {routing: rootGroupLog, detailsSchema: DetailsSchemaRunCancel, writesActivity: true},
-	ActionRunDiscard:                      {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty, writesActivity: true},
-	ActionRunUndiscard:                    {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty, writesActivity: true},
-	ActionRunAutoApplySet:                 {routing: rootGroupLog, detailsSchema: DetailsSchemaRunAutoApplySet, writesActivity: true},
-	ActionRunNodeRetry:                    {routing: rootGroupLog, detailsSchema: DetailsSchemaRunNodeRetry, writesActivity: true},
-	ActionRunGateApprove:                  {routing: rootGroupLog, detailsSchema: DetailsSchemaRunGateDecision, writesActivity: true},
-	ActionRunGateReject:                   {routing: rootGroupLog, detailsSchema: DetailsSchemaRunGateDecision, writesActivity: true},
-	ActionRunGateOverride:                 {routing: rootGroupLog, detailsSchema: DetailsSchemaRunGateDecision, writesActivity: true},
-	ActionJobClaim:                        {routing: rootGroupLog, detailsSchema: DetailsSchemaJob},
-	ActionManagedIdentityCreate:           {routing: rootGroupLog, detailsSchema: DetailsSchemaManagedIdentityCreate, writesActivity: true},
-	ActionManagedIdentityUpdate:           {routing: rootGroupLog, detailsSchema: DetailsSchemaManagedIdentityUpdate, writesActivity: true},
-	ActionManagedIdentityDelete:           {routing: rootGroupLog, detailsSchema: DetailsSchemaDelete, writesActivity: true},
-	ActionManagedIdentityAliasCreate:      {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty, writesActivity: true},
-	ActionManagedIdentityAliasDelete:      {routing: rootGroupLog, detailsSchema: DetailsSchemaDelete, writesActivity: true},
-	ActionManagedIdentityMove:             {routing: rootGroupLog, detailsSchema: DetailsSchemaMove, writesActivity: true},
-	ActionManagedIdentityAssign:           {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty, writesActivity: true},
-	ActionManagedIdentityUnassign:         {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty, writesActivity: true},
-	ActionManagedIdentityCredentialsIssue: {routing: rootGroupLog, detailsSchema: DetailsSchemaJob},
-	ActionManagedIdentityAccessRuleCreate: {routing: rootGroupLog, detailsSchema: DetailsSchemaAccessRule, writesActivity: true},
-	ActionManagedIdentityAccessRuleUpdate: {routing: rootGroupLog, detailsSchema: DetailsSchemaAccessRule, writesActivity: true},
-	ActionManagedIdentityAccessRuleDelete: {routing: rootGroupLog, detailsSchema: DetailsSchemaDelete, writesActivity: true},
+	ActionGroupMigratedOut:                  {routing: rootGroupLog, detailsSchema: DetailsSchemaMove},
+	ActionGroupMigratedIn:                   {routing: rootGroupLog, detailsSchema: DetailsSchemaMove, writesActivity: true},
+	ActionWorkspaceCreate:                   {routing: rootGroupLog, detailsSchema: DetailsSchemaWorkspaceCreate, writesActivity: true},
+	ActionWorkspaceUpdate:                   {routing: rootGroupLog, detailsSchema: DetailsSchemaWorkspaceUpdate, writesActivity: true},
+	ActionWorkspaceDelete:                   {routing: rootGroupLog, detailsSchema: DetailsSchemaDelete, writesActivity: true},
+	ActionWorkspaceMigrate:                  {routing: rootGroupLog, detailsSchema: DetailsSchemaMove, writesActivity: true},
+	ActionWorkspaceLock:                     {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty, writesActivity: true},
+	ActionWorkspaceUnlock:                   {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty, writesActivity: true},
+	ActionWorkspaceDependencyLockFileDelete: {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty},
+	ActionWorkspaceRoleBindingCreate:        {routing: rootGroupLog, detailsSchema: DetailsSchemaRoleBinding, writesActivity: true},
+	ActionWorkspaceRoleBindingUpdate:        {routing: rootGroupLog, detailsSchema: DetailsSchemaRoleBinding, writesActivity: true},
+	ActionWorkspaceRoleBindingDelete:        {routing: rootGroupLog, detailsSchema: DetailsSchemaRoleBinding, writesActivity: true},
+	ActionWorkspaceVCSProviderLinkCreate:    {routing: rootGroupLog, detailsSchema: DetailsSchemaVCSLink},
+	ActionWorkspaceVCSProviderLinkUpdate:    {routing: rootGroupLog, detailsSchema: DetailsSchemaVCSLinkUpdate},
+	ActionWorkspaceVCSProviderLinkDelete:    {routing: rootGroupLog, detailsSchema: DetailsSchemaDelete},
+	ActionStateVersionCreate:                {routing: rootGroupLog, detailsSchema: DetailsSchemaStateVersionCreate, writesActivity: true},
+	ActionConfigurationVersionUpload:        {routing: rootGroupLog, detailsSchema: DetailsSchemaUpload},
+	ActionVariableCreate:                    {routing: rootGroupLog, detailsSchema: DetailsSchemaVariable, writesActivity: true},
+	ActionVariableUpdate:                    {routing: rootGroupLog, detailsSchema: DetailsSchemaVariableUpdate, writesActivity: true},
+	ActionVariableDelete:                    {routing: rootGroupLog, detailsSchema: DetailsSchemaDelete, writesActivity: true},
+	ActionVariableSet:                       {routing: rootGroupLog, detailsSchema: DetailsSchemaVariableSet, writesActivity: true},
+	ActionRunCreate:                         {routing: rootGroupLog, detailsSchema: DetailsSchemaRunCreate, writesActivity: true},
+	ActionRunApply:                          {routing: rootGroupLog, detailsSchema: DetailsSchemaRunApply},
+	ActionRunCancel:                         {routing: rootGroupLog, detailsSchema: DetailsSchemaRunCancel, writesActivity: true},
+	ActionRunDiscard:                        {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty, writesActivity: true},
+	ActionRunUndiscard:                      {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty, writesActivity: true},
+	ActionRunAutoApplySet:                   {routing: rootGroupLog, detailsSchema: DetailsSchemaRunAutoApplySet, writesActivity: true},
+	ActionRunNodeRetry:                      {routing: rootGroupLog, detailsSchema: DetailsSchemaRunNodeRetry, writesActivity: true},
+	ActionRunGateApprove:                    {routing: rootGroupLog, detailsSchema: DetailsSchemaRunGateDecision, writesActivity: true},
+	ActionRunGateReject:                     {routing: rootGroupLog, detailsSchema: DetailsSchemaRunGateDecision, writesActivity: true},
+	ActionRunGateOverride:                   {routing: rootGroupLog, detailsSchema: DetailsSchemaRunGateDecision, writesActivity: true},
+	ActionJobClaim:                          {routing: rootGroupLog, detailsSchema: DetailsSchemaJob},
+	ActionManagedIdentityCreate:             {routing: rootGroupLog, detailsSchema: DetailsSchemaManagedIdentityCreate, writesActivity: true},
+	ActionManagedIdentityUpdate:             {routing: rootGroupLog, detailsSchema: DetailsSchemaManagedIdentityUpdate, writesActivity: true},
+	ActionManagedIdentityDelete:             {routing: rootGroupLog, detailsSchema: DetailsSchemaDelete, writesActivity: true},
+	ActionManagedIdentityAliasCreate:        {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty, writesActivity: true},
+	ActionManagedIdentityAliasDelete:        {routing: rootGroupLog, detailsSchema: DetailsSchemaDelete, writesActivity: true},
+	ActionManagedIdentityMove:               {routing: rootGroupLog, detailsSchema: DetailsSchemaMove, writesActivity: true},
+	ActionManagedIdentityAssign:             {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty, writesActivity: true},
+	ActionManagedIdentityUnassign:           {routing: rootGroupLog, detailsSchema: DetailsSchemaEmpty, writesActivity: true},
+	ActionManagedIdentityCredentialsIssue:   {routing: rootGroupLog, detailsSchema: DetailsSchemaJob},
+	ActionManagedIdentityAccessRuleCreate:   {routing: rootGroupLog, detailsSchema: DetailsSchemaAccessRule, writesActivity: true},
+	ActionManagedIdentityAccessRuleUpdate:   {routing: rootGroupLog, detailsSchema: DetailsSchemaAccessRule, writesActivity: true},
+	ActionManagedIdentityAccessRuleDelete:   {routing: rootGroupLog, detailsSchema: DetailsSchemaDelete, writesActivity: true},
 
 	ActionNamespaceMembershipCreate: {routing: rootGroupLog, detailsSchema: DetailsSchemaMembership, writesActivity: true},
 	ActionNamespaceMembershipUpdate: {routing: rootGroupLog, detailsSchema: DetailsSchemaMembership, writesActivity: true},

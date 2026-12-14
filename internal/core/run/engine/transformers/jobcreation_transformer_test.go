@@ -46,6 +46,7 @@ func TestJobCreationTransformer_Transform_CreatesPlanJob(t *testing.T) {
 	resolver := namespace.NewMockInheritedSettingResolver(t)
 	resolver.On("GetRunnerTags", mock.Anything, ws).Return(&namespace.RunnerTagsSetting{Value: []string{"tag1"}}, nil)
 	resolver.On("GetProviderMirrorEnabled", mock.Anything, ws).Return(&namespace.ProviderMirrorEnabledSetting{Value: true}, nil)
+	resolver.On("GetDependencyLockFileIgnored", mock.Anything, ws).Return(&namespace.DependencyLockFileIgnoredSetting{Value: true}, nil)
 
 	dbClient := &db.Client{
 		Workspaces: mockWorkspaces,
@@ -96,6 +97,7 @@ func TestJobCreationTransformer_Transform_CreatesApplyJob(t *testing.T) {
 	resolver := namespace.NewMockInheritedSettingResolver(t)
 	resolver.On("GetRunnerTags", mock.Anything, ws).Return(&namespace.RunnerTagsSetting{Value: []string{}}, nil)
 	resolver.On("GetProviderMirrorEnabled", mock.Anything, ws).Return(&namespace.ProviderMirrorEnabledSetting{Value: false}, nil)
+	resolver.On("GetDependencyLockFileIgnored", mock.Anything, ws).Return(&namespace.DependencyLockFileIgnoredSetting{Value: false}, nil)
 
 	dbClient := &db.Client{
 		Workspaces: mockWorkspaces,
@@ -214,6 +216,7 @@ func TestJobCreationTransformer_Transform_CreatesPolicyCheckJobForOPACheck(t *te
 	resolver := namespace.NewMockInheritedSettingResolver(t)
 	resolver.On("GetRunnerTags", mock.Anything, ws).Return(&namespace.RunnerTagsSetting{Value: []string{}}, nil)
 	resolver.On("GetProviderMirrorEnabled", mock.Anything, ws).Return(&namespace.ProviderMirrorEnabledSetting{Value: false}, nil)
+	resolver.On("GetDependencyLockFileIgnored", mock.Anything, ws).Return(&namespace.DependencyLockFileIgnoredSetting{Value: false}, nil)
 
 	dbClient := &db.Client{
 		Workspaces: mockWorkspaces,

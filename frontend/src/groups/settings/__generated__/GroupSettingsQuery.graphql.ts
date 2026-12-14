@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c9c3c7e67477400b390d126c381ddc06>>
+ * @generated SignedSource<<9203def6150001d46626b8b27ee8898e>>
  * @lightSyntaxTransform
  */
 
@@ -61,6 +61,11 @@ v4 = {
   "storageKey": null
 },
 v5 = [
+  (v2/*:: as any*/),
+  (v3/*:: as any*/),
+  (v4/*:: as any*/)
+],
+v6 = [
   (v2/*:: as any*/),
   (v4/*:: as any*/),
   (v3/*:: as any*/)
@@ -155,11 +160,17 @@ return {
                 "kind": "LinkedField",
                 "name": "runnerTags",
                 "plural": false,
-                "selections": [
-                  (v2/*:: as any*/),
-                  (v3/*:: as any*/),
-                  (v4/*:: as any*/)
-                ],
+                "selections": (v5/*:: as any*/),
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "NamespaceDependencyLockFileIgnored",
+                "kind": "LinkedField",
+                "name": "dependencyLockFileIgnored",
+                "plural": false,
+                "selections": (v5/*:: as any*/),
                 "storageKey": null
               },
               {
@@ -169,7 +180,7 @@ return {
                 "kind": "LinkedField",
                 "name": "driftDetectionEnabled",
                 "plural": false,
-                "selections": (v5/*:: as any*/),
+                "selections": (v6/*:: as any*/),
                 "storageKey": null
               },
               {
@@ -179,7 +190,7 @@ return {
                 "kind": "LinkedField",
                 "name": "providerMirrorEnabled",
                 "plural": false,
-                "selections": (v5/*:: as any*/),
+                "selections": (v6/*:: as any*/),
                 "storageKey": null
               },
               {
@@ -189,7 +200,7 @@ return {
                 "kind": "LinkedField",
                 "name": "outputVisibility",
                 "plural": false,
-                "selections": (v5/*:: as any*/),
+                "selections": (v6/*:: as any*/),
                 "storageKey": null
               }
             ],
@@ -209,12 +220,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "186afac61a7202bedb43650b4afea52b",
+    "cacheID": "261b96ae75f0802e8edacfa81cd37876",
     "id": null,
     "metadata": {},
     "name": "GroupSettingsQuery",
     "operationKind": "query",
-    "text": "query GroupSettingsQuery(\n  $id: String!\n) {\n  node(id: $id) {\n    __typename\n    ... on Group {\n      ...GroupSettingsContentFragment_group\n    }\n    id\n  }\n}\n\nfragment DriftDetectionSettingsFormFragment_driftDetectionEnabled on NamespaceDriftDetectionEnabled {\n  inherited\n  namespacePath\n  value\n}\n\nfragment GroupAdvancedSettingsFragment_group on Group {\n  name\n  fullPath\n  ...MigrateGroupDialogFragment_group\n}\n\nfragment GroupDriftDetectionSettingsFragment_group on Group {\n  fullPath\n  driftDetectionEnabled {\n    inherited\n    value\n    ...DriftDetectionSettingsFormFragment_driftDetectionEnabled\n  }\n}\n\nfragment GroupGeneralSettingsFragment_group on Group {\n  name\n  description\n  fullPath\n}\n\nfragment GroupOutputVisibilitySettingsFragment_group on Group {\n  fullPath\n  outputVisibility {\n    inherited\n    value\n    ...OutputVisibilitySettingsFormFragment_outputVisibility\n  }\n}\n\nfragment GroupProviderMirrorSettingsFragment_group on Group {\n  fullPath\n  providerMirrorEnabled {\n    inherited\n    value\n    ...ProviderMirrorSettingsFormFragment_providerMirrorEnabled\n  }\n}\n\nfragment GroupRunnerSettingsFragment_group on Group {\n  fullPath\n  runnerTags {\n    inherited\n    namespacePath\n    value\n    ...RunnerSettingsForm_runnerTags\n  }\n}\n\nfragment GroupSettingsContentFragment_group on Group {\n  ...GroupGeneralSettingsFragment_group\n  ...GroupAdvancedSettingsFragment_group\n  ...GroupRunnerSettingsFragment_group\n  ...GroupDriftDetectionSettingsFragment_group\n  ...GroupProviderMirrorSettingsFragment_group\n  ...GroupOutputVisibilitySettingsFragment_group\n}\n\nfragment MigrateGroupDialogFragment_group on Group {\n  name\n  fullPath\n}\n\nfragment OutputVisibilitySettingsFormFragment_outputVisibility on NamespaceOutputVisibility {\n  inherited\n  namespacePath\n  value\n}\n\nfragment ProviderMirrorSettingsFormFragment_providerMirrorEnabled on NamespaceProviderMirrorEnabled {\n  inherited\n  namespacePath\n  value\n}\n\nfragment RunnerSettingsForm_runnerTags on NamespaceRunnerTags {\n  inherited\n  namespacePath\n  value\n}\n"
+    "text": "query GroupSettingsQuery(\n  $id: String!\n) {\n  node(id: $id) {\n    __typename\n    ... on Group {\n      ...GroupSettingsContentFragment_group\n    }\n    id\n  }\n}\n\nfragment DriftDetectionSettingsFormFragment_driftDetectionEnabled on NamespaceDriftDetectionEnabled {\n  inherited\n  namespacePath\n  value\n}\n\nfragment GroupAdvancedSettingsFragment_group on Group {\n  name\n  fullPath\n  ...MigrateGroupDialogFragment_group\n}\n\nfragment GroupDriftDetectionSettingsFragment_group on Group {\n  fullPath\n  driftDetectionEnabled {\n    inherited\n    value\n    ...DriftDetectionSettingsFormFragment_driftDetectionEnabled\n  }\n}\n\nfragment GroupGeneralSettingsFragment_group on Group {\n  name\n  description\n  fullPath\n}\n\nfragment GroupOutputVisibilitySettingsFragment_group on Group {\n  fullPath\n  outputVisibility {\n    inherited\n    value\n    ...OutputVisibilitySettingsFormFragment_outputVisibility\n  }\n}\n\nfragment GroupProviderMirrorSettingsFragment_group on Group {\n  fullPath\n  providerMirrorEnabled {\n    inherited\n    value\n    ...ProviderMirrorSettingsFormFragment_providerMirrorEnabled\n  }\n}\n\nfragment GroupRunSettingsFragment_group on Group {\n  fullPath\n  dependencyLockFileIgnored {\n    inherited\n    namespacePath\n    value\n  }\n}\n\nfragment GroupRunnerSettingsFragment_group on Group {\n  fullPath\n  runnerTags {\n    inherited\n    namespacePath\n    value\n    ...RunnerSettingsForm_runnerTags\n  }\n}\n\nfragment GroupSettingsContentFragment_group on Group {\n  ...GroupGeneralSettingsFragment_group\n  ...GroupAdvancedSettingsFragment_group\n  ...GroupRunnerSettingsFragment_group\n  ...GroupRunSettingsFragment_group\n  ...GroupDriftDetectionSettingsFragment_group\n  ...GroupProviderMirrorSettingsFragment_group\n  ...GroupOutputVisibilitySettingsFragment_group\n}\n\nfragment MigrateGroupDialogFragment_group on Group {\n  name\n  fullPath\n}\n\nfragment OutputVisibilitySettingsFormFragment_outputVisibility on NamespaceOutputVisibility {\n  inherited\n  namespacePath\n  value\n}\n\nfragment ProviderMirrorSettingsFormFragment_providerMirrorEnabled on NamespaceProviderMirrorEnabled {\n  inherited\n  namespacePath\n  value\n}\n\nfragment RunnerSettingsForm_runnerTags on NamespaceRunnerTags {\n  inherited\n  namespacePath\n  value\n}\n"
   }
 };
 })();

@@ -8,6 +8,9 @@ type Mutation {
   deleteWorkspace(input: DeleteWorkspaceInput!): DeleteWorkspacePayload!
   lockWorkspace(input: LockWorkspaceInput!): LockWorkspacePayload!
   unlockWorkspace(input: UnlockWorkspaceInput!): UnlockWorkspacePayload!
+  deleteWorkspaceDependencyLockFile(
+    input: DeleteWorkspaceDependencyLockFileInput!
+  ): DeleteWorkspaceDependencyLockFilePayload!
   destroyWorkspace(input: DestroyWorkspaceInput!): DestroyWorkspacePayload!
   reconcileWorkspace(
     input: ReconcileWorkspaceInput!

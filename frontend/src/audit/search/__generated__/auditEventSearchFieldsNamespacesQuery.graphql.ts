@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d69eb291e79238177295a383ab342a05>>
+ * @generated SignedSource<<45e94760fef61ab947bff96bf719b1d0>>
  * @lightSyntaxTransform
  */
 
@@ -8,10 +8,10 @@
 // @ts-nocheck
 
 import { ConcreteRequest } from 'relay-runtime';
-export type AuditEventSearchBarNamespacesQuery$variables = {
+export type auditEventSearchFieldsNamespacesQuery$variables = {
   search: string;
 };
-export type AuditEventSearchBarNamespacesQuery$data = {
+export type auditEventSearchFieldsNamespacesQuery$data = {
   readonly namespaces: {
     readonly edges: ReadonlyArray<{
       readonly node: {
@@ -22,9 +22,9 @@ export type AuditEventSearchBarNamespacesQuery$data = {
     } | null | undefined> | null | undefined;
   };
 };
-export type AuditEventSearchBarNamespacesQuery = {
-  response: AuditEventSearchBarNamespacesQuery$data;
-  variables: AuditEventSearchBarNamespacesQuery$variables;
+export type auditEventSearchFieldsNamespacesQuery = {
+  response: auditEventSearchFieldsNamespacesQuery$data;
+  variables: auditEventSearchFieldsNamespacesQuery$variables;
 };
 
 const node: ConcreteRequest = (function(){
@@ -112,7 +112,7 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Fragment",
     "metadata": null,
-    "name": "AuditEventSearchBarNamespacesQuery",
+    "name": "auditEventSearchFieldsNamespacesQuery",
     "selections": (v1/*:: as any*/),
     "type": "Query",
     "abstractKey": null
@@ -121,20 +121,20 @@ return {
   "operation": {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
-    "name": "AuditEventSearchBarNamespacesQuery",
+    "name": "auditEventSearchFieldsNamespacesQuery",
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "334f3c0cdc4f0ddec7805402d26afe1e",
+    "cacheID": "ec837e008a3bec98609a4acde7a34d6c",
     "id": null,
     "metadata": {},
-    "name": "AuditEventSearchBarNamespacesQuery",
+    "name": "auditEventSearchFieldsNamespacesQuery",
     "operationKind": "query",
-    "text": "query AuditEventSearchBarNamespacesQuery(\n  $search: String!\n) {\n  namespaces(first: 50, search: $search, sort: FULL_PATH_ASC) {\n    edges {\n      node {\n        __typename\n        id\n        fullPath\n      }\n    }\n  }\n}\n"
+    "text": "query auditEventSearchFieldsNamespacesQuery(\n  $search: String!\n) {\n  namespaces(first: 50, search: $search, sort: FULL_PATH_ASC) {\n    edges {\n      node {\n        __typename\n        id\n        fullPath\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "de1b8cf532cdffc63f8e8c8ad0c2ce4e";
+(node as any).hash = "0ecd96f120e243140221354b0f04e307";
 
 export default node;

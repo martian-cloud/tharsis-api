@@ -1,0 +1,63 @@
+enum LockedTerraformProviderSort {
+  WORKSPACE_PATH_ASC
+  WORKSPACE_PATH_DESC
+  PROVIDER_TYPE_ASC
+  PROVIDER_TYPE_DESC
+  CREATED_AT_ASC
+  CREATED_AT_DESC
+}
+
+enum LockedTerraformProviderVersionOperator {
+  EQUAL
+  LESS_THAN
+  LESS_THAN_OR_EQUAL
+  GREATER_THAN
+  GREATER_THAN_OR_EQUAL
+}
+
+type LockedTerraformProviderConnection {
+  totalCount: Int!
+  pageInfo: PageInfo!
+  edges: [LockedTerraformProviderEdge]
+}
+
+type LockedTerraformProviderEdge {
+  cursor: String!
+  node: LockedTerraformProvider
+}
+
+"""
+A Terraform provider locked by a workspace's dependency lock file (.terraform.lock.hcl). It is derived from the lock file, so
+it changes only when a run writes new state or the lock file is deleted.
+"""
+type LockedTerraformProvider implements Node {
+  id: ID!
+  metadata: ResourceMetadata!
+  workspace: Workspace!
+  "The fully qualified source address, such as registry.terraform.io/hashicorp/aws."
+  source: String!
+  hostname: String!
+  namespace: String!
+  type: String!
+  "The locked version, always an exact semantic version."
+  version: String!
+  "The version constraints the lock file recorded, if any."
+  constraints: String
+  """
+  The package digests the lock file records for this provider, such as h1: and zh: hashes. They are read from the
+  workspace's current lock file, so they are empty if it has changed since this provider was loaded.
+  """
+  hashes: [String!]!
+}
+
+type DeleteWorkspaceDependencyLockFilePayload {
+  clientMutationId: String
+  workspace: Workspace
+  problems: [Problem!]!
+}
+
+input DeleteWorkspaceDependencyLockFileInput {
+  clientMutationId: String
+  "The workspace's ID or TRN."
+  workspaceId: String!
+}

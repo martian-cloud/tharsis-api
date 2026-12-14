@@ -2,15 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { fetchQuery, GraphQLTaggedNode, useRelayEnvironment } from 'react-relay/hooks';
 import { Variables } from 'relay-runtime';
 
-// useAuditEventsRefetch keeps an audit event page's results in step with its filters without suspending, as the
-// app's other searchable lists do. The page loads its first results with useLazyLoadQuery; when the variables change,
-// this fetches query with them and, once the response is in the store, refetches the page's pagination fragment from
-// the store alone, so the old results stay on screen meanwhile. A fetch the API rejects, such as for a malformed IP
-// address, is reported as error and leaves the old results in place.
-//
-// The variables must keep their identity until the filters change, and must suit both query and the fragment's
-// refetch query, so the refetch reads the records the fetch wrote.
-export function useAuditEventsRefetch(
+// Refetches without suspending so old results stay visible. Variables are compared by value and must suit both the
+// query and the fragment's refetch query, so the refetch reads what the fetch wrote.
+export function useSearchRefetch(
     query: GraphQLTaggedNode,
     variables: Variables,
     refetch: (variables: Variables, options: { fetchPolicy: 'store-only' }) => unknown,
@@ -18,25 +12,30 @@ export function useAuditEventsRefetch(
     const environment = useRelayEnvironment();
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const key = JSON.stringify(variables);
     // The variables the shown results are for: the first query's, then each completed fetch's.
-    const shown = useRef(variables);
+    const shownKey = useRef(key);
     // The latest refetch, so a new refetch function doesn't restart a fetch in flight.
     const refetchRef = useRef(refetch);
     refetchRef.current = refetch;
 
     useEffect(() => {
-        if (variables === shown.current) {
+        if (key === shownKey.current) {
+            // Returning to the shown variables (A, B, back to A) cancels B's fetch, so nothing else would clear this.
+            setIsRefreshing(false);
+            setError(null);
             return;
         }
 
+        const next: Variables = JSON.parse(key);
         setIsRefreshing(true);
         // A later change unsubscribes, so a slow response can't replace newer results.
-        const subscription = fetchQuery(environment, query, variables).subscribe({
+        const subscription = fetchQuery(environment, query, next).subscribe({
             complete: () => {
-                shown.current = variables;
+                shownKey.current = key;
                 setIsRefreshing(false);
                 setError(null);
-                refetchRef.current(variables, { fetchPolicy: 'store-only' });
+                refetchRef.current(next, { fetchPolicy: 'store-only' });
             },
             error: (err: Error) => {
                 setIsRefreshing(false);
@@ -45,7 +44,7 @@ export function useAuditEventsRefetch(
         });
 
         return () => subscription.unsubscribe();
-    }, [environment, query, variables]);
+    }, [environment, query, key]);
 
     return { isRefreshing, error };
 }

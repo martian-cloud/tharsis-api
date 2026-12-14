@@ -16,6 +16,7 @@ import NoRunnerAlert from './NoRunnerAlert';
 import OutdatedProtocolAlert from './OutdatedProtocolAlert';
 import RunDetailsErrorSummary from './RunDetailsErrorSummary';
 import RunDetailsPlanFile from './RunDetailsPlanFile';
+import RunDetailsPlanLockFile from './RunDetailsPlanLockFile';
 import RunDetailsPlanSummary from './RunDetailsPlanSummary';
 import RunJobDialog from './RunJobDialog';
 import RunDetailsStageHeader from './RunDetailsStageHeader';
@@ -419,6 +420,7 @@ function RunDetailsPlanStage(props: Props) {
                         <Tab label="Changes" value="changes" />
                         <Tab label="Variables" value="variables" />
                         <Tab label="Plan JSON" value="planjson" />
+                        <Tab label="Lock File" value="lockfile" />
                         <Tab label="Resource Usage" value="resources" />
                     </Tabs>
                 </Box>
@@ -490,6 +492,16 @@ function RunDetailsPlanStage(props: Props) {
                     {data.plan.status === 'finished' ? <RunDetailsPlanFile planId={data.plan.id} /> : <RunDetailsStageTabEmptyState
                         message={['pending', 'queued', 'running'].includes(data.plan.status) ?
                             'The plan file will be available once the plan has completed' : 'The plan file is not available'}
+                    />}
+                </Box>}
+                {tab === 'lockfile' && <Box sx={{
+                    marginTop: 2
+                }}>
+                    {data.plan.status === 'finished' ? <Suspense fallback={<Box sx={{ minHeight: 120, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><CircularProgress /></Box>}>
+                        <RunDetailsPlanLockFile runId={data.id} stage="plan" />
+                    </Suspense> : <RunDetailsStageTabEmptyState
+                        message={['pending', 'queued', 'running'].includes(data.plan.status) ?
+                            'The lock file will be available once the plan has completed' : 'The lock file is not available'}
                     />}
                 </Box>}
                 {tab === 'resources' && <Box sx={{

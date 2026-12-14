@@ -13,5 +13,6 @@ type Namespace interface {
 	GetRunnerTags() []string
 	DriftDetectionEnabled() *bool
 	ProviderMirrorEnabled() *bool
+	DependencyLockFileIgnored() *bool
 	GetOutputVisibility() *models.NamespaceOutputVisibilityLevel
 }

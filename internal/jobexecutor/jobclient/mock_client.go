@@ -293,6 +293,24 @@ func (_m *MockClient) DownloadPlanCache(ctx context.Context, planID string, writ
 	return r0
 }
 
+// DownloadPlanDependencyLockFile provides a mock function with given fields: ctx, planID, writer
+func (_m *MockClient) DownloadPlanDependencyLockFile(ctx context.Context, planID string, writer io.Writer) error {
+	ret := _m.Called(ctx, planID, writer)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DownloadPlanDependencyLockFile")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, string, io.Writer) error); ok {
+		r0 = rf(ctx, planID, writer)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
 // DownloadPlanJSON provides a mock function with given fields: ctx, planID, writer
 func (_m *MockClient) DownloadPlanJSON(ctx context.Context, planID string, writer io.Writer) error {
 	ret := _m.Called(ctx, planID, writer)
@@ -340,6 +358,24 @@ func (_m *MockClient) DownloadStateVersionJSON(ctx context.Context, stateVersion
 	var r0 error
 	if rf, ok := ret.Get(0).(func(context.Context, string, io.Writer) error); ok {
 		r0 = rf(ctx, stateVersionID, writer)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// DownloadWorkspaceDependencyLockFile provides a mock function with given fields: ctx, workspaceID, writer
+func (_m *MockClient) DownloadWorkspaceDependencyLockFile(ctx context.Context, workspaceID string, writer io.Writer) error {
+	ret := _m.Called(ctx, workspaceID, writer)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DownloadWorkspaceDependencyLockFile")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, string, io.Writer) error); ok {
+		r0 = rf(ctx, workspaceID, writer)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -910,6 +946,24 @@ func (_m *MockClient) UploadPlanData(ctx context.Context, planID string, tfPlan 
 	var r0 error
 	if rf, ok := ret.Get(0).(func(context.Context, string, *tfjson.Plan, *tfjson.ProviderSchemas) error); ok {
 		r0 = rf(ctx, planID, tfPlan, tfProviderSchemas)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// UploadPlanDependencyLockFile provides a mock function with given fields: ctx, planID, body
+func (_m *MockClient) UploadPlanDependencyLockFile(ctx context.Context, planID string, body io.Reader) error {
+	ret := _m.Called(ctx, planID, body)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UploadPlanDependencyLockFile")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, string, io.Reader) error); ok {
+		r0 = rf(ctx, planID, body)
 	} else {
 		r0 = ret.Error(0)
 	}
