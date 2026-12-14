@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 )
 
 // Transactions exposes DB transaction support
@@ -65,13 +66,27 @@ func (t *transactions) RollbackTx(ctx context.Context) error {
 		return fmt.Errorf("transaction missing from context")
 	}
 
-	if err := tx.Rollback(ctx); err != nil {
-		// Avoid throwing unnecessary errors in caller.
-		if err == pgx.ErrTxClosed || strings.Contains(err.Error(), "conn closed") {
-			return nil
-		}
+	if err := tx.Rollback(ctx); err != nil && !isExpectedRollbackError(err) {
 		return err
 	}
 
 	return nil
+}
+
+// isExpectedRollbackError reports whether a rollback failure is a benign, expected condition —
+// already closed, or a canceled/timed-out context — rather than a fault. run.go's UpdateRun and
+// CreateRun call this directly, since their local pgx.Tx never goes through RollbackTx.
+func isExpectedRollbackError(err error) bool {
+	if err == nil {
+		return true
+	}
+	if err == pgx.ErrTxClosed {
+		return true
+	}
+	// pgx has no typed sentinel for a closed connection pool; this predates the predicate and is
+	// kept as a string match rather than expanded speculatively.
+	if strings.Contains(err.Error(), "conn closed") {
+		return true
+	}
+	return errors.FilterContextError(err) == nil
 }

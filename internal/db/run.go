@@ -802,7 +802,7 @@ func (r *runs) CreateRun(ctx context.Context, run *models.Run) (*models.Run, err
 	// Rollback is safe to call even if the tx is already closed, so if the tx
 	// commits successfully, this is a no-op.
 	defer func() {
-		if txErr := tx.Rollback(ctx); txErr != nil && txErr != pgx.ErrTxClosed {
+		if txErr := tx.Rollback(ctx); txErr != nil && !isExpectedRollbackError(txErr) {
 			r.dbClient.logger.WithContextFields(ctx).Errorf("failed to rollback tx for CreateRun: %v", txErr)
 		}
 	}()
@@ -866,7 +866,9 @@ func (r *runs) CreateRun(ctx context.Context, run *models.Run) (*models.Run, err
 	createdRun, err := scanRun(tx.QueryRow(ctx, sql, args...))
 
 	if err != nil {
-		r.dbClient.logger.WithContextFields(ctx).Error(err)
+		if errors.FilterContextError(err) != nil {
+			r.dbClient.logger.WithContextFields(ctx).Error(err)
+		}
 		return nil, errors.Wrap(err, "failed to execute query", errors.WithSpan(span))
 	}
 
@@ -900,7 +902,7 @@ func (r *runs) UpdateRun(ctx context.Context, run *models.Run, nodeIDs ...string
 	// Rollback is safe to call even if the tx is already closed, so if the tx
 	// commits successfully, this is a no-op.
 	defer func() {
-		if txErr := tx.Rollback(ctx); txErr != nil && txErr != pgx.ErrTxClosed {
+		if txErr := tx.Rollback(ctx); txErr != nil && !isExpectedRollbackError(txErr) {
 			r.dbClient.logger.WithContextFields(ctx).Errorf("failed to rollback tx for UpdateRun: %v", txErr)
 		}
 	}()
@@ -954,7 +956,9 @@ func (r *runs) UpdateRun(ctx context.Context, run *models.Run, nodeIDs ...string
 		if err == pgx.ErrNoRows {
 			return nil, ErrOptimisticLockError
 		}
-		r.dbClient.logger.WithContextFields(ctx).Error(err)
+		if errors.FilterContextError(err) != nil {
+			r.dbClient.logger.WithContextFields(ctx).Error(err)
+		}
 		return nil, errors.Wrap(err, "failed to execute query", errors.WithSpan(span))
 	}
 

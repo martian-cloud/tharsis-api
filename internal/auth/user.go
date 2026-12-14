@@ -127,6 +127,12 @@ func (u *UserCaller) RequirePermission(ctx context.Context, perm models.Permissi
 		return handlerFunc(ctx, &perm, getConstraints(checks...))
 	}
 
+	if !perm.IsAssignable() {
+		// A non-assignable permission can never be granted by a namespace-membership role, so
+		// the authorizer below could never satisfy it either.
+		return u.UnauthorizedError(ctx, false)
+	}
+
 	// Lastly, check the authorizer.
 	return u.authorizer.RequireAccess(ctx, []models.Permission{perm}, checks...)
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zapcore"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/run/engine/types"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
@@ -196,7 +197,11 @@ func TestAssessmentRunHandler_AssessmentRun_MissingAssessmentRecord(t *testing.T
 	}
 
 	require.NoError(t, handler.HandleRunChanges(context.Background(), []types.RunChange{{Run: run}}))
-	assert.NotZero(t, observed.Len(), "a missing assessment record should be logged")
+
+	// Expected race with invalidateStaleAssessment (a concurrent regular run deleted the record
+	// first), not a fault -- informational, not an error-level log.
+	require.Equal(t, 1, observed.Len(), "a missing assessment record should still be logged")
+	assert.Equal(t, zapcore.InfoLevel, observed.All()[0].Level)
 }
 
 func TestAssessmentRunHandler_RegularRun_InvalidateStaleAssessment(t *testing.T) {

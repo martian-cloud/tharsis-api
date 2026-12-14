@@ -198,6 +198,39 @@ func TestHandleError(t *testing.T) {
 			expectedCode: codes.Internal,
 			expectLog:    true,
 		},
+		{
+			// Raw gRPC disconnect status, not a context.Canceled Go error — FilterContextError alone
+			// wouldn't catch it. Log is suppressed; outgoing status stays Internal.
+			name:         "transport is closing is not logged",
+			err:          status.Error(codes.Unavailable, "transport is closing"),
+			expectedCode: codes.Internal,
+			expectLog:    false,
+		},
+		{
+			// Same shape as the transport-closing case, for a stream whose cancellation reaches
+			// this handler as a raw grpc status rather than a wrapped context.Canceled.
+			name:         "raw grpc canceled status is not logged",
+			err:          status.Error(codes.Canceled, "context canceled"),
+			expectedCode: codes.Internal,
+			expectLog:    false,
+		},
+		{
+			// Guards against over-matching: a non-disconnect status with no Tharsis error code
+			// still defaults to EInternal and must still be logged.
+			name:         "an unrelated raw grpc status is still logged",
+			err:          status.Error(codes.ResourceExhausted, "rate limited upstream"),
+			expectedCode: codes.Internal,
+			expectLog:    true,
+		},
+		{
+			// Guards against under-matching the other way: a TharsisError wrapping an upstream
+			// Unavailable status (e.g. from a downstream gRPC call) defaults to EInternal, not
+			// EServiceUnavailable, so it must not be mistaken for a disconnecting client.
+			name:         "a TharsisError wrapping an upstream unavailable status is still logged",
+			err:          errors.Wrap(status.Error(codes.Unavailable, "x"), "upstream"),
+			expectedCode: codes.Internal,
+			expectLog:    true,
+		},
 	}
 
 	for _, test := range tests {

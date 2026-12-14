@@ -8,6 +8,7 @@ import (
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/db"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
 
@@ -92,8 +93,13 @@ func (c *CompactionScheduler) execute(ctx context.Context) error {
 	for i := range claimed {
 		ls := &claimed[i]
 		if err := c.manager.CompactStream(ctx, ls); err != nil {
-			// Isolate per-stream failures; a still-uncompacted stream is retried next run.
-			c.logger.Errorf("failed to compact log stream %s: %v", ls.Metadata.ID, err)
+			// Isolate per-stream failures; a still-uncompacted stream retries next run. A not-found
+			// stream's job was already cleaned up before compaction ran — an expected race, not a fault.
+			if errors.ErrorCode(err) == errors.ENotFound {
+				c.logger.Infof("could not compact log stream %s: %v", ls.Metadata.ID, err)
+			} else {
+				c.logger.Errorf("failed to compact log stream %s: %v", ls.Metadata.ID, err)
+			}
 		}
 	}
 

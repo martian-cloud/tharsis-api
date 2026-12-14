@@ -2,6 +2,7 @@ package interceptors
 
 import (
 	"context"
+	stderrors "errors"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
@@ -83,12 +84,35 @@ func handleError(ctx context.Context, err error, logger logger.Logger) error {
 	// Log certain errors to make troubleshooting easier.
 	switch errors.ErrorCode(err) {
 	case errors.EInternal, errors.EDataLoss:
-		// Don't log context deadline expired and context cancelled errors.
-		if errors.FilterContextError(err) != nil {
+		// Don't log context deadline expired and context cancelled errors, or a client
+		// disconnect surfaced as a raw gRPC transport status (neither is a context.Canceled Go
+		// error, so FilterContextError doesn't catch them on its own).
+		if errors.FilterContextError(err) != nil && !isTransportDisconnect(err) {
 			logger.WithContextFields(ctx).Errorf("Unexpected gRPC error occurred: %s", err.Error())
 		}
 	}
 
 	// Convert error to gRPC equivalent.
 	return buildStatusError(err)
+}
+
+// isTransportDisconnect reports a raw gRPC disconnect status, not one built from a Tharsis
+// error code — checking TharsisError first keeps a wrapped EServiceUnavailable from being
+// mistaken for a mere disconnect.
+func isTransportDisconnect(err error) bool {
+	var tharsisErr *errors.TharsisError
+	if stderrors.As(err, &tharsisErr) {
+		return false
+	}
+
+	st, ok := status.FromError(err)
+	if !ok {
+		return false
+	}
+	switch st.Code() {
+	case codes.Unavailable, codes.Canceled:
+		return true
+	default:
+		return false
+	}
 }
