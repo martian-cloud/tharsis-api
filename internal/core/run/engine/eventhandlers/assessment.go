@@ -64,9 +64,11 @@ func (h *AssessmentRunHandler) handleRun(ctx context.Context, run *models.Run) e
 	}
 
 	if assessment == nil {
-		// This should never happen unless the assessment record was manually deleted
-		// after the run was started.
-		h.logger.WithContextFields(ctx).Errorf("assessment record not found for workspace %s", run.WorkspaceID)
+		// Expected race, not a fault: invalidateStaleAssessment is the only caller of
+		// DeleteWorkspaceAssessment, and it runs when a concurrent regular run invalidates this
+		// workspace's record first. Discarding a verdict against now-superseded state is already
+		// correct; only the log level needed fixing.
+		h.logger.WithContextFields(ctx).Infof("assessment record not found for workspace %s, likely invalidated by a concurrent run", run.WorkspaceID)
 		return nil
 	}
 

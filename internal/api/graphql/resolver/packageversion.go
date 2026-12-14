@@ -234,7 +234,7 @@ func createPackageVersionMutation(ctx context.Context, input *CreatePackageVersi
 
 	shaSum, err := hex.DecodeString(input.SHASum)
 	if err != nil {
-		return nil, err
+		return nil, errors.Wrap(err, "invalid shaSum: must be hex-encoded", errors.WithErrorCode(errors.EInvalid))
 	}
 
 	createdPackageVersion, err := serviceCatalog.PackageService.CreatePackageVersion(ctx, &packageregistry.CreatePackageVersionInput{

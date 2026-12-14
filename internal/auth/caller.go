@@ -4,7 +4,6 @@ package auth
 
 import (
 	"context"
-	goerror "errors"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
@@ -15,7 +14,7 @@ import (
 var ErrNoCaller = errors.New("Authentication is required", errors.WithErrorCode(errors.EUnauthorized))
 
 // errMissingConstraints is the error returned when required constraints or permissions are missing.
-var errMissingConstraints = goerror.New("missing required permissions or constraints")
+var errMissingConstraints = errors.New("missing required permissions or constraints")
 
 // errInMaintenanceMode is the error returned when the system is in maintenance mode.
 var errInMaintenanceMode = errors.New("System is currently in maintenance mode, only read operations are supported", errors.WithErrorCode(errors.EServiceUnavailable))

@@ -58,7 +58,28 @@ type leveledLoggerAdapter struct {
 }
 
 func (l *leveledLoggerAdapter) Error(msg string, keysAndValues ...interface{}) {
+	if isContextCanceledKV(keysAndValues) {
+		// The caller disconnected or its deadline passed mid-request; not a fault worth an
+		// error-level log.
+		return
+	}
 	l.logger.With(keysAndValues...).Error(msg)
+}
+
+// isContextCanceledKV checks retryablehttp's alternating key/value log args for a context
+// cancellation or deadline error — retryablehttp logs this way before Tharsis's own
+// context-error filtering ever runs.
+func isContextCanceledKV(keysAndValues []interface{}) bool {
+	for i := 0; i+1 < len(keysAndValues); i += 2 {
+		key, ok := keysAndValues[i].(string)
+		if !ok || key != "error" {
+			continue
+		}
+		if err, ok := keysAndValues[i+1].(error); ok {
+			return errors.FilterContextError(err) == nil
+		}
+	}
+	return false
 }
 
 func (l *leveledLoggerAdapter) Info(msg string, keysAndValues ...interface{}) {

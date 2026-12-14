@@ -90,6 +90,21 @@ func TestServiceAccountCaller_RequirePermissions(t *testing.T) {
 			perm: models.ViewTeamPermission,
 		},
 		{
+			name:            "service account cannot create a team",
+			perm:            models.CreateTeamPermission,
+			expectErrorCode: errors.ENotFound,
+		},
+		{
+			name:            "service account cannot delete a team",
+			perm:            models.DeleteTeamPermission,
+			expectErrorCode: errors.ENotFound,
+		},
+		{
+			name:            "service account cannot create a user",
+			perm:            models.CreateUserPermission,
+			expectErrorCode: errors.ENotFound,
+		},
+		{
 			name:              "cannot have write permission when system is in maintenance mode",
 			perm:              models.CreateWorkspacePermission,
 			expectErrorCode:   errors.EServiceUnavailable,

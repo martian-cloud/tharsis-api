@@ -53,7 +53,7 @@ var (
 	CreateRunnerSessionPermission           = registerPermission(types.RunnerSessionModelType, CreateAction, false)
 	UpdateRunnerSessionPermission           = registerPermission(types.RunnerSessionModelType, UpdateAction, false)
 	ViewUserPermission                      = registerPermission(types.UserModelType, ViewAction, false)
-	CreateUserPermission                    = registerPermission(types.UserModelType, CreateAction, true)
+	CreateUserPermission                    = registerPermission(types.UserModelType, CreateAction, false)
 	UpdateUserPermission                    = registerPermission(types.UserModelType, UpdateAction, true)
 	DeleteUserPermission                    = registerPermission(types.UserModelType, DeleteAction, true)
 	ManageSCIMUserPermission                = registerPermission(types.UserModelType, ManageSCIMAction, false)            // SCIM-only: create, update and delete SCIM-managed users.

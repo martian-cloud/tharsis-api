@@ -559,3 +559,48 @@ func newTestOIDCConfigFetcher(t *testing.T) *MockOpenIDConfigFetcher {
 	fetcher.On("HTTPClient").Return(&http.Client{}).Maybe()
 	return fetcher
 }
+
+func TestIsContextCanceledKV(t *testing.T) {
+	testCases := []struct {
+		name          string
+		keysAndValues []interface{}
+		expect        bool
+	}{
+		{
+			name:          "no keysAndValues",
+			keysAndValues: nil,
+			expect:        false,
+		},
+		{
+			name:          "error key with context.Canceled",
+			keysAndValues: []interface{}{"error", fmt.Errorf("request failed: %w", context.Canceled), "method", "GET"},
+			expect:        true,
+		},
+		{
+			name:          "error key with context.DeadlineExceeded",
+			keysAndValues: []interface{}{"error", context.DeadlineExceeded},
+			expect:        true,
+		},
+		{
+			name:          "error key with a genuine error",
+			keysAndValues: []interface{}{"error", fmt.Errorf("connection refused"), "method", "GET"},
+			expect:        false,
+		},
+		{
+			name:          "no error key present",
+			keysAndValues: []interface{}{"method", "GET", "url", "https://example.com"},
+			expect:        false,
+		},
+		{
+			name:          "error key with a non-error value",
+			keysAndValues: []interface{}{"error", "not an error"},
+			expect:        false,
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.expect, isContextCanceledKV(test.keysAndValues))
+		})
+	}
+}

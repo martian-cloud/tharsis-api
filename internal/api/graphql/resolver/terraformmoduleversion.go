@@ -338,7 +338,7 @@ func createTerraformModuleVersionMutation(ctx context.Context, input *CreateTerr
 
 	shaSum, err := hex.DecodeString(input.SHASum)
 	if err != nil {
-		return nil, err
+		return nil, errors.Wrap(err, "invalid shaSum: must be hex-encoded", errors.WithErrorCode(errors.EInvalid))
 	}
 
 	createdModuleVersion, err := getServiceCatalog(ctx).TerraformModuleRegistryService.CreateModuleVersion(ctx, &moduleregistry.CreateModuleVersionInput{

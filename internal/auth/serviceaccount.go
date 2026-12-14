@@ -109,6 +109,12 @@ func (s *ServiceAccountCaller) RequirePermission(ctx context.Context, perm model
 		return handlerFunc(ctx, &perm, getConstraints(checks...))
 	}
 
+	if !perm.IsAssignable() {
+		// A non-assignable permission can never be granted by a namespace-membership role, so
+		// the authorizer below could never satisfy it either.
+		return s.UnauthorizedError(ctx, false)
+	}
+
 	return s.authorizer.RequireAccess(ctx, []models.Permission{perm}, checks...)
 }
 
