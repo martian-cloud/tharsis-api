@@ -9,6 +9,7 @@ package gen
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	emptypb "google.golang.org/protobuf/types/known/emptypb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -21,87 +22,236 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// GetPackageVersionRequest identifies a package version by source and version constraint. An empty
-// version_constraint resolves to the latest uploaded version.
-type GetPackageVersionRequest struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	Source            string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
-	VersionConstraint string                 `protobuf:"bytes,2,opt,name=version_constraint,json=versionConstraint,proto3" json:"version_constraint,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
-}
+// PackageSortableField defines enums that allow sorting a paginated list of Packages.
+type PackageSortableField int32
 
-func (x *GetPackageVersionRequest) Reset() {
-	*x = GetPackageVersionRequest{}
-	mi := &file_package_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
+const (
+	PackageSortableField_NAME_ASC         PackageSortableField = 0
+	PackageSortableField_NAME_DESC        PackageSortableField = 1
+	PackageSortableField_UPDATED_AT_ASC   PackageSortableField = 2
+	PackageSortableField_UPDATED_AT_DESC  PackageSortableField = 3
+	PackageSortableField_GROUP_LEVEL_ASC  PackageSortableField = 4
+	PackageSortableField_GROUP_LEVEL_DESC PackageSortableField = 5
+)
 
-func (x *GetPackageVersionRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetPackageVersionRequest) ProtoMessage() {}
-
-func (x *GetPackageVersionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_package_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
+// Enum value maps for PackageSortableField.
+var (
+	PackageSortableField_name = map[int32]string{
+		0: "NAME_ASC",
+		1: "NAME_DESC",
+		2: "UPDATED_AT_ASC",
+		3: "UPDATED_AT_DESC",
+		4: "GROUP_LEVEL_ASC",
+		5: "GROUP_LEVEL_DESC",
 	}
-	return mi.MessageOf(x)
+	PackageSortableField_value = map[string]int32{
+		"NAME_ASC":         0,
+		"NAME_DESC":        1,
+		"UPDATED_AT_ASC":   2,
+		"UPDATED_AT_DESC":  3,
+		"GROUP_LEVEL_ASC":  4,
+		"GROUP_LEVEL_DESC": 5,
+	}
+)
+
+func (x PackageSortableField) Enum() *PackageSortableField {
+	p := new(PackageSortableField)
+	*p = x
+	return p
 }
 
-// Deprecated: Use GetPackageVersionRequest.ProtoReflect.Descriptor instead.
-func (*GetPackageVersionRequest) Descriptor() ([]byte, []int) {
+func (x PackageSortableField) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PackageSortableField) Descriptor() protoreflect.EnumDescriptor {
+	return file_package_proto_enumTypes[0].Descriptor()
+}
+
+func (PackageSortableField) Type() protoreflect.EnumType {
+	return &file_package_proto_enumTypes[0]
+}
+
+func (x PackageSortableField) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PackageSortableField.Descriptor instead.
+func (PackageSortableField) EnumDescriptor() ([]byte, []int) {
 	return file_package_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *GetPackageVersionRequest) GetSource() string {
-	if x != nil {
-		return x.Source
+// PackageKind identifies the kind of artifact a package stores.
+type PackageKind int32
+
+const (
+	PackageKind_PACKAGE_KIND_UNSPECIFIED PackageKind = 0
+	PackageKind_PACKAGE_KIND_OPA_POLICY  PackageKind = 1
+)
+
+// Enum value maps for PackageKind.
+var (
+	PackageKind_name = map[int32]string{
+		0: "PACKAGE_KIND_UNSPECIFIED",
+		1: "PACKAGE_KIND_OPA_POLICY",
 	}
-	return ""
+	PackageKind_value = map[string]int32{
+		"PACKAGE_KIND_UNSPECIFIED": 0,
+		"PACKAGE_KIND_OPA_POLICY":  1,
+	}
+)
+
+func (x PackageKind) Enum() *PackageKind {
+	p := new(PackageKind)
+	*p = x
+	return p
 }
 
-func (x *GetPackageVersionRequest) GetVersionConstraint() string {
-	if x != nil {
-		return x.VersionConstraint
-	}
-	return ""
+func (x PackageKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-// PackageVersion represents a version of a package in the registry.
-type PackageVersion struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Metadata  *ResourceMetadata      `protobuf:"bytes,1,opt,name=metadata,proto3" json:"metadata,omitempty"`
-	PackageId string                 `protobuf:"bytes,2,opt,name=package_id,json=packageId,proto3" json:"package_id,omitempty"`
-	Version   string                 `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
-	Status    string                 `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
-	// sha_sum is the hex-encoded SHA checksum of the uploaded package version.
-	ShaSum        string `protobuf:"bytes,5,opt,name=sha_sum,json=shaSum,proto3" json:"sha_sum,omitempty"`
+func (PackageKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_package_proto_enumTypes[1].Descriptor()
+}
+
+func (PackageKind) Type() protoreflect.EnumType {
+	return &file_package_proto_enumTypes[1]
+}
+
+func (x PackageKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PackageKind.Descriptor instead.
+func (PackageKind) EnumDescriptor() ([]byte, []int) {
+	return file_package_proto_rawDescGZIP(), []int{1}
+}
+
+// PackageVisibility controls which namespaces can view a package.
+type PackageVisibility int32
+
+const (
+	PackageVisibility_PACKAGE_VISIBILITY_UNSPECIFIED PackageVisibility = 0
+	PackageVisibility_PACKAGE_VISIBILITY_PRIVATE     PackageVisibility = 1
+	PackageVisibility_PACKAGE_VISIBILITY_ROOT_GROUP  PackageVisibility = 2
+	PackageVisibility_PACKAGE_VISIBILITY_GLOBAL      PackageVisibility = 3
+)
+
+// Enum value maps for PackageVisibility.
+var (
+	PackageVisibility_name = map[int32]string{
+		0: "PACKAGE_VISIBILITY_UNSPECIFIED",
+		1: "PACKAGE_VISIBILITY_PRIVATE",
+		2: "PACKAGE_VISIBILITY_ROOT_GROUP",
+		3: "PACKAGE_VISIBILITY_GLOBAL",
+	}
+	PackageVisibility_value = map[string]int32{
+		"PACKAGE_VISIBILITY_UNSPECIFIED": 0,
+		"PACKAGE_VISIBILITY_PRIVATE":     1,
+		"PACKAGE_VISIBILITY_ROOT_GROUP":  2,
+		"PACKAGE_VISIBILITY_GLOBAL":      3,
+	}
+)
+
+func (x PackageVisibility) Enum() *PackageVisibility {
+	p := new(PackageVisibility)
+	*p = x
+	return p
+}
+
+func (x PackageVisibility) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PackageVisibility) Descriptor() protoreflect.EnumDescriptor {
+	return file_package_proto_enumTypes[2].Descriptor()
+}
+
+func (PackageVisibility) Type() protoreflect.EnumType {
+	return &file_package_proto_enumTypes[2]
+}
+
+func (x PackageVisibility) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PackageVisibility.Descriptor instead.
+func (PackageVisibility) EnumDescriptor() ([]byte, []int) {
+	return file_package_proto_rawDescGZIP(), []int{2}
+}
+
+// GetPackageByIDRequest is the input for retrieving a Package by its ID.
+type GetPackageByIDRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *PackageVersion) Reset() {
-	*x = PackageVersion{}
+func (x *GetPackageByIDRequest) Reset() {
+	*x = GetPackageByIDRequest{}
+	mi := &file_package_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPackageByIDRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPackageByIDRequest) ProtoMessage() {}
+
+func (x *GetPackageByIDRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_package_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPackageByIDRequest.ProtoReflect.Descriptor instead.
+func (*GetPackageByIDRequest) Descriptor() ([]byte, []int) {
+	return file_package_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *GetPackageByIDRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+// GetPackagesRequest is the input for retrieving a paginated list of Packages.
+type GetPackagesRequest struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	PaginationOptions *PaginationOptions     `protobuf:"bytes,1,opt,name=pagination_options,json=paginationOptions,proto3,oneof" json:"pagination_options,omitempty"`
+	Sort              *PackageSortableField  `protobuf:"varint,2,opt,name=sort,proto3,enum=martiancloud.tharsis.api.package.PackageSortableField,oneof" json:"sort,omitempty"`
+	Search            *string                `protobuf:"bytes,3,opt,name=search,proto3,oneof" json:"search,omitempty"`
+	GroupId           *string                `protobuf:"bytes,4,opt,name=group_id,json=groupId,proto3,oneof" json:"group_id,omitempty"`
+	IncludeInherited  bool                   `protobuf:"varint,5,opt,name=include_inherited,json=includeInherited,proto3" json:"include_inherited,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *GetPackagesRequest) Reset() {
+	*x = GetPackagesRequest{}
 	mi := &file_package_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *PackageVersion) String() string {
+func (x *GetPackagesRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*PackageVersion) ProtoMessage() {}
+func (*GetPackagesRequest) ProtoMessage() {}
 
-func (x *PackageVersion) ProtoReflect() protoreflect.Message {
+func (x *GetPackagesRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_package_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -113,63 +263,485 @@ func (x *PackageVersion) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use PackageVersion.ProtoReflect.Descriptor instead.
-func (*PackageVersion) Descriptor() ([]byte, []int) {
+// Deprecated: Use GetPackagesRequest.ProtoReflect.Descriptor instead.
+func (*GetPackagesRequest) Descriptor() ([]byte, []int) {
 	return file_package_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *PackageVersion) GetMetadata() *ResourceMetadata {
+func (x *GetPackagesRequest) GetPaginationOptions() *PaginationOptions {
+	if x != nil {
+		return x.PaginationOptions
+	}
+	return nil
+}
+
+func (x *GetPackagesRequest) GetSort() PackageSortableField {
+	if x != nil && x.Sort != nil {
+		return *x.Sort
+	}
+	return PackageSortableField_NAME_ASC
+}
+
+func (x *GetPackagesRequest) GetSearch() string {
+	if x != nil && x.Search != nil {
+		return *x.Search
+	}
+	return ""
+}
+
+func (x *GetPackagesRequest) GetGroupId() string {
+	if x != nil && x.GroupId != nil {
+		return *x.GroupId
+	}
+	return ""
+}
+
+func (x *GetPackagesRequest) GetIncludeInherited() bool {
+	if x != nil {
+		return x.IncludeInherited
+	}
+	return false
+}
+
+// CreatePackageRequest is the input for creating a new Package.
+type CreatePackageRequest struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	GroupId     string                 `protobuf:"bytes,2,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	Description *string                `protobuf:"bytes,3,opt,name=description,proto3,oneof" json:"description,omitempty"`
+	// kind identifies the kind of artifact the package stores. Required: the registry is
+	// deliberately generic, and requiring it now means the CLI's interface never has to break
+	// when a second kind is added.
+	Kind                 PackageKind        `protobuf:"varint,4,opt,name=kind,proto3,enum=martiancloud.tharsis.api.package.PackageKind" json:"kind,omitempty"`
+	Visibility           *PackageVisibility `protobuf:"varint,5,opt,name=visibility,proto3,enum=martiancloud.tharsis.api.package.PackageVisibility,oneof" json:"visibility,omitempty"`
+	AllowMutableVersions bool               `protobuf:"varint,6,opt,name=allow_mutable_versions,json=allowMutableVersions,proto3" json:"allow_mutable_versions,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *CreatePackageRequest) Reset() {
+	*x = CreatePackageRequest{}
+	mi := &file_package_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreatePackageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreatePackageRequest) ProtoMessage() {}
+
+func (x *CreatePackageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_package_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreatePackageRequest.ProtoReflect.Descriptor instead.
+func (*CreatePackageRequest) Descriptor() ([]byte, []int) {
+	return file_package_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *CreatePackageRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CreatePackageRequest) GetGroupId() string {
+	if x != nil {
+		return x.GroupId
+	}
+	return ""
+}
+
+func (x *CreatePackageRequest) GetDescription() string {
+	if x != nil && x.Description != nil {
+		return *x.Description
+	}
+	return ""
+}
+
+func (x *CreatePackageRequest) GetKind() PackageKind {
+	if x != nil {
+		return x.Kind
+	}
+	return PackageKind_PACKAGE_KIND_UNSPECIFIED
+}
+
+func (x *CreatePackageRequest) GetVisibility() PackageVisibility {
+	if x != nil && x.Visibility != nil {
+		return *x.Visibility
+	}
+	return PackageVisibility_PACKAGE_VISIBILITY_UNSPECIFIED
+}
+
+func (x *CreatePackageRequest) GetAllowMutableVersions() bool {
+	if x != nil {
+		return x.AllowMutableVersions
+	}
+	return false
+}
+
+// UpdatePackageRequest is the input for updating a Package.
+type UpdatePackageRequest struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Id                   string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Description          *string                `protobuf:"bytes,2,opt,name=description,proto3,oneof" json:"description,omitempty"`
+	Visibility           *PackageVisibility     `protobuf:"varint,3,opt,name=visibility,proto3,enum=martiancloud.tharsis.api.package.PackageVisibility,oneof" json:"visibility,omitempty"`
+	AllowMutableVersions *bool                  `protobuf:"varint,4,opt,name=allow_mutable_versions,json=allowMutableVersions,proto3,oneof" json:"allow_mutable_versions,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *UpdatePackageRequest) Reset() {
+	*x = UpdatePackageRequest{}
+	mi := &file_package_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdatePackageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdatePackageRequest) ProtoMessage() {}
+
+func (x *UpdatePackageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_package_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdatePackageRequest.ProtoReflect.Descriptor instead.
+func (*UpdatePackageRequest) Descriptor() ([]byte, []int) {
+	return file_package_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *UpdatePackageRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *UpdatePackageRequest) GetDescription() string {
+	if x != nil && x.Description != nil {
+		return *x.Description
+	}
+	return ""
+}
+
+func (x *UpdatePackageRequest) GetVisibility() PackageVisibility {
+	if x != nil && x.Visibility != nil {
+		return *x.Visibility
+	}
+	return PackageVisibility_PACKAGE_VISIBILITY_UNSPECIFIED
+}
+
+func (x *UpdatePackageRequest) GetAllowMutableVersions() bool {
+	if x != nil && x.AllowMutableVersions != nil {
+		return *x.AllowMutableVersions
+	}
+	return false
+}
+
+// DeletePackageRequest is the input for deleting a Package.
+type DeletePackageRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeletePackageRequest) Reset() {
+	*x = DeletePackageRequest{}
+	mi := &file_package_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeletePackageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeletePackageRequest) ProtoMessage() {}
+
+func (x *DeletePackageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_package_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeletePackageRequest.ProtoReflect.Descriptor instead.
+func (*DeletePackageRequest) Descriptor() ([]byte, []int) {
+	return file_package_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *DeletePackageRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+// Package defines a package within Tharsis.
+type Package struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Metadata             *ResourceMetadata      `protobuf:"bytes,1,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	Name                 string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	GroupId              string                 `protobuf:"bytes,3,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	Description          string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	Kind                 PackageKind            `protobuf:"varint,5,opt,name=kind,proto3,enum=martiancloud.tharsis.api.package.PackageKind" json:"kind,omitempty"`
+	Visibility           PackageVisibility      `protobuf:"varint,6,opt,name=visibility,proto3,enum=martiancloud.tharsis.api.package.PackageVisibility" json:"visibility,omitempty"`
+	AllowMutableVersions bool                   `protobuf:"varint,7,opt,name=allow_mutable_versions,json=allowMutableVersions,proto3" json:"allow_mutable_versions,omitempty"`
+	// created_by_actor is the structured identity of the creator. Absent for
+	// resources created before actors were introduced.
+	CreatedByActor *Actor `protobuf:"bytes,8,opt,name=created_by_actor,json=createdByActor,proto3" json:"created_by_actor,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *Package) Reset() {
+	*x = Package{}
+	mi := &file_package_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Package) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Package) ProtoMessage() {}
+
+func (x *Package) ProtoReflect() protoreflect.Message {
+	mi := &file_package_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Package.ProtoReflect.Descriptor instead.
+func (*Package) Descriptor() ([]byte, []int) {
+	return file_package_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Package) GetMetadata() *ResourceMetadata {
 	if x != nil {
 		return x.Metadata
 	}
 	return nil
 }
 
-func (x *PackageVersion) GetPackageId() string {
+func (x *Package) GetName() string {
 	if x != nil {
-		return x.PackageId
+		return x.Name
 	}
 	return ""
 }
 
-func (x *PackageVersion) GetVersion() string {
+func (x *Package) GetGroupId() string {
 	if x != nil {
-		return x.Version
+		return x.GroupId
 	}
 	return ""
 }
 
-func (x *PackageVersion) GetStatus() string {
+func (x *Package) GetDescription() string {
 	if x != nil {
-		return x.Status
+		return x.Description
 	}
 	return ""
 }
 
-func (x *PackageVersion) GetShaSum() string {
+func (x *Package) GetKind() PackageKind {
 	if x != nil {
-		return x.ShaSum
+		return x.Kind
 	}
-	return ""
+	return PackageKind_PACKAGE_KIND_UNSPECIFIED
+}
+
+func (x *Package) GetVisibility() PackageVisibility {
+	if x != nil {
+		return x.Visibility
+	}
+	return PackageVisibility_PACKAGE_VISIBILITY_UNSPECIFIED
+}
+
+func (x *Package) GetAllowMutableVersions() bool {
+	if x != nil {
+		return x.AllowMutableVersions
+	}
+	return false
+}
+
+func (x *Package) GetCreatedByActor() *Actor {
+	if x != nil {
+		return x.CreatedByActor
+	}
+	return nil
+}
+
+// GetPackagesResponse is the paginated list of Packages.
+type GetPackagesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Packages      []*Package             `protobuf:"bytes,1,rep,name=packages,proto3" json:"packages,omitempty"`
+	PageInfo      *PageInfo              `protobuf:"bytes,2,opt,name=page_info,json=pageInfo,proto3" json:"page_info,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPackagesResponse) Reset() {
+	*x = GetPackagesResponse{}
+	mi := &file_package_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPackagesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPackagesResponse) ProtoMessage() {}
+
+func (x *GetPackagesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_package_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPackagesResponse.ProtoReflect.Descriptor instead.
+func (*GetPackagesResponse) Descriptor() ([]byte, []int) {
+	return file_package_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *GetPackagesResponse) GetPackages() []*Package {
+	if x != nil {
+		return x.Packages
+	}
+	return nil
+}
+
+func (x *GetPackagesResponse) GetPageInfo() *PageInfo {
+	if x != nil {
+		return x.PageInfo
+	}
+	return nil
 }
 
 var File_package_proto protoreflect.FileDescriptor
 
 const file_package_proto_rawDesc = "" +
 	"\n" +
-	"\rpackage.proto\x12 martiancloud.tharsis.api.package\x1a\x0emetadata.proto\"a\n" +
-	"\x18GetPackageVersionRequest\x12\x16\n" +
-	"\x06source\x18\x01 \x01(\tR\x06source\x12-\n" +
-	"\x12version_constraint\x18\x02 \x01(\tR\x11versionConstraint\"\xcb\x01\n" +
-	"\x0ePackageVersion\x12O\n" +
-	"\bmetadata\x18\x01 \x01(\v23.martiancloud.tharsis.api.metadata.ResourceMetadataR\bmetadata\x12\x1d\n" +
+	"\rpackage.proto\x12 martiancloud.tharsis.api.package\x1a\vactor.proto\x1a\x0emetadata.proto\x1a\x10pagination.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a\x15package_version.proto\"'\n" +
+	"\x15GetPackageByIDRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\xf3\x02\n" +
+	"\x12GetPackagesRequest\x12j\n" +
+	"\x12pagination_options\x18\x01 \x01(\v26.martiancloud.tharsis.api.pagination.PaginationOptionsH\x00R\x11paginationOptions\x88\x01\x01\x12O\n" +
+	"\x04sort\x18\x02 \x01(\x0e26.martiancloud.tharsis.api.package.PackageSortableFieldH\x01R\x04sort\x88\x01\x01\x12\x1b\n" +
+	"\x06search\x18\x03 \x01(\tH\x02R\x06search\x88\x01\x01\x12\x1e\n" +
+	"\bgroup_id\x18\x04 \x01(\tH\x03R\agroupId\x88\x01\x01\x12+\n" +
+	"\x11include_inherited\x18\x05 \x01(\bR\x10includeInheritedB\x15\n" +
+	"\x13_pagination_optionsB\a\n" +
+	"\x05_sortB\t\n" +
+	"\a_searchB\v\n" +
+	"\t_group_id\"\xde\x02\n" +
+	"\x14CreatePackageRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x19\n" +
+	"\bgroup_id\x18\x02 \x01(\tR\agroupId\x12%\n" +
+	"\vdescription\x18\x03 \x01(\tH\x00R\vdescription\x88\x01\x01\x12A\n" +
+	"\x04kind\x18\x04 \x01(\x0e2-.martiancloud.tharsis.api.package.PackageKindR\x04kind\x12X\n" +
 	"\n" +
-	"package_id\x18\x02 \x01(\tR\tpackageId\x12\x18\n" +
-	"\aversion\x18\x03 \x01(\tR\aversion\x12\x16\n" +
-	"\x06status\x18\x04 \x01(\tR\x06status\x12\x17\n" +
-	"\asha_sum\x18\x05 \x01(\tR\x06shaSum2\x8e\x01\n" +
-	"\bPackages\x12\x81\x01\n" +
-	"\x11GetPackageVersion\x12:.martiancloud.tharsis.api.package.GetPackageVersionRequest\x1a0.martiancloud.tharsis.api.package.PackageVersionBIZGgitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/protos/genb\x06proto3"
+	"visibility\x18\x05 \x01(\x0e23.martiancloud.tharsis.api.package.PackageVisibilityH\x01R\n" +
+	"visibility\x88\x01\x01\x124\n" +
+	"\x16allow_mutable_versions\x18\x06 \x01(\bR\x14allowMutableVersionsB\x0e\n" +
+	"\f_descriptionB\r\n" +
+	"\v_visibility\"\x9c\x02\n" +
+	"\x14UpdatePackageRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
+	"\vdescription\x18\x02 \x01(\tH\x00R\vdescription\x88\x01\x01\x12X\n" +
+	"\n" +
+	"visibility\x18\x03 \x01(\x0e23.martiancloud.tharsis.api.package.PackageVisibilityH\x01R\n" +
+	"visibility\x88\x01\x01\x129\n" +
+	"\x16allow_mutable_versions\x18\x04 \x01(\bH\x02R\x14allowMutableVersions\x88\x01\x01B\x0e\n" +
+	"\f_descriptionB\r\n" +
+	"\v_visibilityB\x19\n" +
+	"\x17_allow_mutable_versions\"&\n" +
+	"\x14DeletePackageRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\xca\x03\n" +
+	"\aPackage\x12O\n" +
+	"\bmetadata\x18\x01 \x01(\v23.martiancloud.tharsis.api.metadata.ResourceMetadataR\bmetadata\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
+	"\bgroup_id\x18\x03 \x01(\tR\agroupId\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\x12A\n" +
+	"\x04kind\x18\x05 \x01(\x0e2-.martiancloud.tharsis.api.package.PackageKindR\x04kind\x12S\n" +
+	"\n" +
+	"visibility\x18\x06 \x01(\x0e23.martiancloud.tharsis.api.package.PackageVisibilityR\n" +
+	"visibility\x124\n" +
+	"\x16allow_mutable_versions\x18\a \x01(\bR\x14allowMutableVersions\x12O\n" +
+	"\x10created_by_actor\x18\b \x01(\v2%.martiancloud.tharsis.api.actor.ActorR\x0ecreatedByActor\"\xa8\x01\n" +
+	"\x13GetPackagesResponse\x12E\n" +
+	"\bpackages\x18\x01 \x03(\v2).martiancloud.tharsis.api.package.PackageR\bpackages\x12J\n" +
+	"\tpage_info\x18\x02 \x01(\v2-.martiancloud.tharsis.api.pagination.PageInfoR\bpageInfo*\x87\x01\n" +
+	"\x14PackageSortableField\x12\f\n" +
+	"\bNAME_ASC\x10\x00\x12\r\n" +
+	"\tNAME_DESC\x10\x01\x12\x12\n" +
+	"\x0eUPDATED_AT_ASC\x10\x02\x12\x13\n" +
+	"\x0fUPDATED_AT_DESC\x10\x03\x12\x13\n" +
+	"\x0fGROUP_LEVEL_ASC\x10\x04\x12\x14\n" +
+	"\x10GROUP_LEVEL_DESC\x10\x05*H\n" +
+	"\vPackageKind\x12\x1c\n" +
+	"\x18PACKAGE_KIND_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17PACKAGE_KIND_OPA_POLICY\x10\x01*\x99\x01\n" +
+	"\x11PackageVisibility\x12\"\n" +
+	"\x1ePACKAGE_VISIBILITY_UNSPECIFIED\x10\x00\x12\x1e\n" +
+	"\x1aPACKAGE_VISIBILITY_PRIVATE\x10\x01\x12!\n" +
+	"\x1dPACKAGE_VISIBILITY_ROOT_GROUP\x10\x02\x12\x1d\n" +
+	"\x19PACKAGE_VISIBILITY_GLOBAL\x10\x032\xa8\n" +
+	"\n" +
+	"\bPackages\x12t\n" +
+	"\x0eGetPackageByID\x127.martiancloud.tharsis.api.package.GetPackageByIDRequest\x1a).martiancloud.tharsis.api.package.Package\x12z\n" +
+	"\vGetPackages\x124.martiancloud.tharsis.api.package.GetPackagesRequest\x1a5.martiancloud.tharsis.api.package.GetPackagesResponse\x12r\n" +
+	"\rCreatePackage\x126.martiancloud.tharsis.api.package.CreatePackageRequest\x1a).martiancloud.tharsis.api.package.Package\x12r\n" +
+	"\rUpdatePackage\x126.martiancloud.tharsis.api.package.UpdatePackageRequest\x1a).martiancloud.tharsis.api.package.Package\x12_\n" +
+	"\rDeletePackage\x126.martiancloud.tharsis.api.package.DeletePackageRequest\x1a\x16.google.protobuf.Empty\x12\x99\x01\n" +
+	"\x15GetPackageVersionByID\x12F.martiancloud.tharsis.api.package_version.GetPackageVersionByIDRequest\x1a8.martiancloud.tharsis.api.package_version.PackageVersion\x12\x9f\x01\n" +
+	"\x12GetPackageVersions\x12C.martiancloud.tharsis.api.package_version.GetPackageVersionsRequest\x1aD.martiancloud.tharsis.api.package_version.GetPackageVersionsResponse\x12\x97\x01\n" +
+	"\x14CreatePackageVersion\x12E.martiancloud.tharsis.api.package_version.CreatePackageVersionRequest\x1a8.martiancloud.tharsis.api.package_version.PackageVersion\x12u\n" +
+	"\x14DeletePackageVersion\x12E.martiancloud.tharsis.api.package_version.DeletePackageVersionRequest\x1a\x16.google.protobuf.Empty\x12\x91\x01\n" +
+	"\x11GetPackageVersion\x12B.martiancloud.tharsis.api.package_version.GetPackageVersionRequest\x1a8.martiancloud.tharsis.api.package_version.PackageVersionBIZGgitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/protos/genb\x06proto3"
 
 var (
 	file_package_proto_rawDescOnce sync.Once
@@ -183,21 +755,69 @@ func file_package_proto_rawDescGZIP() []byte {
 	return file_package_proto_rawDescData
 }
 
-var file_package_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_package_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_package_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_package_proto_goTypes = []any{
-	(*GetPackageVersionRequest)(nil), // 0: martiancloud.tharsis.api.package.GetPackageVersionRequest
-	(*PackageVersion)(nil),           // 1: martiancloud.tharsis.api.package.PackageVersion
-	(*ResourceMetadata)(nil),         // 2: martiancloud.tharsis.api.metadata.ResourceMetadata
+	(PackageSortableField)(0),            // 0: martiancloud.tharsis.api.package.PackageSortableField
+	(PackageKind)(0),                     // 1: martiancloud.tharsis.api.package.PackageKind
+	(PackageVisibility)(0),               // 2: martiancloud.tharsis.api.package.PackageVisibility
+	(*GetPackageByIDRequest)(nil),        // 3: martiancloud.tharsis.api.package.GetPackageByIDRequest
+	(*GetPackagesRequest)(nil),           // 4: martiancloud.tharsis.api.package.GetPackagesRequest
+	(*CreatePackageRequest)(nil),         // 5: martiancloud.tharsis.api.package.CreatePackageRequest
+	(*UpdatePackageRequest)(nil),         // 6: martiancloud.tharsis.api.package.UpdatePackageRequest
+	(*DeletePackageRequest)(nil),         // 7: martiancloud.tharsis.api.package.DeletePackageRequest
+	(*Package)(nil),                      // 8: martiancloud.tharsis.api.package.Package
+	(*GetPackagesResponse)(nil),          // 9: martiancloud.tharsis.api.package.GetPackagesResponse
+	(*PaginationOptions)(nil),            // 10: martiancloud.tharsis.api.pagination.PaginationOptions
+	(*ResourceMetadata)(nil),             // 11: martiancloud.tharsis.api.metadata.ResourceMetadata
+	(*Actor)(nil),                        // 12: martiancloud.tharsis.api.actor.Actor
+	(*PageInfo)(nil),                     // 13: martiancloud.tharsis.api.pagination.PageInfo
+	(*GetPackageVersionByIDRequest)(nil), // 14: martiancloud.tharsis.api.package_version.GetPackageVersionByIDRequest
+	(*GetPackageVersionsRequest)(nil),    // 15: martiancloud.tharsis.api.package_version.GetPackageVersionsRequest
+	(*CreatePackageVersionRequest)(nil),  // 16: martiancloud.tharsis.api.package_version.CreatePackageVersionRequest
+	(*DeletePackageVersionRequest)(nil),  // 17: martiancloud.tharsis.api.package_version.DeletePackageVersionRequest
+	(*GetPackageVersionRequest)(nil),     // 18: martiancloud.tharsis.api.package_version.GetPackageVersionRequest
+	(*emptypb.Empty)(nil),                // 19: google.protobuf.Empty
+	(*PackageVersion)(nil),               // 20: martiancloud.tharsis.api.package_version.PackageVersion
+	(*GetPackageVersionsResponse)(nil),   // 21: martiancloud.tharsis.api.package_version.GetPackageVersionsResponse
 }
 var file_package_proto_depIdxs = []int32{
-	2, // 0: martiancloud.tharsis.api.package.PackageVersion.metadata:type_name -> martiancloud.tharsis.api.metadata.ResourceMetadata
-	0, // 1: martiancloud.tharsis.api.package.Packages.GetPackageVersion:input_type -> martiancloud.tharsis.api.package.GetPackageVersionRequest
-	1, // 2: martiancloud.tharsis.api.package.Packages.GetPackageVersion:output_type -> martiancloud.tharsis.api.package.PackageVersion
-	2, // [2:3] is the sub-list for method output_type
-	1, // [1:2] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	10, // 0: martiancloud.tharsis.api.package.GetPackagesRequest.pagination_options:type_name -> martiancloud.tharsis.api.pagination.PaginationOptions
+	0,  // 1: martiancloud.tharsis.api.package.GetPackagesRequest.sort:type_name -> martiancloud.tharsis.api.package.PackageSortableField
+	1,  // 2: martiancloud.tharsis.api.package.CreatePackageRequest.kind:type_name -> martiancloud.tharsis.api.package.PackageKind
+	2,  // 3: martiancloud.tharsis.api.package.CreatePackageRequest.visibility:type_name -> martiancloud.tharsis.api.package.PackageVisibility
+	2,  // 4: martiancloud.tharsis.api.package.UpdatePackageRequest.visibility:type_name -> martiancloud.tharsis.api.package.PackageVisibility
+	11, // 5: martiancloud.tharsis.api.package.Package.metadata:type_name -> martiancloud.tharsis.api.metadata.ResourceMetadata
+	1,  // 6: martiancloud.tharsis.api.package.Package.kind:type_name -> martiancloud.tharsis.api.package.PackageKind
+	2,  // 7: martiancloud.tharsis.api.package.Package.visibility:type_name -> martiancloud.tharsis.api.package.PackageVisibility
+	12, // 8: martiancloud.tharsis.api.package.Package.created_by_actor:type_name -> martiancloud.tharsis.api.actor.Actor
+	8,  // 9: martiancloud.tharsis.api.package.GetPackagesResponse.packages:type_name -> martiancloud.tharsis.api.package.Package
+	13, // 10: martiancloud.tharsis.api.package.GetPackagesResponse.page_info:type_name -> martiancloud.tharsis.api.pagination.PageInfo
+	3,  // 11: martiancloud.tharsis.api.package.Packages.GetPackageByID:input_type -> martiancloud.tharsis.api.package.GetPackageByIDRequest
+	4,  // 12: martiancloud.tharsis.api.package.Packages.GetPackages:input_type -> martiancloud.tharsis.api.package.GetPackagesRequest
+	5,  // 13: martiancloud.tharsis.api.package.Packages.CreatePackage:input_type -> martiancloud.tharsis.api.package.CreatePackageRequest
+	6,  // 14: martiancloud.tharsis.api.package.Packages.UpdatePackage:input_type -> martiancloud.tharsis.api.package.UpdatePackageRequest
+	7,  // 15: martiancloud.tharsis.api.package.Packages.DeletePackage:input_type -> martiancloud.tharsis.api.package.DeletePackageRequest
+	14, // 16: martiancloud.tharsis.api.package.Packages.GetPackageVersionByID:input_type -> martiancloud.tharsis.api.package_version.GetPackageVersionByIDRequest
+	15, // 17: martiancloud.tharsis.api.package.Packages.GetPackageVersions:input_type -> martiancloud.tharsis.api.package_version.GetPackageVersionsRequest
+	16, // 18: martiancloud.tharsis.api.package.Packages.CreatePackageVersion:input_type -> martiancloud.tharsis.api.package_version.CreatePackageVersionRequest
+	17, // 19: martiancloud.tharsis.api.package.Packages.DeletePackageVersion:input_type -> martiancloud.tharsis.api.package_version.DeletePackageVersionRequest
+	18, // 20: martiancloud.tharsis.api.package.Packages.GetPackageVersion:input_type -> martiancloud.tharsis.api.package_version.GetPackageVersionRequest
+	8,  // 21: martiancloud.tharsis.api.package.Packages.GetPackageByID:output_type -> martiancloud.tharsis.api.package.Package
+	9,  // 22: martiancloud.tharsis.api.package.Packages.GetPackages:output_type -> martiancloud.tharsis.api.package.GetPackagesResponse
+	8,  // 23: martiancloud.tharsis.api.package.Packages.CreatePackage:output_type -> martiancloud.tharsis.api.package.Package
+	8,  // 24: martiancloud.tharsis.api.package.Packages.UpdatePackage:output_type -> martiancloud.tharsis.api.package.Package
+	19, // 25: martiancloud.tharsis.api.package.Packages.DeletePackage:output_type -> google.protobuf.Empty
+	20, // 26: martiancloud.tharsis.api.package.Packages.GetPackageVersionByID:output_type -> martiancloud.tharsis.api.package_version.PackageVersion
+	21, // 27: martiancloud.tharsis.api.package.Packages.GetPackageVersions:output_type -> martiancloud.tharsis.api.package_version.GetPackageVersionsResponse
+	20, // 28: martiancloud.tharsis.api.package.Packages.CreatePackageVersion:output_type -> martiancloud.tharsis.api.package_version.PackageVersion
+	19, // 29: martiancloud.tharsis.api.package.Packages.DeletePackageVersion:output_type -> google.protobuf.Empty
+	20, // 30: martiancloud.tharsis.api.package.Packages.GetPackageVersion:output_type -> martiancloud.tharsis.api.package_version.PackageVersion
+	21, // [21:31] is the sub-list for method output_type
+	11, // [11:21] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_package_proto_init() }
@@ -205,19 +825,26 @@ func file_package_proto_init() {
 	if File_package_proto != nil {
 		return
 	}
+	file_actor_proto_init()
 	file_metadata_proto_init()
+	file_pagination_proto_init()
+	file_package_version_proto_init()
+	file_package_proto_msgTypes[1].OneofWrappers = []any{}
+	file_package_proto_msgTypes[2].OneofWrappers = []any{}
+	file_package_proto_msgTypes[3].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_package_proto_rawDesc), len(file_package_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   2,
+			NumEnums:      3,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_package_proto_goTypes,
 		DependencyIndexes: file_package_proto_depIdxs,
+		EnumInfos:         file_package_proto_enumTypes,
 		MessageInfos:      file_package_proto_msgTypes,
 	}.Build()
 	File_package_proto = out.File

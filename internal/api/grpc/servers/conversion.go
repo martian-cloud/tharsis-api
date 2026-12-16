@@ -3,6 +3,7 @@ package servers
 import (
 	"strings"
 
+	"github.com/aws/smithy-go/ptr"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
@@ -82,15 +83,33 @@ func toPBMetadataWithGID(metadata *models.ResourceMetadata, globalID string) *pb
 	}
 }
 
+// toPBPackage converts from a Package model to its ProtoBuf representation.
+func toPBPackage(pkg *models.Package) *pb.Package {
+	return &pb.Package{
+		Metadata:             toPBMetadata(&pkg.Metadata, types.PackageModelType),
+		Name:                 pkg.Name,
+		GroupId:              gid.ToGlobalID(types.GroupModelType, pkg.GroupID),
+		Description:          ptr.ToString(pkg.Description),
+		Kind:                 enumToPB[pb.PackageKind](pkg.Kind, pb.PackageKind_value, pbPackageKindPrefix),
+		Visibility:           enumToPB[pb.PackageVisibility](pkg.Visibility, pb.PackageVisibility_value, pbPackageVisibilityPrefix),
+		AllowMutableVersions: pkg.AllowMutableVersions,
+		CreatedByActor:       toPBActor(pkg.CreatedBy),
+	}
+}
+
 // toPBPackageVersion converts from a PackageVersion model to its ProtoBuf representation. The
 // metadata id is the global id used to reference the version elsewhere (e.g. the download endpoint).
 func toPBPackageVersion(packageVersion *models.PackageVersion) *pb.PackageVersion {
 	return &pb.PackageVersion{
-		Metadata:  toPBMetadata(&packageVersion.Metadata, types.PackageVersionModelType),
-		PackageId: packageVersion.PackageID,
-		Version:   packageVersion.SemanticVersion,
-		Status:    string(packageVersion.Status),
-		ShaSum:    packageVersion.GetSHASumHex(),
+		Metadata:        toPBMetadata(&packageVersion.Metadata, types.PackageVersionModelType),
+		PackageId:       gid.ToGlobalID(types.PackageModelType, packageVersion.PackageID),
+		SemanticVersion: packageVersion.SemanticVersion,
+		Status:          enumToPB[pb.PackageVersionStatus](packageVersion.Status, pb.PackageVersionStatus_value, pbPackageVersionStatusPrefix),
+		ShaSum:          packageVersion.GetSHASumHex(),
+		Size:            int64(packageVersion.Size),
+		Latest:          packageVersion.Latest,
+		CreatedByActor:  toPBActor(packageVersion.CreatedBy),
+		Error:           ptr.ToString(packageVersion.Error),
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
+	emptypb "google.golang.org/protobuf/types/known/emptypb"
 )
 
 // This is a compile-time assertion to ensure that this generated file
@@ -19,7 +20,16 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Packages_GetPackageVersion_FullMethodName = "/martiancloud.tharsis.api.package.Packages/GetPackageVersion"
+	Packages_GetPackageByID_FullMethodName        = "/martiancloud.tharsis.api.package.Packages/GetPackageByID"
+	Packages_GetPackages_FullMethodName           = "/martiancloud.tharsis.api.package.Packages/GetPackages"
+	Packages_CreatePackage_FullMethodName         = "/martiancloud.tharsis.api.package.Packages/CreatePackage"
+	Packages_UpdatePackage_FullMethodName         = "/martiancloud.tharsis.api.package.Packages/UpdatePackage"
+	Packages_DeletePackage_FullMethodName         = "/martiancloud.tharsis.api.package.Packages/DeletePackage"
+	Packages_GetPackageVersionByID_FullMethodName = "/martiancloud.tharsis.api.package.Packages/GetPackageVersionByID"
+	Packages_GetPackageVersions_FullMethodName    = "/martiancloud.tharsis.api.package.Packages/GetPackageVersions"
+	Packages_CreatePackageVersion_FullMethodName  = "/martiancloud.tharsis.api.package.Packages/CreatePackageVersion"
+	Packages_DeletePackageVersion_FullMethodName  = "/martiancloud.tharsis.api.package.Packages/DeletePackageVersion"
+	Packages_GetPackageVersion_FullMethodName     = "/martiancloud.tharsis.api.package.Packages/GetPackageVersion"
 )
 
 // PackagesClient is the client API for Packages service.
@@ -28,11 +38,32 @@ const (
 //
 // Packages implements functionality related to Tharsis packages.
 type PackagesClient interface {
+	// GetPackageByID returns a Package by its ID.
+	GetPackageByID(ctx context.Context, in *GetPackageByIDRequest, opts ...grpc.CallOption) (*Package, error)
+	// GetPackages returns a paginated list of Packages.
+	GetPackages(ctx context.Context, in *GetPackagesRequest, opts ...grpc.CallOption) (*GetPackagesResponse, error)
+	// CreatePackage creates a new Package.
+	CreatePackage(ctx context.Context, in *CreatePackageRequest, opts ...grpc.CallOption) (*Package, error)
+	// UpdatePackage returns the updated Package.
+	UpdatePackage(ctx context.Context, in *UpdatePackageRequest, opts ...grpc.CallOption) (*Package, error)
+	// DeletePackage deletes a Package.
+	DeletePackage(ctx context.Context, in *DeletePackageRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	// GetPackageVersionByID returns a PackageVersion by its ID.
+	GetPackageVersionByID(ctx context.Context, in *GetPackageVersionByIDRequest, opts ...grpc.CallOption) (*PackageVersion, error)
+	// GetPackageVersions returns a paginated list of PackageVersions.
+	GetPackageVersions(ctx context.Context, in *GetPackageVersionsRequest, opts ...grpc.CallOption) (*GetPackageVersionsResponse, error)
+	// CreatePackageVersion creates a new PackageVersion.
+	CreatePackageVersion(ctx context.Context, in *CreatePackageVersionRequest, opts ...grpc.CallOption) (*PackageVersion, error)
+	// DeletePackageVersion deletes a PackageVersion.
+	DeletePackageVersion(ctx context.Context, in *DeletePackageVersionRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	// GetPackageVersion resolves a package source and version constraint to the concrete uploaded
 	// package version satisfying it. It lets a caller that only holds a package source + constraint
 	// (e.g. a job evaluating a policy that tracks a version range) obtain both the resolved version
 	// and the package version id needed to download it. An exact version is itself a valid constraint
 	// and resolves to itself. Returns NOT_FOUND when no uploaded version satisfies the constraint.
+	//
+	// Not renamed to match the module registry's "...BySource" convention: it resolves a
+	// *constraint*, and it's already live in production, so renaming would be a wire break.
 	GetPackageVersion(ctx context.Context, in *GetPackageVersionRequest, opts ...grpc.CallOption) (*PackageVersion, error)
 }
 
@@ -42,6 +73,96 @@ type packagesClient struct {
 
 func NewPackagesClient(cc grpc.ClientConnInterface) PackagesClient {
 	return &packagesClient{cc}
+}
+
+func (c *packagesClient) GetPackageByID(ctx context.Context, in *GetPackageByIDRequest, opts ...grpc.CallOption) (*Package, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Package)
+	err := c.cc.Invoke(ctx, Packages_GetPackageByID_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *packagesClient) GetPackages(ctx context.Context, in *GetPackagesRequest, opts ...grpc.CallOption) (*GetPackagesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPackagesResponse)
+	err := c.cc.Invoke(ctx, Packages_GetPackages_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *packagesClient) CreatePackage(ctx context.Context, in *CreatePackageRequest, opts ...grpc.CallOption) (*Package, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Package)
+	err := c.cc.Invoke(ctx, Packages_CreatePackage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *packagesClient) UpdatePackage(ctx context.Context, in *UpdatePackageRequest, opts ...grpc.CallOption) (*Package, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Package)
+	err := c.cc.Invoke(ctx, Packages_UpdatePackage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *packagesClient) DeletePackage(ctx context.Context, in *DeletePackageRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, Packages_DeletePackage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *packagesClient) GetPackageVersionByID(ctx context.Context, in *GetPackageVersionByIDRequest, opts ...grpc.CallOption) (*PackageVersion, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PackageVersion)
+	err := c.cc.Invoke(ctx, Packages_GetPackageVersionByID_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *packagesClient) GetPackageVersions(ctx context.Context, in *GetPackageVersionsRequest, opts ...grpc.CallOption) (*GetPackageVersionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPackageVersionsResponse)
+	err := c.cc.Invoke(ctx, Packages_GetPackageVersions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *packagesClient) CreatePackageVersion(ctx context.Context, in *CreatePackageVersionRequest, opts ...grpc.CallOption) (*PackageVersion, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PackageVersion)
+	err := c.cc.Invoke(ctx, Packages_CreatePackageVersion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *packagesClient) DeletePackageVersion(ctx context.Context, in *DeletePackageVersionRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, Packages_DeletePackageVersion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *packagesClient) GetPackageVersion(ctx context.Context, in *GetPackageVersionRequest, opts ...grpc.CallOption) (*PackageVersion, error) {
@@ -60,11 +181,32 @@ func (c *packagesClient) GetPackageVersion(ctx context.Context, in *GetPackageVe
 //
 // Packages implements functionality related to Tharsis packages.
 type PackagesServer interface {
+	// GetPackageByID returns a Package by its ID.
+	GetPackageByID(context.Context, *GetPackageByIDRequest) (*Package, error)
+	// GetPackages returns a paginated list of Packages.
+	GetPackages(context.Context, *GetPackagesRequest) (*GetPackagesResponse, error)
+	// CreatePackage creates a new Package.
+	CreatePackage(context.Context, *CreatePackageRequest) (*Package, error)
+	// UpdatePackage returns the updated Package.
+	UpdatePackage(context.Context, *UpdatePackageRequest) (*Package, error)
+	// DeletePackage deletes a Package.
+	DeletePackage(context.Context, *DeletePackageRequest) (*emptypb.Empty, error)
+	// GetPackageVersionByID returns a PackageVersion by its ID.
+	GetPackageVersionByID(context.Context, *GetPackageVersionByIDRequest) (*PackageVersion, error)
+	// GetPackageVersions returns a paginated list of PackageVersions.
+	GetPackageVersions(context.Context, *GetPackageVersionsRequest) (*GetPackageVersionsResponse, error)
+	// CreatePackageVersion creates a new PackageVersion.
+	CreatePackageVersion(context.Context, *CreatePackageVersionRequest) (*PackageVersion, error)
+	// DeletePackageVersion deletes a PackageVersion.
+	DeletePackageVersion(context.Context, *DeletePackageVersionRequest) (*emptypb.Empty, error)
 	// GetPackageVersion resolves a package source and version constraint to the concrete uploaded
 	// package version satisfying it. It lets a caller that only holds a package source + constraint
 	// (e.g. a job evaluating a policy that tracks a version range) obtain both the resolved version
 	// and the package version id needed to download it. An exact version is itself a valid constraint
 	// and resolves to itself. Returns NOT_FOUND when no uploaded version satisfies the constraint.
+	//
+	// Not renamed to match the module registry's "...BySource" convention: it resolves a
+	// *constraint*, and it's already live in production, so renaming would be a wire break.
 	GetPackageVersion(context.Context, *GetPackageVersionRequest) (*PackageVersion, error)
 	mustEmbedUnimplementedPackagesServer()
 }
@@ -76,6 +218,33 @@ type PackagesServer interface {
 // pointer dereference when methods are called.
 type UnimplementedPackagesServer struct{}
 
+func (UnimplementedPackagesServer) GetPackageByID(context.Context, *GetPackageByIDRequest) (*Package, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPackageByID not implemented")
+}
+func (UnimplementedPackagesServer) GetPackages(context.Context, *GetPackagesRequest) (*GetPackagesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPackages not implemented")
+}
+func (UnimplementedPackagesServer) CreatePackage(context.Context, *CreatePackageRequest) (*Package, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreatePackage not implemented")
+}
+func (UnimplementedPackagesServer) UpdatePackage(context.Context, *UpdatePackageRequest) (*Package, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdatePackage not implemented")
+}
+func (UnimplementedPackagesServer) DeletePackage(context.Context, *DeletePackageRequest) (*emptypb.Empty, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeletePackage not implemented")
+}
+func (UnimplementedPackagesServer) GetPackageVersionByID(context.Context, *GetPackageVersionByIDRequest) (*PackageVersion, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPackageVersionByID not implemented")
+}
+func (UnimplementedPackagesServer) GetPackageVersions(context.Context, *GetPackageVersionsRequest) (*GetPackageVersionsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPackageVersions not implemented")
+}
+func (UnimplementedPackagesServer) CreatePackageVersion(context.Context, *CreatePackageVersionRequest) (*PackageVersion, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreatePackageVersion not implemented")
+}
+func (UnimplementedPackagesServer) DeletePackageVersion(context.Context, *DeletePackageVersionRequest) (*emptypb.Empty, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeletePackageVersion not implemented")
+}
 func (UnimplementedPackagesServer) GetPackageVersion(context.Context, *GetPackageVersionRequest) (*PackageVersion, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetPackageVersion not implemented")
 }
@@ -98,6 +267,168 @@ func RegisterPackagesServer(s grpc.ServiceRegistrar, srv PackagesServer) {
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&Packages_ServiceDesc, srv)
+}
+
+func _Packages_GetPackageByID_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPackageByIDRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PackagesServer).GetPackageByID(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Packages_GetPackageByID_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PackagesServer).GetPackageByID(ctx, req.(*GetPackageByIDRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Packages_GetPackages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPackagesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PackagesServer).GetPackages(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Packages_GetPackages_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PackagesServer).GetPackages(ctx, req.(*GetPackagesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Packages_CreatePackage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreatePackageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PackagesServer).CreatePackage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Packages_CreatePackage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PackagesServer).CreatePackage(ctx, req.(*CreatePackageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Packages_UpdatePackage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdatePackageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PackagesServer).UpdatePackage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Packages_UpdatePackage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PackagesServer).UpdatePackage(ctx, req.(*UpdatePackageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Packages_DeletePackage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeletePackageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PackagesServer).DeletePackage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Packages_DeletePackage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PackagesServer).DeletePackage(ctx, req.(*DeletePackageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Packages_GetPackageVersionByID_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPackageVersionByIDRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PackagesServer).GetPackageVersionByID(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Packages_GetPackageVersionByID_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PackagesServer).GetPackageVersionByID(ctx, req.(*GetPackageVersionByIDRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Packages_GetPackageVersions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPackageVersionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PackagesServer).GetPackageVersions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Packages_GetPackageVersions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PackagesServer).GetPackageVersions(ctx, req.(*GetPackageVersionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Packages_CreatePackageVersion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreatePackageVersionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PackagesServer).CreatePackageVersion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Packages_CreatePackageVersion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PackagesServer).CreatePackageVersion(ctx, req.(*CreatePackageVersionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Packages_DeletePackageVersion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeletePackageVersionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PackagesServer).DeletePackageVersion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Packages_DeletePackageVersion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PackagesServer).DeletePackageVersion(ctx, req.(*DeletePackageVersionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _Packages_GetPackageVersion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -125,6 +456,42 @@ var Packages_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "martiancloud.tharsis.api.package.Packages",
 	HandlerType: (*PackagesServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "GetPackageByID",
+			Handler:    _Packages_GetPackageByID_Handler,
+		},
+		{
+			MethodName: "GetPackages",
+			Handler:    _Packages_GetPackages_Handler,
+		},
+		{
+			MethodName: "CreatePackage",
+			Handler:    _Packages_CreatePackage_Handler,
+		},
+		{
+			MethodName: "UpdatePackage",
+			Handler:    _Packages_UpdatePackage_Handler,
+		},
+		{
+			MethodName: "DeletePackage",
+			Handler:    _Packages_DeletePackage_Handler,
+		},
+		{
+			MethodName: "GetPackageVersionByID",
+			Handler:    _Packages_GetPackageVersionByID_Handler,
+		},
+		{
+			MethodName: "GetPackageVersions",
+			Handler:    _Packages_GetPackageVersions_Handler,
+		},
+		{
+			MethodName: "CreatePackageVersion",
+			Handler:    _Packages_CreatePackageVersion_Handler,
+		},
+		{
+			MethodName: "DeletePackageVersion",
+			Handler:    _Packages_DeletePackageVersion_Handler,
+		},
 		{
 			MethodName: "GetPackageVersion",
 			Handler:    _Packages_GetPackageVersion_Handler,
