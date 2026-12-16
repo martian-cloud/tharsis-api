@@ -206,7 +206,7 @@ func (p *PolicyEvalHandler) Execute(ctx context.Context) error {
 			}
 			return fmt.Errorf("failed to resolve policy set %s: %w", ps.policyPath, dErr)
 		}
-		ps.resolvedVersion = pv.Version
+		ps.resolvedVersion = pv.SemanticVersion
 
 		// The resolved version is not recorded on the run, so this log line is the record of which
 		// policy code the check actually evaluated.

@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package martiancloud.tharsis.api.package_version;
+
+option go_package = "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/protos/gen";
+
+import "actor.proto";
+import "metadata.proto";
+import "pagination.proto";
+
+// PackageVersionSortableField defines enums for sorting package versions.
+enum PackageVersionSortableField {
+  CREATED_AT_ASC  = 0;
+  CREATED_AT_DESC = 1;
+  UPDATED_AT_ASC  = 2;
+  UPDATED_AT_DESC = 3;
+}
+
+// PackageVersionStatus is the status of a package version's upload.
+enum PackageVersionStatus {
+  PACKAGE_VERSION_STATUS_UNSPECIFIED        = 0;
+  PACKAGE_VERSION_STATUS_PENDING            = 1;
+  PACKAGE_VERSION_STATUS_UPLOAD_IN_PROGRESS = 2;
+  PACKAGE_VERSION_STATUS_ERRORED            = 3;
+  PACKAGE_VERSION_STATUS_UPLOADED           = 4;
+}
+
+// GetPackageVersionByIDRequest is the input for retrieving a PackageVersion by its ID.
+message GetPackageVersionByIDRequest {
+  string id = 1;
+}
+
+// GetPackageVersionsRequest is the input for retrieving a paginated list of PackageVersions.
+message GetPackageVersionsRequest {
+  optional pagination.PaginationOptions pagination_options = 1;
+  optional PackageVersionSortableField  sort               = 2;
+  string                                package_id         = 3;
+  optional string                       search             = 4;
+  optional bool                         latest             = 5;
+  optional string                       semantic_version   = 6;
+  optional PackageVersionStatus         status             = 7;
+}
+
+// CreatePackageVersionRequest is the input for creating a new PackageVersion.
+message CreatePackageVersionRequest {
+  string package_id = 1;
+  string version    = 2;
+  string sha_sum    = 3;
+}
+
+// DeletePackageVersionRequest is the input for deleting a PackageVersion.
+message DeletePackageVersionRequest {
+  string id = 1;
+}
+
+// GetPackageVersionsResponse is the paginated list of PackageVersions.
+message GetPackageVersionsResponse {
+  repeated PackageVersion versions  = 1;
+  pagination.PageInfo     page_info = 2;
+}
+
+// GetPackageVersionRequest identifies a package version by source and version constraint. An empty
+// version_constraint resolves to the latest uploaded version.
+message GetPackageVersionRequest {
+  string source             = 1;
+  string version_constraint = 2;
+}
+
+// PackageVersion represents a version of a package in the registry.
+message PackageVersion {
+  metadata.ResourceMetadata metadata         = 1;
+  string                    package_id       = 2;
+  string                    semantic_version = 3;
+  PackageVersionStatus      status           = 4;
+  // sha_sum is the hex-encoded SHA checksum of the uploaded package version.
+  string                    sha_sum          = 5;
+  // size is the byte size of the uploaded package. 0 until the upload completes.
+  int64                     size             = 6;
+  bool                      latest           = 7;
+  // created_by_actor is the structured identity of the creator. Absent for
+  // resources created before actors were introduced.
+  actor.Actor               created_by_actor = 8;
+  // error is set when status is errored (e.g. an uploaded checksum mismatch); empty otherwise.
+  string                    error            = 9;
+}

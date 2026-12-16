@@ -173,6 +173,12 @@ type DownloadPackageInput struct {
 	Writer           io.Writer
 }
 
+// UploadPackageVersionInput is the input for uploading a package version's content.
+type UploadPackageVersionInput struct {
+	PackageVersionID string
+	PackagePath      string
+}
+
 // RESTClient is the interface for REST client operations.
 type RESTClient interface {
 	UploadConfigurationVersion(ctx context.Context, input *UploadConfigurationVersionInput) error
@@ -192,6 +198,7 @@ type RESTClient interface {
 	DownloadPlanCache(ctx context.Context, input *DownloadPlanCacheInput) error
 	DownloadPlanJSON(ctx context.Context, input *DownloadPlanJSONInput) error
 	DownloadPackage(ctx context.Context, input *DownloadPackageInput) error
+	UploadPackageVersion(ctx context.Context, input *UploadPackageVersionInput) error
 	UploadPlanDependencyLockFile(ctx context.Context, input *UploadPlanDependencyLockFileInput) error
 	DownloadPlanDependencyLockFile(ctx context.Context, input *DownloadPlanDependencyLockFileInput) error
 	DownloadWorkspaceDependencyLockFile(ctx context.Context, input *DownloadWorkspaceDependencyLockFileInput) error
@@ -598,6 +605,24 @@ func (c *restClient) DownloadPackage(ctx context.Context, input *DownloadPackage
 	_, err = io.Copy(input.Writer, dlResp.Body)
 
 	return err
+}
+
+// UploadPackageVersion uploads a package version's content (a tar.gz).
+func (c *restClient) UploadPackageVersion(ctx context.Context, input *UploadPackageVersionInput) error {
+	stat, err := os.Stat(input.PackagePath)
+	if err != nil {
+		return err
+	}
+
+	reader, err := os.Open(input.PackagePath) // nosemgrep: gosec.G304-1
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+
+	uploadURL := c.baseURL.JoinPath("v1", "package-registry", "versions", input.PackageVersionID, "upload").String()
+
+	return c.doPut(ctx, uploadURL, reader, stat.Size())
 }
 
 func (c *restClient) doPut(ctx context.Context, url string, body io.Reader, length int64) error {

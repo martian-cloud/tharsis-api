@@ -292,6 +292,56 @@ func TestUploadModuleVersion(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestUploadPackageVersion(t *testing.T) {
+	testFile := filepath.Join(t.TempDir(), "package.tar.gz")
+	require.NoError(t, os.WriteFile(testFile, []byte("policy.rego content"), 0600))
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPut, r.Method)
+		assert.Equal(t, "/v1/package-registry/versions/pkgv-123/upload", r.URL.Path)
+		assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
+		assert.Equal(t, contentTypeOctetStream, r.Header.Get("Content-Type"))
+		body, _ := io.ReadAll(r.Body)
+		assert.Equal(t, "policy.rego content", string(body))
+		assert.Equal(t, r.ContentLength, int64(len(body)))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	client, err := NewRESTClient(&RESTClientConfig{Endpoint: server.URL, TokenResolver: &mockTokenResolver{token: "test-token"}, UserAgent: ptr.String("test")})
+	require.NoError(t, err)
+
+	err = client.UploadPackageVersion(t.Context(), &UploadPackageVersionInput{
+		PackageVersionID: "pkgv-123",
+		PackagePath:      testFile,
+	})
+	require.NoError(t, err)
+}
+
+// TestUploadPackageVersion_UploadFails confirms a non-200 status surfaces as an error the CLI's
+// upload-then-poll flow can report on, rather than being silently swallowed. 403 is used rather than a
+// 5xx: the retryable transport (RetryMax=3, RetryWaitMin=10s) retries 5xx responses, which would make
+// this test spend over a minute backing off before the failure path is even reached.
+func TestUploadPackageVersion_UploadFails(t *testing.T) {
+	testFile := filepath.Join(t.TempDir(), "package.tar.gz")
+	require.NoError(t, os.WriteFile(testFile, []byte("content"), 0600))
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+
+	client, err := NewRESTClient(&RESTClientConfig{Endpoint: server.URL, TokenResolver: &mockTokenResolver{token: "test-token"}, UserAgent: ptr.String("test")})
+	require.NoError(t, err)
+
+	err = client.UploadPackageVersion(t.Context(), &UploadPackageVersionInput{
+		PackageVersionID: "pkgv-123",
+		PackagePath:      testFile,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "upload failed with status code")
+}
+
 func TestUploadProviderPlatformPackageToMirror(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPut, r.Method)

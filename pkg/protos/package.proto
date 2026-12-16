@@ -4,31 +4,123 @@ package martiancloud.tharsis.api.package;
 
 option go_package = "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/protos/gen";
 
+import "actor.proto";
 import "metadata.proto";
+import "pagination.proto";
+import "google/protobuf/empty.proto";
+import "package_version.proto";
 
 // Packages implements functionality related to Tharsis packages.
 service Packages {
+  // GetPackageByID returns a Package by its ID.
+  rpc GetPackageByID(GetPackageByIDRequest) returns (Package);
+  // GetPackages returns a paginated list of Packages.
+  rpc GetPackages(GetPackagesRequest) returns (GetPackagesResponse);
+  // CreatePackage creates a new Package.
+  rpc CreatePackage(CreatePackageRequest) returns (Package);
+  // UpdatePackage returns the updated Package.
+  rpc UpdatePackage(UpdatePackageRequest) returns (Package);
+  // DeletePackage deletes a Package.
+  rpc DeletePackage(DeletePackageRequest) returns (google.protobuf.Empty);
+  // GetPackageVersionByID returns a PackageVersion by its ID.
+  rpc GetPackageVersionByID(package_version.GetPackageVersionByIDRequest) returns (package_version.PackageVersion);
+  // GetPackageVersions returns a paginated list of PackageVersions.
+  rpc GetPackageVersions(package_version.GetPackageVersionsRequest) returns (package_version.GetPackageVersionsResponse);
+  // CreatePackageVersion creates a new PackageVersion.
+  rpc CreatePackageVersion(package_version.CreatePackageVersionRequest) returns (package_version.PackageVersion);
+  // DeletePackageVersion deletes a PackageVersion.
+  rpc DeletePackageVersion(package_version.DeletePackageVersionRequest) returns (google.protobuf.Empty);
   // GetPackageVersion resolves a package source and version constraint to the concrete uploaded
   // package version satisfying it. It lets a caller that only holds a package source + constraint
   // (e.g. a job evaluating a policy that tracks a version range) obtain both the resolved version
   // and the package version id needed to download it. An exact version is itself a valid constraint
   // and resolves to itself. Returns NOT_FOUND when no uploaded version satisfies the constraint.
-  rpc GetPackageVersion(GetPackageVersionRequest) returns (PackageVersion);
+  //
+  // Not renamed to match the module registry's "...BySource" convention: it resolves a
+  // *constraint*, and it's already live in production, so renaming would be a wire break.
+  rpc GetPackageVersion(package_version.GetPackageVersionRequest) returns (package_version.PackageVersion);
 }
 
-// GetPackageVersionRequest identifies a package version by source and version constraint. An empty
-// version_constraint resolves to the latest uploaded version.
-message GetPackageVersionRequest {
-  string source             = 1;
-  string version_constraint = 2;
+// PackageSortableField defines enums that allow sorting a paginated list of Packages.
+enum PackageSortableField {
+  NAME_ASC         = 0;
+  NAME_DESC        = 1;
+  UPDATED_AT_ASC   = 2;
+  UPDATED_AT_DESC  = 3;
+  GROUP_LEVEL_ASC  = 4;
+  GROUP_LEVEL_DESC = 5;
 }
 
-// PackageVersion represents a version of a package in the registry.
-message PackageVersion {
-  metadata.ResourceMetadata metadata   = 1;
-  string                    package_id = 2;
-  string                    version    = 3;
-  string                    status     = 4;
-  // sha_sum is the hex-encoded SHA checksum of the uploaded package version.
-  string                    sha_sum    = 5;
+// PackageKind identifies the kind of artifact a package stores.
+enum PackageKind {
+  PACKAGE_KIND_UNSPECIFIED = 0;
+  PACKAGE_KIND_OPA_POLICY  = 1;
+}
+
+// PackageVisibility controls which namespaces can view a package.
+enum PackageVisibility {
+  PACKAGE_VISIBILITY_UNSPECIFIED = 0;
+  PACKAGE_VISIBILITY_PRIVATE     = 1;
+  PACKAGE_VISIBILITY_ROOT_GROUP  = 2;
+  PACKAGE_VISIBILITY_GLOBAL      = 3;
+}
+
+// GetPackageByIDRequest is the input for retrieving a Package by its ID.
+message GetPackageByIDRequest {
+  string id = 1;
+}
+
+// GetPackagesRequest is the input for retrieving a paginated list of Packages.
+message GetPackagesRequest {
+  optional pagination.PaginationOptions pagination_options = 1;
+  optional PackageSortableField         sort               = 2;
+  optional string                       search             = 3;
+  optional string                       group_id           = 4;
+  bool                                  include_inherited  = 5;
+}
+
+// CreatePackageRequest is the input for creating a new Package.
+message CreatePackageRequest {
+  string          name                   = 1;
+  string          group_id               = 2;
+  optional string description            = 3;
+  // kind identifies the kind of artifact the package stores. Required: the registry is
+  // deliberately generic, and requiring it now means the CLI's interface never has to break
+  // when a second kind is added.
+  PackageKind                kind                   = 4;
+  optional PackageVisibility visibility             = 5;
+  bool                       allow_mutable_versions = 6;
+}
+
+// UpdatePackageRequest is the input for updating a Package.
+message UpdatePackageRequest {
+  string                     id                     = 1;
+  optional string            description            = 2;
+  optional PackageVisibility visibility             = 3;
+  optional bool              allow_mutable_versions = 4;
+}
+
+// DeletePackageRequest is the input for deleting a Package.
+message DeletePackageRequest {
+  string id = 1;
+}
+
+// Package defines a package within Tharsis.
+message Package {
+  metadata.ResourceMetadata metadata               = 1;
+  string                    name                   = 2;
+  string                    group_id               = 3;
+  string                    description            = 4;
+  PackageKind               kind                   = 5;
+  PackageVisibility         visibility             = 6;
+  bool                      allow_mutable_versions = 7;
+  // created_by_actor is the structured identity of the creator. Absent for
+  // resources created before actors were introduced.
+  actor.Actor               created_by_actor       = 8;
+}
+
+// GetPackagesResponse is the paginated list of Packages.
+message GetPackagesResponse {
+  repeated Package    packages  = 1;
+  pagination.PageInfo page_info = 2;
 }

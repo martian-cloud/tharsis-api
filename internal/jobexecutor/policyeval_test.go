@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,6 +20,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/jobexecutor/jobclient"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/client"
 	pb "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/protos/gen"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/slug"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -132,7 +135,7 @@ deny contains msg if {
 	// The run carries a constraint, not a version: the API resolves it, and the resolved version is
 	// deliberately different from anything in the constraint so the handler cannot be reading it back.
 	client.On("GetPackageVersion", ctx, "security", ">= 1.0.0").Return(
-		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, Version: "1.2.0"}, nil)
+		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, SemanticVersion: "1.2.0"}, nil)
 	client.On("DownloadPackage", ctx, "pv-1").Return(
 		makeBundle(t, map[string]string{"policy.rego": rego}), nil)
 
@@ -184,7 +187,7 @@ deny contains msg if {
     msg := "a destroys need an approval"
 }`
 	client.On("GetPackageVersion", ctx, "security", ">= 1.0.0").Return(
-		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, Version: "1.2.0"}, nil)
+		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, SemanticVersion: "1.2.0"}, nil)
 	client.On("DownloadPackage", ctx, "pv-1").Return(
 		makeBundle(t, map[string]string{"first.rego": first, "second.rego": second}), nil)
 
@@ -233,7 +236,7 @@ deny contains msg if {
     msg := "destroy runs are not allowed"
 }`
 	client.On("GetPackageVersion", ctx, "security", ">= 1.0.0").Return(
-		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, Version: "1.2.0"}, nil)
+		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, SemanticVersion: "1.2.0"}, nil)
 	client.On("DownloadPackage", ctx, "pv-1").Return(
 		makeBundle(t, map[string]string{"policy.rego": rego}), nil)
 
@@ -275,7 +278,7 @@ deny contains msg if {
 	// The run carries a constraint, not a version: the API resolves it, and the resolved version is
 	// deliberately different from anything in the constraint so the handler cannot be reading it back.
 	client.On("GetPackageVersion", ctx, "security", ">= 1.0.0").Return(
-		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, Version: "1.2.0"}, nil)
+		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, SemanticVersion: "1.2.0"}, nil)
 	client.On("DownloadPackage", ctx, "pv-1").Return(
 		makeBundle(t, map[string]string{"policy.rego": rego}), nil)
 
@@ -343,7 +346,7 @@ func TestPolicyEvalHandler_Execute_DeletedPolicyFails(t *testing.T) {
 		_, _ = w.Write([]byte(`{}`))
 	}).Return(nil)
 	client.On("GetPackageVersion", ctx, "gone", "").Return(
-		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-gone"}, Version: "2.0.0"}, nil)
+		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-gone"}, SemanticVersion: "2.0.0"}, nil)
 	client.On("DownloadPackage", ctx, "pv-gone").Return(nil, status.Error(codes.NotFound, "deleted"))
 
 	var captured []jobclient.RunPolicyOutcomeInput
@@ -380,7 +383,7 @@ func TestPolicyEvalHandler_Execute_DigestMatch(t *testing.T) {
 	// The run carries a constraint, not a version: the API resolves it, and the resolved version is
 	// deliberately different from anything in the constraint so the handler cannot be reading it back.
 	client.On("GetPackageVersion", ctx, "security", ">= 1.0.0").Return(
-		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, Version: "1.2.0"}, nil)
+		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, SemanticVersion: "1.2.0"}, nil)
 	client.On("DownloadPackage", ctx, "pv-1").Return(io.NopCloser(bytes.NewReader(pkg)), nil)
 
 	var captured []jobclient.RunPolicyOutcomeInput
@@ -413,7 +416,7 @@ func TestPolicyEvalHandler_Execute_DigestMismatch(t *testing.T) {
 	// The run carries a constraint, not a version: the API resolves it, and the resolved version is
 	// deliberately different from anything in the constraint so the handler cannot be reading it back.
 	client.On("GetPackageVersion", ctx, "security", ">= 1.0.0").Return(
-		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, Version: "1.2.0"}, nil)
+		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, SemanticVersion: "1.2.0"}, nil)
 	client.On("DownloadPackage", ctx, "pv-1").Return(io.NopCloser(bytes.NewReader(pkg)), nil)
 
 	var captured []jobclient.RunPolicyOutcomeInput
@@ -501,6 +504,41 @@ func TestExtractPolicyBundle_ComputesShaSum(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, bundle.ShaSum)
 	assert.Contains(t, bundle.Modules, "policy.rego")
+}
+
+// TestExtractPolicyBundle_FromSlugPackage proves a tarball from pkg/slug.New -- the same packer the
+// CLI reuses for package uploads -- loads through extractPolicyBundle with a matching SHASum.
+// That agreement is what packageDigest pinning relies on: the CLI reports slug's digest at upload
+// time, for later comparison against what policyeval reads back.
+func TestExtractPolicyBundle_FromSlugPackage(t *testing.T) {
+	srcDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(srcDir, "policy.rego"), []byte(`package tharsis.test
+
+deny contains msg if {
+	false
+	msg := "unreachable"
+}
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(srcDir, "data.json"), []byte(`{"allowed_regions": ["us-east-1"]}`), 0o600))
+
+	s, err := slug.New(srcDir)
+	require.NoError(t, err)
+	defer os.Remove(s.SlugPath)
+
+	reader, err := s.Open()
+	require.NoError(t, err)
+
+	bundle, err := extractPolicyBundle(reader)
+	require.NoError(t, err)
+
+	// Flat naming: the module is keyed by the bare filename, with no directory prefix, matching what
+	// the package-registry UI's tarball (built by nanotar from a flat file list) already produces.
+	assert.Contains(t, bundle.Modules["policy.rego"], "package tharsis.test")
+	assert.Equal(t, []interface{}{"us-east-1"}, bundle.Data["allowed_regions"])
+
+	// The digest slug computed while packing must equal the digest extractPolicyBundle computed while
+	// unpacking: proof the two components agree on what "the package's content" means.
+	assert.Equal(t, hex.EncodeToString(s.SHASum), bundle.ShaSum)
 }
 
 // TestConstraintLabel verifies the empty constraint is named rather than shown as nothing, since it
@@ -605,7 +643,7 @@ deny contains msg if {
 	// The run carries a constraint, not a version: the API resolves it, and the resolved version is
 	// deliberately different from anything in the constraint so the handler cannot be reading it back.
 	client.On("GetPackageVersion", ctx, "security", ">= 1.0.0").Return(
-		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, Version: "1.2.0"}, nil)
+		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, SemanticVersion: "1.2.0"}, nil)
 	client.On("DownloadPackage", ctx, "pv-1").Return(makeBundle(t, map[string]string{"policy.rego": rego}), nil)
 
 	var captured []jobclient.RunPolicyOutcomeInput
@@ -696,7 +734,7 @@ deny contains msg if {
     msg := "pre-apply gate"
 }`
 	client.On("GetPackageVersion", ctx, "security", "").Return(
-		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, Version: "1.0.0"}, nil)
+		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, SemanticVersion: "1.0.0"}, nil)
 	client.On("DownloadPackage", ctx, "pv-1").Return(makeBundle(t, map[string]string{"policy.rego": rego}), nil)
 
 	var captured []jobclient.RunPolicyOutcomeInput
@@ -756,7 +794,7 @@ deny contains msg if {
     msg := "state was present"
 }`
 	client.On("GetPackageVersion", ctx, "security", "").Return(
-		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, Version: "1.0.0"}, nil)
+		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, SemanticVersion: "1.0.0"}, nil)
 	client.On("DownloadPackage", ctx, "pv-1").Return(makeBundle(t, map[string]string{"policy.rego": rego}), nil)
 
 	var captured []jobclient.RunPolicyOutcomeInput
@@ -982,7 +1020,7 @@ deny contains msg if {
     msg := "state was absent"
 }`
 	mockClient.On("GetPackageVersion", ctx, "security", "").Return(
-		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, Version: "1.0.0"}, nil)
+		&pb.PackageVersion{Metadata: &pb.ResourceMetadata{Id: "pv-1"}, SemanticVersion: "1.0.0"}, nil)
 	mockClient.On("DownloadPackage", ctx, "pv-1").Return(makeBundle(t, map[string]string{"policy.rego": rego}), nil)
 
 	captured := &[]jobclient.RunPolicyOutcomeInput{}
