@@ -86,7 +86,7 @@ interface Namespace {
   runnerTags: NamespaceRunnerTags!
   driftDetectionEnabled: NamespaceDriftDetectionEnabled!
   providerMirrorEnabled: NamespaceProviderMirrorEnabled!
-  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnored!
+  dependencyLockFilePrecedence: NamespaceDependencyLockFilePrecedence!
   outputVisibility: NamespaceOutputVisibility!
   effectiveCleanupPolicies: [CleanupPolicy!]!
 }
@@ -125,18 +125,27 @@ input NamespaceProviderMirrorEnabledInput {
 }
 
 """
-Whether plan runs ignore the workspace's dependency lock file and select the newest provider versions the
-configuration allows. The lock file the plan writes is still saved, and replaces the workspace's when applied.
+Which .terraform.lock.hcl a plan's init starts from: the one included with the configuration or module, or the
+workspace's. Whichever lock file the plan ends with is saved, and replaces the workspace's when the run is applied.
 """
-type NamespaceDependencyLockFileIgnored {
-  inherited: Boolean!
-  namespacePath: String!
-  value: Boolean!
+enum NamespaceDependencyLockFilePrecedenceLevel {
+  "The configuration's or module's lock file, else the workspace's"
+  configuration_first
+  "The workspace's lock file, else the configuration's or module's"
+  workspace_first
+  "Never the workspace's lock file; without the configuration's or module's, init selects the newest allowed providers"
+  configuration_only
 }
 
-input NamespaceDependencyLockFileIgnoredInput {
+type NamespaceDependencyLockFilePrecedence {
+  inherited: Boolean!
+  namespacePath: String!
+  value: NamespaceDependencyLockFilePrecedenceLevel!
+}
+
+input NamespaceDependencyLockFilePrecedenceInput {
   inherit: Boolean!
-  ignored: Boolean
+  precedence: NamespaceDependencyLockFilePrecedenceLevel
 }
 
 enum NamespaceOutputVisibilityLevel {

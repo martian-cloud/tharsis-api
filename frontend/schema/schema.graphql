@@ -997,7 +997,7 @@ type CreateGPGKeyPayload {
 
 input CreateGroupInput {
   clientMutationId: String
-  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
+  dependencyLockFilePrecedence: NamespaceDependencyLockFilePrecedenceInput
   description: String!
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   name: String!
@@ -1426,7 +1426,7 @@ type CreateVCSRunPayload {
 
 input CreateWorkspaceInput {
   clientMutationId: String
-  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
+  dependencyLockFilePrecedence: NamespaceDependencyLockFilePrecedenceInput
   description: String!
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   groupId: String
@@ -2046,7 +2046,7 @@ type Group implements Namespace & Node {
   auditEvents(after: String, filter: AuditEventFilter, first: Int): AuditEventConnection!
   createdBy: String! @deprecated(reason: "Use createdByActor instead.")
   createdByActor: Actor
-  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnored!
+  dependencyLockFilePrecedence: NamespaceDependencyLockFilePrecedence!
   descendentGroups(after: String, before: String, first: Int, last: Int, sort: GroupSort): GroupConnection!
   description: String!
   driftDetectionEnabled: NamespaceDriftDetectionEnabled!
@@ -2659,7 +2659,7 @@ type Mutation {
 interface Namespace {
   activityEvents(actions: [ActivityEventAction!], after: String, before: String, first: Int, includeNested: Boolean, last: Int, serviceAccountId: String, serviceAccountPath: String, sort: ActivityEventSort, targetTypes: [ActivityEventTargetType!], timeRangeEnd: Time, timeRangeStart: Time, userId: String, username: String): ActivityEventConnection!
   auditEvents(after: String, filter: AuditEventFilter, first: Int): AuditEventConnection!
-  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnored!
+  dependencyLockFilePrecedence: NamespaceDependencyLockFilePrecedence!
   description: String!
   driftDetectionEnabled: NamespaceDriftDetectionEnabled!
   effectiveCleanupPolicies: [CleanupPolicy!]!
@@ -2683,15 +2683,21 @@ type NamespaceConnection {
   totalCount: Int!
 }
 
-type NamespaceDependencyLockFileIgnored {
+type NamespaceDependencyLockFilePrecedence {
   inherited: Boolean!
   namespacePath: String!
-  value: Boolean!
+  value: NamespaceDependencyLockFilePrecedenceLevel!
 }
 
-input NamespaceDependencyLockFileIgnoredInput {
-  ignored: Boolean
+input NamespaceDependencyLockFilePrecedenceInput {
   inherit: Boolean!
+  precedence: NamespaceDependencyLockFilePrecedenceLevel
+}
+
+enum NamespaceDependencyLockFilePrecedenceLevel {
+  configuration_first
+  configuration_only
+  workspace_first
 }
 
 type NamespaceDriftDetectionEnabled {
@@ -4585,7 +4591,7 @@ input UpdateFederatedRegistryInput {
 
 input UpdateGroupInput {
   clientMutationId: String
-  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
+  dependencyLockFilePrecedence: NamespaceDependencyLockFilePrecedenceInput
   description: String
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   groupPath: String
@@ -4824,7 +4830,7 @@ type UpdateVCSProviderPayload {
 
 input UpdateWorkspaceInput {
   clientMutationId: String
-  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
+  dependencyLockFilePrecedence: NamespaceDependencyLockFilePrecedenceInput
   description: String
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   id: String
@@ -5098,7 +5104,7 @@ type Workspace implements Namespace & Node {
   currentJob: Job @deprecated(reason: "The workspace no longer tracks a current job after the run refactor; this is always null. Use currentApplyRun instead.")
   currentStateVersion: StateVersion
   dependencyLockFile: String
-  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnored!
+  dependencyLockFilePrecedence: NamespaceDependencyLockFilePrecedence!
   description: String!
   destroyed: Boolean!
   dirtyState: Boolean!

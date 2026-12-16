@@ -1095,7 +1095,7 @@ func TestUpdateGroup(t *testing.T) {
 			event := recorder.Event(audit.ActionGroupUpdate)
 			require.NotNil(t, event)
 			assert.JSONEq(t, `{"changed_fields":["description","runner_tags"],"runner_tags":["tag2","tag3"],`+
-				`"drift_detection_enabled":null,"provider_mirror_enabled":null,"output_visibility":null,"dependency_lock_file_ignored":null}`, string(event.Details))
+				`"drift_detection_enabled":null,"provider_mirror_enabled":null,"output_visibility":null,"dependency_lock_file_precedence":null}`, string(event.Details))
 		})
 	}
 }

@@ -58,7 +58,7 @@ message CreateGroupRequest {
   repeated string                                        runner_tags             = 4;
   optional namespace.NamespaceDriftDetectionEnabledInput drift_detection_enabled = 5;
   optional namespace.NamespaceProviderMirrorEnabledInput provider_mirror_enabled = 6;
-  optional namespace.NamespaceDependencyLockFileIgnoredInput dependency_lock_file_ignored = 7;
+  optional namespace.NamespaceDependencyLockFilePrecedenceInput dependency_lock_file_precedence = 7;
 }
 
 // UpdateGroupRequest is the input for updating a Group.
@@ -69,7 +69,7 @@ message UpdateGroupRequest {
   repeated string                                        runner_tags             = 4;
   optional namespace.NamespaceDriftDetectionEnabledInput drift_detection_enabled = 5;
   optional namespace.NamespaceProviderMirrorEnabledInput provider_mirror_enabled = 6;
-  optional namespace.NamespaceDependencyLockFileIgnoredInput dependency_lock_file_ignored = 7;
+  optional namespace.NamespaceDependencyLockFilePrecedenceInput dependency_lock_file_precedence = 7;
 }
 
 // DeleteGroupRequest is the input for deleting a Group.

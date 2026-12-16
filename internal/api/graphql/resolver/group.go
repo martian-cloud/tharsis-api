@@ -509,9 +509,9 @@ func (r *GroupResolver) ProviderMirrorEnabled(ctx context.Context) (*namespace.P
 	return getServiceCatalog(ctx).GroupService.GetProviderMirrorEnabledSetting(ctx, r.group)
 }
 
-// DependencyLockFileIgnored resolver
-func (r *GroupResolver) DependencyLockFileIgnored(ctx context.Context) (*namespace.DependencyLockFileIgnoredSetting, error) {
-	return getServiceCatalog(ctx).GroupService.GetDependencyLockFileIgnoredSetting(ctx, r.group)
+// DependencyLockFilePrecedence resolver
+func (r *GroupResolver) DependencyLockFilePrecedence(ctx context.Context) (*namespace.DependencyLockFilePrecedenceSetting, error) {
+	return getServiceCatalog(ctx).GroupService.GetDependencyLockFilePrecedenceSetting(ctx, r.group)
 }
 
 // OutputVisibility resolver
@@ -713,9 +713,9 @@ type CreateGroupInput struct {
 	DriftDetectionEnabled *NamespaceDriftDetectionEnabledInput
 	ProviderMirrorEnabled *NamespaceProviderMirrorEnabledInput
 	OutputVisibility      *NamespaceOutputVisibilityInput
-	// DependencyLockFileIgnored stops plan runs from restoring workspaces' lock files.
-	DependencyLockFileIgnored *NamespaceDependencyLockFileIgnoredInput
-	Description               string
+	// DependencyLockFilePrecedence decides which lock file a plan's init starts from.
+	DependencyLockFilePrecedence *NamespaceDependencyLockFilePrecedenceInput
+	Description                  string
 }
 
 // UpdateGroupInput contains the input for updating a group
@@ -729,8 +729,8 @@ type UpdateGroupInput struct {
 	DriftDetectionEnabled *NamespaceDriftDetectionEnabledInput
 	ProviderMirrorEnabled *NamespaceProviderMirrorEnabledInput
 	OutputVisibility      *NamespaceOutputVisibilityInput
-	// DependencyLockFileIgnored stops plan runs from restoring workspaces' lock files.
-	DependencyLockFileIgnored *NamespaceDependencyLockFileIgnoredInput
+	// DependencyLockFilePrecedence decides which lock file a plan's init starts from.
+	DependencyLockFilePrecedence *NamespaceDependencyLockFilePrecedenceInput
 }
 
 // DeleteGroupInput contains the input for deleting a group
@@ -796,7 +796,7 @@ func createGroupMutation(ctx context.Context, input *CreateGroupInput) (*GroupMu
 		}
 	}
 
-	if err := input.DependencyLockFileIgnored.apply(&groupCreateOptions.IgnoreDependencyLockFile); err != nil {
+	if err := input.DependencyLockFilePrecedence.apply(&groupCreateOptions.DependencyLockFilePrecedence); err != nil {
 		return nil, err
 	}
 
@@ -910,7 +910,7 @@ func updateGroupMutation(ctx context.Context, input *UpdateGroupInput) (*GroupMu
 		}
 	}
 
-	if err = input.DependencyLockFileIgnored.apply(&group.IgnoreDependencyLockFile); err != nil {
+	if err = input.DependencyLockFilePrecedence.apply(&group.DependencyLockFilePrecedence); err != nil {
 		return nil, err
 	}
 

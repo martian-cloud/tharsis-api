@@ -228,7 +228,7 @@ var lineagePattern = regexp.MustCompile(`^[0-9A-Za-z-]+$`)
 func workspaceSettings(workspace *models.Workspace) WorkspaceSettings {
 	return WorkspaceSettings{
 		NamespaceSettings: namespaceSettings(workspace.RunnerTags, workspace.EnableDriftDetection,
-			workspace.EnableProviderMirror, workspace.IgnoreDependencyLockFile, workspace.OutputVisibility),
+			workspace.EnableProviderMirror, workspace.DependencyLockFilePrecedence, workspace.OutputVisibility),
 		TerraformVersion:      workspace.TerraformVersion,
 		MaxJobDurationMinutes: workspace.MaxJobDuration,
 		PreventDestroyPlan:    workspace.PreventDestroyPlan,
@@ -238,16 +238,19 @@ func workspaceSettings(workspace *models.Workspace) WorkspaceSettings {
 // namespaceSettings returns a group's or workspace's settings, nil meaning inherited.
 func namespaceSettings(
 	runnerTags []string,
-	driftDetection, providerMirror, ignoreLockFile *bool,
+	driftDetection, providerMirror *bool,
+	lockFilePrecedence *models.DependencyLockFilePrecedence,
 	outputVisibility *models.NamespaceOutputVisibilityLevel,
 ) NamespaceSettings {
 	settings := NamespaceSettings{
-		DriftDetectionEnabled:     driftDetection,
-		ProviderMirrorEnabled:     providerMirror,
-		DependencyLockFileIgnored: ignoreLockFile,
+		DriftDetectionEnabled: driftDetection,
+		ProviderMirrorEnabled: providerMirror,
 	}
 	if runnerTags != nil {
 		settings.RunnerTags = &runnerTags
+	}
+	if lockFilePrecedence != nil {
+		settings.DependencyLockFilePrecedence = new(string(*lockFilePrecedence))
 	}
 	if outputVisibility != nil {
 		settings.OutputVisibility = new(string(*outputVisibility))
@@ -334,8 +337,8 @@ func workspaceChangedFields(previous, updated *models.Workspace) []string {
 	if !namespaceSettingEqual(previous.OutputVisibility, updated.OutputVisibility) {
 		fields = append(fields, "output_visibility")
 	}
-	if !namespaceSettingEqual(previous.IgnoreDependencyLockFile, updated.IgnoreDependencyLockFile) {
-		fields = append(fields, "dependency_lock_file_ignored")
+	if !namespaceSettingEqual(previous.DependencyLockFilePrecedence, updated.DependencyLockFilePrecedence) {
+		fields = append(fields, "dependency_lock_file_precedence")
 	}
 	if !maps.Equal(previous.Labels, updated.Labels) {
 		fields = append(fields, "labels")

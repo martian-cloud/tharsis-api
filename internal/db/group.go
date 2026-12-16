@@ -123,7 +123,7 @@ type GroupsResult struct {
 	Groups   []models.Group
 }
 
-var groupFieldList = append(metadataAndCreatedByFieldList, "name", "description", "parent_id", "runner_tags", "drift_detection_enabled", "provider_mirror_enabled", "output_visibility", "ignore_dependency_lock_file")
+var groupFieldList = append(metadataAndCreatedByFieldList, "name", "description", "parent_id", "runner_tags", "drift_detection_enabled", "provider_mirror_enabled", "output_visibility", "dependency_lock_file_precedence")
 
 type groups struct {
 	dbClient *Client
@@ -332,22 +332,22 @@ func (g *groups) CreateGroup(ctx context.Context, group *models.Group) (*models.
 	// Creates the group and its namespace in one statement
 	sql, args, err := toSQLWithTag("group.CreateGroup", insertWithNamespace("groups", "group_id", fullPath,
 		dialect.Insert("groups").Rows(goqu.Record{
-			"id":                          newResourceID(),
-			"version":                     initialResourceVersion,
-			"created_at":                  timestamp,
-			"updated_at":                  timestamp,
-			"name":                        group.Name,
-			"description":                 nullableString(group.Description),
-			"parent_id":                   nullableString(group.ParentID),
-			"created_by":                  group.CreatedBy.Subject,
-			"created_by_actor_type":       createdByActorType,
-			"created_by_actor_id":         createdByActorID,
-			"created_by_actor_trn":        createdByActorTRN,
-			"runner_tags":                 runnerTags,
-			"drift_detection_enabled":     group.EnableDriftDetection,
-			"provider_mirror_enabled":     group.EnableProviderMirror,
-			"output_visibility":           group.OutputVisibility,
-			"ignore_dependency_lock_file": group.IgnoreDependencyLockFile,
+			"id":                              newResourceID(),
+			"version":                         initialResourceVersion,
+			"created_at":                      timestamp,
+			"updated_at":                      timestamp,
+			"name":                            group.Name,
+			"description":                     nullableString(group.Description),
+			"parent_id":                       nullableString(group.ParentID),
+			"created_by":                      group.CreatedBy.Subject,
+			"created_by_actor_type":           createdByActorType,
+			"created_by_actor_id":             createdByActorID,
+			"created_by_actor_trn":            createdByActorTRN,
+			"runner_tags":                     runnerTags,
+			"drift_detection_enabled":         group.EnableDriftDetection,
+			"provider_mirror_enabled":         group.EnableProviderMirror,
+			"output_visibility":               group.OutputVisibility,
+			"dependency_lock_file_precedence": group.DependencyLockFilePrecedence,
 		}),
 		g.getSelectFields(),
 	))
@@ -399,14 +399,14 @@ func (g *groups) UpdateGroup(ctx context.Context, group *models.Group) (*models.
 			dialect.Update("groups").
 				Set(
 					goqu.Record{
-						"version":                     goqu.L("? + ?", goqu.C("version"), 1),
-						"updated_at":                  timestamp,
-						"description":                 nullableString(group.Description),
-						"runner_tags":                 runnerTags,
-						"drift_detection_enabled":     group.EnableDriftDetection,
-						"provider_mirror_enabled":     group.EnableProviderMirror,
-						"output_visibility":           group.OutputVisibility,
-						"ignore_dependency_lock_file": group.IgnoreDependencyLockFile,
+						"version":                         goqu.L("? + ?", goqu.C("version"), 1),
+						"updated_at":                      timestamp,
+						"description":                     nullableString(group.Description),
+						"runner_tags":                     runnerTags,
+						"drift_detection_enabled":         group.EnableDriftDetection,
+						"provider_mirror_enabled":         group.EnableProviderMirror,
+						"output_visibility":               group.OutputVisibility,
+						"dependency_lock_file_precedence": group.DependencyLockFilePrecedence,
 					},
 				).Where(goqu.Ex{"id": group.Metadata.ID, "version": group.Metadata.Version}).
 				Returning("*"),
@@ -1011,7 +1011,7 @@ type groupRow struct {
 	driftDetection       *bool
 	providerMirror       *bool
 	outputVisibility     *models.NamespaceOutputVisibilityLevel
-	ignoreLockFile       *bool
+	lockFilePrecedence   *models.DependencyLockFilePrecedence
 }
 
 // targets returns the scan destinations in groupFieldList order.
@@ -1032,7 +1032,7 @@ func (r *groupRow) targets() []interface{} {
 		&r.driftDetection,
 		&r.providerMirror,
 		&r.outputVisibility,
-		&r.ignoreLockFile,
+		&r.lockFilePrecedence,
 	}
 }
 
@@ -1052,16 +1052,16 @@ func (r *groupRow) toModel(fullPath string) *models.Group {
 			Version:              int(r.version.Int64),
 			TRN:                  trn.TypeGroup.Build(fullPath),
 		},
-		Name:                     r.name.String,
-		Description:              r.description.String,
-		ParentID:                 r.parentID.String,
-		FullPath:                 fullPath,
-		CreatedBy:                createdByActor,
-		RunnerTags:               r.runnerTags,
-		EnableDriftDetection:     r.driftDetection,
-		EnableProviderMirror:     r.providerMirror,
-		OutputVisibility:         r.outputVisibility,
-		IgnoreDependencyLockFile: r.ignoreLockFile,
+		Name:                         r.name.String,
+		Description:                  r.description.String,
+		ParentID:                     r.parentID.String,
+		FullPath:                     fullPath,
+		CreatedBy:                    createdByActor,
+		RunnerTags:                   r.runnerTags,
+		EnableDriftDetection:         r.driftDetection,
+		EnableProviderMirror:         r.providerMirror,
+		OutputVisibility:             r.outputVisibility,
+		DependencyLockFilePrecedence: r.lockFilePrecedence,
 	}
 }
 

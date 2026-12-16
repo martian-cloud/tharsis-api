@@ -166,7 +166,7 @@ func (s *WorkspaceServer) CreateWorkspace(ctx context.Context, req *pb.CreateWor
 		}
 	}
 
-	applyDependencyLockFileIgnored(req.DependencyLockFileIgnored, &toCreate.IgnoreDependencyLockFile)
+	applyDependencyLockFilePrecedence(req.DependencyLockFilePrecedence, &toCreate.DependencyLockFilePrecedence)
 
 	createdWorkspace, err := s.serviceCatalog.WorkspaceService.CreateWorkspace(ctx, toCreate)
 	if err != nil {
@@ -232,7 +232,7 @@ func (s *WorkspaceServer) UpdateWorkspace(ctx context.Context, req *pb.UpdateWor
 		}
 	}
 
-	applyDependencyLockFileIgnored(req.DependencyLockFileIgnored, &gotWorkspace.IgnoreDependencyLockFile)
+	applyDependencyLockFilePrecedence(req.DependencyLockFilePrecedence, &gotWorkspace.DependencyLockFilePrecedence)
 
 	if len(req.Labels) > 0 {
 		gotWorkspace.Labels = req.Labels

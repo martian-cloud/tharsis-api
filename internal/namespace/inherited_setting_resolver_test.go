@@ -154,34 +154,46 @@ func TestGetProviderMirrorEnabled(t *testing.T) {
 	})
 }
 
-func TestGetDependencyLockFileIgnored(t *testing.T) {
+func TestGetDependencyLockFilePrecedence(t *testing.T) {
 	childWorkspace := &models.Workspace{FullPath: "root/child/ws", GroupID: "child-id", Metadata: models.ResourceMetadata{ID: "ws-id"}}
 
 	t.Run("returns value from namespace when set", func(t *testing.T) {
 		ws := *childWorkspace
-		ws.IgnoreDependencyLockFile = ptr.Bool(false)
+		ws.DependencyLockFilePrecedence = new(models.DependencyLockFilePrecedenceWorkspaceFirst)
 
-		result, err := NewInheritedSettingResolver(&db.Client{}).GetDependencyLockFileIgnored(t.Context(), &ws)
+		result, err := NewInheritedSettingResolver(&db.Client{}).GetDependencyLockFilePrecedence(t.Context(), &ws)
 
 		require.NoError(t, err)
 		assert.False(t, result.Inherited)
 		assert.Equal(t, "root/child/ws", result.NamespacePath)
-		assert.False(t, result.Value)
+		assert.Equal(t, models.DependencyLockFilePrecedenceWorkspaceFirst, result.Value)
 	})
 
 	t.Run("inherits the lowest group's value", func(t *testing.T) {
 		mockGroups := db.NewMockGroups(t)
 		mockGroups.On("GetGroups", t.Context(), mock.Anything).Return(&db.GroupsResult{
 			// Lowest first: the child sets nothing, so the root's value applies.
-			Groups: []models.Group{{FullPath: "root/child"}, {FullPath: "root", IgnoreDependencyLockFile: ptr.Bool(true)}},
+			Groups: []models.Group{{FullPath: "root/child"}, {FullPath: "root", DependencyLockFilePrecedence: new(models.DependencyLockFilePrecedenceConfigurationOnly)}},
 		}, nil)
 
-		result, err := NewInheritedSettingResolver(&db.Client{Groups: mockGroups}).GetDependencyLockFileIgnored(t.Context(), childWorkspace)
+		result, err := NewInheritedSettingResolver(&db.Client{Groups: mockGroups}).GetDependencyLockFilePrecedence(t.Context(), childWorkspace)
 
 		require.NoError(t, err)
 		assert.True(t, result.Inherited)
 		assert.Equal(t, "root", result.NamespacePath)
-		assert.True(t, result.Value)
+		assert.Equal(t, models.DependencyLockFilePrecedenceConfigurationOnly, result.Value)
+	})
+
+	t.Run("defaults to configuration first when no namespace sets it", func(t *testing.T) {
+		mockGroups := db.NewMockGroups(t)
+		mockGroups.On("GetGroups", t.Context(), mock.Anything).Return(&db.GroupsResult{
+			Groups: []models.Group{{FullPath: "root/child"}, {FullPath: "root"}},
+		}, nil)
+
+		result, err := NewInheritedSettingResolver(&db.Client{Groups: mockGroups}).GetDependencyLockFilePrecedence(t.Context(), childWorkspace)
+
+		require.NoError(t, err)
+		assert.Equal(t, models.DependencyLockFilePrecedenceConfigurationFirst, result.Value)
 	})
 }
 

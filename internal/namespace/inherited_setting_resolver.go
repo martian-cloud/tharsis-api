@@ -36,11 +36,11 @@ type ProviderMirrorEnabledSetting struct {
 	Value         bool
 }
 
-// DependencyLockFileIgnoredSetting contains the inherited setting for ignoring the workspace's dependency lock file
-type DependencyLockFileIgnoredSetting struct {
+// DependencyLockFilePrecedenceSetting contains the inherited setting for which lock file a plan's init starts from
+type DependencyLockFilePrecedenceSetting struct {
 	Inherited     bool
 	NamespacePath string
-	Value         bool
+	Value         models.DependencyLockFilePrecedence
 }
 
 // NotificationPreferenceSetting contains the inherited setting for user notification preferences
@@ -63,7 +63,7 @@ type InheritedSettingResolver interface {
 	GetRunnerTags(ctx context.Context, namespace Namespace) (*RunnerTagsSetting, error)
 	GetDriftDetectionEnabled(ctx context.Context, namespace Namespace) (*DriftDetectionEnabledSetting, error)
 	GetProviderMirrorEnabled(ctx context.Context, namespace Namespace) (*ProviderMirrorEnabledSetting, error)
-	GetDependencyLockFileIgnored(ctx context.Context, namespace Namespace) (*DependencyLockFileIgnoredSetting, error)
+	GetDependencyLockFilePrecedence(ctx context.Context, namespace Namespace) (*DependencyLockFilePrecedenceSetting, error)
 	GetOutputVisibility(ctx context.Context, namespace Namespace) (*OutputVisibilitySetting, error)
 	GetNotificationPreference(ctx context.Context, userID string, namespacePath *string) (*NotificationPreferenceSetting, error)
 	GetNotificationPreferences(ctx context.Context, userIDs []string, namespacePath *string) (map[string]*NotificationPreferenceSetting, error)
@@ -251,24 +251,25 @@ func (r *inheritedSettingsResolver) GetProviderMirrorEnabled(ctx context.Context
 	}, nil
 }
 
-func (r *inheritedSettingsResolver) GetDependencyLockFileIgnored(ctx context.Context, namespace Namespace) (*DependencyLockFileIgnoredSetting, error) {
+func (r *inheritedSettingsResolver) GetDependencyLockFilePrecedence(ctx context.Context, namespace Namespace) (*DependencyLockFilePrecedenceSetting, error) {
 	response, err := r.getInheritedSetting(ctx, namespace, func(namespace Namespace) (any, bool) {
-		ignored := namespace.DependencyLockFileIgnored()
-		if ignored == nil {
-			return false, false
+		p := namespace.GetDependencyLockFilePrecedence()
+		if p == nil {
+			return nil, false
 		}
-		return *ignored, true
+		return *p, true
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	value := false
+	// Root groups are left unset, so an unset hierarchy gets the default.
+	value := models.DefaultDependencyLockFilePrecedence
 	if response.value != nil {
-		value = response.value.(bool)
+		value = response.value.(models.DependencyLockFilePrecedence)
 	}
 
-	return &DependencyLockFileIgnoredSetting{
+	return &DependencyLockFilePrecedenceSetting{
 		Inherited:     response.inherited,
 		NamespacePath: response.namespacePath,
 		Value:         value,

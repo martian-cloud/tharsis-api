@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<611462a9311e944a9bef3a5ae55a8217>>
+ * @generated SignedSource<<72ae3cc0457717bbe8cfe30954cfe90e>>
  * @lightSyntaxTransform
  */
 
@@ -8,11 +8,12 @@
 // @ts-nocheck
 
 import { ConcreteRequest } from 'relay-runtime';
+export type NamespaceDependencyLockFilePrecedenceLevel = "configuration_first" | "configuration_only" | "workspace_first" | "%future added value";
 export type NamespaceOutputVisibilityLevel = "direct_group_and_subgroups" | "direct_group_only" | "global" | "root_group" | "%future added value";
 export type ProblemType = "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN" | "NOT_FOUND" | "SERVICE_UNAVAILABLE" | "%future added value";
 export type CreateGroupInput = {
   clientMutationId?: string | null | undefined;
-  dependencyLockFileIgnored?: NamespaceDependencyLockFileIgnoredInput | null | undefined;
+  dependencyLockFilePrecedence?: NamespaceDependencyLockFilePrecedenceInput | null | undefined;
   description: string;
   driftDetectionEnabled?: NamespaceDriftDetectionEnabledInput | null | undefined;
   name: string;
@@ -22,9 +23,9 @@ export type CreateGroupInput = {
   providerMirrorEnabled?: NamespaceProviderMirrorEnabledInput | null | undefined;
   runnerTags?: NamespaceRunnerTagsInput | null | undefined;
 };
-export type NamespaceDependencyLockFileIgnoredInput = {
-  ignored?: boolean | null | undefined;
+export type NamespaceDependencyLockFilePrecedenceInput = {
   inherit: boolean;
+  precedence?: NamespaceDependencyLockFilePrecedenceLevel | null | undefined;
 };
 export type NamespaceDriftDetectionEnabledInput = {
   enabled?: boolean | null | undefined;

@@ -18,12 +18,22 @@ message NamespaceDriftDetectionEnabledInput {
   }
 }
 
-// NamespaceDependencyLockFileIgnoredInput is the input for setting whether plan runs ignore the workspace's
-// dependency lock file.
-message NamespaceDependencyLockFileIgnoredInput {
+// DependencyLockFilePrecedence decides which .terraform.lock.hcl a plan's init starts from.
+enum DependencyLockFilePrecedence {
+  DEPENDENCY_LOCK_FILE_PRECEDENCE_UNSPECIFIED         = 0;
+  // The configuration's or module's lock file, else the workspace's.
+  DEPENDENCY_LOCK_FILE_PRECEDENCE_CONFIGURATION_FIRST = 1;
+  // The workspace's lock file, else the configuration's or module's.
+  DEPENDENCY_LOCK_FILE_PRECEDENCE_WORKSPACE_FIRST     = 2;
+  // Never the workspace's lock file.
+  DEPENDENCY_LOCK_FILE_PRECEDENCE_CONFIGURATION_ONLY  = 3;
+}
+
+// NamespaceDependencyLockFilePrecedenceInput is the input for setting a namespace's dependency lock file precedence.
+message NamespaceDependencyLockFilePrecedenceInput {
   oneof value {
-    bool inherit = 1;
-    bool ignored = 2;
+    bool                         inherit    = 1;
+    DependencyLockFilePrecedence precedence = 2;
   }
 }
 

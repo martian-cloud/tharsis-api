@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<ee6abc15440b60002ead6793ed89838c>>
+ * @generated SignedSource<<207e0d8d28e7a3a56b2bfdb3117cd829>>
  * @lightSyntaxTransform
  */
 
@@ -9,11 +9,12 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
+export type NamespaceDependencyLockFilePrecedenceLevel = "configuration_first" | "configuration_only" | "workspace_first" | "%future added value";
 export type NamespaceOutputVisibilityLevel = "direct_group_and_subgroups" | "direct_group_only" | "global" | "root_group" | "%future added value";
 export type ProblemType = "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN" | "NOT_FOUND" | "SERVICE_UNAVAILABLE" | "%future added value";
 export type UpdateGroupInput = {
   clientMutationId?: string | null | undefined;
-  dependencyLockFileIgnored?: NamespaceDependencyLockFileIgnoredInput | null | undefined;
+  dependencyLockFilePrecedence?: NamespaceDependencyLockFilePrecedenceInput | null | undefined;
   description?: string | null | undefined;
   driftDetectionEnabled?: NamespaceDriftDetectionEnabledInput | null | undefined;
   groupPath?: string | null | undefined;
@@ -23,9 +24,9 @@ export type UpdateGroupInput = {
   providerMirrorEnabled?: NamespaceProviderMirrorEnabledInput | null | undefined;
   runnerTags?: NamespaceRunnerTagsInput | null | undefined;
 };
-export type NamespaceDependencyLockFileIgnoredInput = {
-  ignored?: boolean | null | undefined;
+export type NamespaceDependencyLockFilePrecedenceInput = {
   inherit: boolean;
+  precedence?: NamespaceDependencyLockFilePrecedenceLevel | null | undefined;
 };
 export type NamespaceDriftDetectionEnabledInput = {
   enabled?: boolean | null | undefined;
@@ -184,9 +185,9 @@ return {
               {
                 "alias": null,
                 "args": null,
-                "concreteType": "NamespaceDependencyLockFileIgnored",
+                "concreteType": "NamespaceDependencyLockFilePrecedence",
                 "kind": "LinkedField",
-                "name": "dependencyLockFileIgnored",
+                "name": "dependencyLockFilePrecedence",
                 "plural": false,
                 "selections": [
                   {
@@ -230,12 +231,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "730194c3e8b9c7b72c0f5b32669c133e",
+    "cacheID": "408b2711343e09b4f76a4bd9c5522721",
     "id": null,
     "metadata": {},
     "name": "GroupRunSettingsUpdateMutation",
     "operationKind": "mutation",
-    "text": "mutation GroupRunSettingsUpdateMutation(\n  $input: UpdateGroupInput!\n) {\n  updateGroup(input: $input) {\n    group {\n      ...GroupRunSettingsFragment_group\n      id\n    }\n    problems {\n      message\n      field\n      type\n    }\n  }\n}\n\nfragment GroupRunSettingsFragment_group on Group {\n  fullPath\n  dependencyLockFileIgnored {\n    inherited\n    namespacePath\n    value\n  }\n}\n"
+    "text": "mutation GroupRunSettingsUpdateMutation(\n  $input: UpdateGroupInput!\n) {\n  updateGroup(input: $input) {\n    group {\n      ...GroupRunSettingsFragment_group\n      id\n    }\n    problems {\n      message\n      field\n      type\n    }\n  }\n}\n\nfragment GroupRunSettingsFragment_group on Group {\n  fullPath\n  dependencyLockFilePrecedence {\n    inherited\n    namespacePath\n    value\n  }\n}\n"
   }
 };
 })();

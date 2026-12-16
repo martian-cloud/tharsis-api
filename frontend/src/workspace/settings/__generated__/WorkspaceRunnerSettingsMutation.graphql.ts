@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<aaaf4427157e0b7bdffc15ee83bf8b4e>>
+ * @generated SignedSource<<7e54545daa5e1ae04ca1007c43f3a7b2>>
  * @lightSyntaxTransform
  */
 
@@ -9,11 +9,12 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
+export type NamespaceDependencyLockFilePrecedenceLevel = "configuration_first" | "configuration_only" | "workspace_first" | "%future added value";
 export type NamespaceOutputVisibilityLevel = "direct_group_and_subgroups" | "direct_group_only" | "global" | "root_group" | "%future added value";
 export type ProblemType = "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN" | "NOT_FOUND" | "SERVICE_UNAVAILABLE" | "%future added value";
 export type UpdateWorkspaceInput = {
   clientMutationId?: string | null | undefined;
-  dependencyLockFileIgnored?: NamespaceDependencyLockFileIgnoredInput | null | undefined;
+  dependencyLockFilePrecedence?: NamespaceDependencyLockFilePrecedenceInput | null | undefined;
   description?: string | null | undefined;
   driftDetectionEnabled?: NamespaceDriftDetectionEnabledInput | null | undefined;
   id?: string | null | undefined;
@@ -27,9 +28,9 @@ export type UpdateWorkspaceInput = {
   terraformVersion?: string | null | undefined;
   workspacePath?: string | null | undefined;
 };
-export type NamespaceDependencyLockFileIgnoredInput = {
-  ignored?: boolean | null | undefined;
+export type NamespaceDependencyLockFilePrecedenceInput = {
   inherit: boolean;
+  precedence?: NamespaceDependencyLockFilePrecedenceLevel | null | undefined;
 };
 export type NamespaceDriftDetectionEnabledInput = {
   enabled?: boolean | null | undefined;

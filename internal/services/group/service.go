@@ -69,8 +69,8 @@ type Service interface {
 	GetDriftDetectionEnabledSetting(ctx context.Context, group *models.Group) (*namespace.DriftDetectionEnabledSetting, error)
 	// GetProviderMirrorEnabledSetting returns the (inherited or direct) provider mirror enabled setting for a group.
 	GetProviderMirrorEnabledSetting(ctx context.Context, group *models.Group) (*namespace.ProviderMirrorEnabledSetting, error)
-	// GetDependencyLockFileIgnoredSetting returns the (inherited or direct) ignore dependency lock file setting for a group.
-	GetDependencyLockFileIgnoredSetting(ctx context.Context, group *models.Group) (*namespace.DependencyLockFileIgnoredSetting, error)
+	// GetDependencyLockFilePrecedenceSetting returns the (inherited or direct) dependency lock file precedence setting for a group.
+	GetDependencyLockFilePrecedenceSetting(ctx context.Context, group *models.Group) (*namespace.DependencyLockFilePrecedenceSetting, error)
 	// GetOutputVisibilitySetting returns the (inherited or direct) output visibility setting for a group.
 	GetOutputVisibilitySetting(ctx context.Context, group *models.Group) (*namespace.OutputVisibilitySetting, error)
 }
@@ -753,9 +753,9 @@ func (s *service) GetProviderMirrorEnabledSetting(ctx context.Context, group *mo
 	return s.inheritedSettingsResolver.GetProviderMirrorEnabled(ctx, group)
 }
 
-// GetDependencyLockFileIgnoredSetting returns the (inherited or direct) ignore dependency lock file setting for a group.
-func (s *service) GetDependencyLockFileIgnoredSetting(ctx context.Context, group *models.Group) (*namespace.DependencyLockFileIgnoredSetting, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetDependencyLockFileIgnoredSetting")
+// GetDependencyLockFilePrecedenceSetting returns the (inherited or direct) dependency lock file precedence setting for a group.
+func (s *service) GetDependencyLockFilePrecedenceSetting(ctx context.Context, group *models.Group) (*namespace.DependencyLockFilePrecedenceSetting, error) {
+	ctx, span := tracer.Start(ctx, "svc.GetDependencyLockFilePrecedenceSetting")
 	defer span.End()
 
 	caller, err := auth.AuthorizeCaller(ctx)
@@ -768,7 +768,7 @@ func (s *service) GetDependencyLockFileIgnoredSetting(ctx context.Context, group
 		return nil, err
 	}
 
-	return s.inheritedSettingsResolver.GetDependencyLockFileIgnored(ctx, group)
+	return s.inheritedSettingsResolver.GetDependencyLockFilePrecedence(ctx, group)
 }
 
 // GetOutputVisibilitySetting returns the (inherited or direct) output visibility setting for a group.

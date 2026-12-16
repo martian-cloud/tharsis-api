@@ -22,8 +22,8 @@ type Group struct {
 	EnableDriftDetection *bool
 	EnableProviderMirror *bool
 	OutputVisibility     *NamespaceOutputVisibilityLevel
-	// IgnoreDependencyLockFile stops plan runs from restoring the workspace's lock file.
-	IgnoreDependencyLockFile *bool
+	// DependencyLockFilePrecedence decides which lock file a plan's init starts from.
+	DependencyLockFilePrecedence *DependencyLockFilePrecedence
 }
 
 // GetID returns the Metadata ID.
@@ -74,7 +74,11 @@ func (g *Group) Validate() error {
 	}
 
 	// Validate output visibility if set
-	return validateOutputVisibility(g.OutputVisibility)
+	if err := validateOutputVisibility(g.OutputVisibility); err != nil {
+		return err
+	}
+
+	return validateDependencyLockFilePrecedence(g.DependencyLockFilePrecedence)
 }
 
 // GetRootGroupPath returns the root path for the group
@@ -110,9 +114,9 @@ func (g *Group) ProviderMirrorEnabled() *bool {
 	return g.EnableProviderMirror
 }
 
-// DependencyLockFileIgnored returns the ignore dependency lock file setting
-func (g *Group) DependencyLockFileIgnored() *bool {
-	return g.IgnoreDependencyLockFile
+// GetDependencyLockFilePrecedence returns the dependency lock file precedence setting
+func (g *Group) GetDependencyLockFilePrecedence() *DependencyLockFilePrecedence {
+	return g.DependencyLockFilePrecedence
 }
 
 // GetOutputVisibility returns the output visibility setting

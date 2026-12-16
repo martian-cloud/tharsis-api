@@ -21,6 +21,62 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// DependencyLockFilePrecedence decides which .terraform.lock.hcl a plan's init starts from.
+type DependencyLockFilePrecedence int32
+
+const (
+	DependencyLockFilePrecedence_DEPENDENCY_LOCK_FILE_PRECEDENCE_UNSPECIFIED DependencyLockFilePrecedence = 0
+	// The configuration's or module's lock file, else the workspace's.
+	DependencyLockFilePrecedence_DEPENDENCY_LOCK_FILE_PRECEDENCE_CONFIGURATION_FIRST DependencyLockFilePrecedence = 1
+	// The workspace's lock file, else the configuration's or module's.
+	DependencyLockFilePrecedence_DEPENDENCY_LOCK_FILE_PRECEDENCE_WORKSPACE_FIRST DependencyLockFilePrecedence = 2
+	// Never the workspace's lock file.
+	DependencyLockFilePrecedence_DEPENDENCY_LOCK_FILE_PRECEDENCE_CONFIGURATION_ONLY DependencyLockFilePrecedence = 3
+)
+
+// Enum value maps for DependencyLockFilePrecedence.
+var (
+	DependencyLockFilePrecedence_name = map[int32]string{
+		0: "DEPENDENCY_LOCK_FILE_PRECEDENCE_UNSPECIFIED",
+		1: "DEPENDENCY_LOCK_FILE_PRECEDENCE_CONFIGURATION_FIRST",
+		2: "DEPENDENCY_LOCK_FILE_PRECEDENCE_WORKSPACE_FIRST",
+		3: "DEPENDENCY_LOCK_FILE_PRECEDENCE_CONFIGURATION_ONLY",
+	}
+	DependencyLockFilePrecedence_value = map[string]int32{
+		"DEPENDENCY_LOCK_FILE_PRECEDENCE_UNSPECIFIED":         0,
+		"DEPENDENCY_LOCK_FILE_PRECEDENCE_CONFIGURATION_FIRST": 1,
+		"DEPENDENCY_LOCK_FILE_PRECEDENCE_WORKSPACE_FIRST":     2,
+		"DEPENDENCY_LOCK_FILE_PRECEDENCE_CONFIGURATION_ONLY":  3,
+	}
+)
+
+func (x DependencyLockFilePrecedence) Enum() *DependencyLockFilePrecedence {
+	p := new(DependencyLockFilePrecedence)
+	*p = x
+	return p
+}
+
+func (x DependencyLockFilePrecedence) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DependencyLockFilePrecedence) Descriptor() protoreflect.EnumDescriptor {
+	return file_namespace_proto_enumTypes[0].Descriptor()
+}
+
+func (DependencyLockFilePrecedence) Type() protoreflect.EnumType {
+	return &file_namespace_proto_enumTypes[0]
+}
+
+func (x DependencyLockFilePrecedence) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DependencyLockFilePrecedence.Descriptor instead.
+func (DependencyLockFilePrecedence) EnumDescriptor() ([]byte, []int) {
+	return file_namespace_proto_rawDescGZIP(), []int{0}
+}
+
 // NamespaceRunnerTagsInput is the input for setting runner tags on a namespace.
 type NamespaceRunnerTagsInput struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -157,33 +213,32 @@ func (*NamespaceDriftDetectionEnabledInput_Inherit) isNamespaceDriftDetectionEna
 
 func (*NamespaceDriftDetectionEnabledInput_Enabled) isNamespaceDriftDetectionEnabledInput_Value() {}
 
-// NamespaceDependencyLockFileIgnoredInput is the input for setting whether plan runs ignore the workspace's
-// dependency lock file.
-type NamespaceDependencyLockFileIgnoredInput struct {
+// NamespaceDependencyLockFilePrecedenceInput is the input for setting a namespace's dependency lock file precedence.
+type NamespaceDependencyLockFilePrecedenceInput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Value:
 	//
-	//	*NamespaceDependencyLockFileIgnoredInput_Inherit
-	//	*NamespaceDependencyLockFileIgnoredInput_Ignored
-	Value         isNamespaceDependencyLockFileIgnoredInput_Value `protobuf_oneof:"value"`
+	//	*NamespaceDependencyLockFilePrecedenceInput_Inherit
+	//	*NamespaceDependencyLockFilePrecedenceInput_Precedence
+	Value         isNamespaceDependencyLockFilePrecedenceInput_Value `protobuf_oneof:"value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *NamespaceDependencyLockFileIgnoredInput) Reset() {
-	*x = NamespaceDependencyLockFileIgnoredInput{}
+func (x *NamespaceDependencyLockFilePrecedenceInput) Reset() {
+	*x = NamespaceDependencyLockFilePrecedenceInput{}
 	mi := &file_namespace_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *NamespaceDependencyLockFileIgnoredInput) String() string {
+func (x *NamespaceDependencyLockFilePrecedenceInput) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*NamespaceDependencyLockFileIgnoredInput) ProtoMessage() {}
+func (*NamespaceDependencyLockFilePrecedenceInput) ProtoMessage() {}
 
-func (x *NamespaceDependencyLockFileIgnoredInput) ProtoReflect() protoreflect.Message {
+func (x *NamespaceDependencyLockFilePrecedenceInput) ProtoReflect() protoreflect.Message {
 	mi := &file_namespace_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -195,52 +250,52 @@ func (x *NamespaceDependencyLockFileIgnoredInput) ProtoReflect() protoreflect.Me
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use NamespaceDependencyLockFileIgnoredInput.ProtoReflect.Descriptor instead.
-func (*NamespaceDependencyLockFileIgnoredInput) Descriptor() ([]byte, []int) {
+// Deprecated: Use NamespaceDependencyLockFilePrecedenceInput.ProtoReflect.Descriptor instead.
+func (*NamespaceDependencyLockFilePrecedenceInput) Descriptor() ([]byte, []int) {
 	return file_namespace_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *NamespaceDependencyLockFileIgnoredInput) GetValue() isNamespaceDependencyLockFileIgnoredInput_Value {
+func (x *NamespaceDependencyLockFilePrecedenceInput) GetValue() isNamespaceDependencyLockFilePrecedenceInput_Value {
 	if x != nil {
 		return x.Value
 	}
 	return nil
 }
 
-func (x *NamespaceDependencyLockFileIgnoredInput) GetInherit() bool {
+func (x *NamespaceDependencyLockFilePrecedenceInput) GetInherit() bool {
 	if x != nil {
-		if x, ok := x.Value.(*NamespaceDependencyLockFileIgnoredInput_Inherit); ok {
+		if x, ok := x.Value.(*NamespaceDependencyLockFilePrecedenceInput_Inherit); ok {
 			return x.Inherit
 		}
 	}
 	return false
 }
 
-func (x *NamespaceDependencyLockFileIgnoredInput) GetIgnored() bool {
+func (x *NamespaceDependencyLockFilePrecedenceInput) GetPrecedence() DependencyLockFilePrecedence {
 	if x != nil {
-		if x, ok := x.Value.(*NamespaceDependencyLockFileIgnoredInput_Ignored); ok {
-			return x.Ignored
+		if x, ok := x.Value.(*NamespaceDependencyLockFilePrecedenceInput_Precedence); ok {
+			return x.Precedence
 		}
 	}
-	return false
+	return DependencyLockFilePrecedence_DEPENDENCY_LOCK_FILE_PRECEDENCE_UNSPECIFIED
 }
 
-type isNamespaceDependencyLockFileIgnoredInput_Value interface {
-	isNamespaceDependencyLockFileIgnoredInput_Value()
+type isNamespaceDependencyLockFilePrecedenceInput_Value interface {
+	isNamespaceDependencyLockFilePrecedenceInput_Value()
 }
 
-type NamespaceDependencyLockFileIgnoredInput_Inherit struct {
+type NamespaceDependencyLockFilePrecedenceInput_Inherit struct {
 	Inherit bool `protobuf:"varint,1,opt,name=inherit,proto3,oneof"`
 }
 
-type NamespaceDependencyLockFileIgnoredInput_Ignored struct {
-	Ignored bool `protobuf:"varint,2,opt,name=ignored,proto3,oneof"`
+type NamespaceDependencyLockFilePrecedenceInput_Precedence struct {
+	Precedence DependencyLockFilePrecedence `protobuf:"varint,2,opt,name=precedence,proto3,enum=martiancloud.tharsis.api.namespace.DependencyLockFilePrecedence,oneof"`
 }
 
-func (*NamespaceDependencyLockFileIgnoredInput_Inherit) isNamespaceDependencyLockFileIgnoredInput_Value() {
+func (*NamespaceDependencyLockFilePrecedenceInput_Inherit) isNamespaceDependencyLockFilePrecedenceInput_Value() {
 }
 
-func (*NamespaceDependencyLockFileIgnoredInput_Ignored) isNamespaceDependencyLockFileIgnoredInput_Value() {
+func (*NamespaceDependencyLockFilePrecedenceInput_Precedence) isNamespaceDependencyLockFilePrecedenceInput_Value() {
 }
 
 // NamespaceProviderMirrorEnabledInput is the input for setting provider mirror on a namespace.
@@ -337,15 +392,22 @@ const file_namespace_proto_rawDesc = "" +
 	"#NamespaceDriftDetectionEnabledInput\x12\x1a\n" +
 	"\ainherit\x18\x01 \x01(\bH\x00R\ainherit\x12\x1a\n" +
 	"\aenabled\x18\x02 \x01(\bH\x00R\aenabledB\a\n" +
-	"\x05value\"j\n" +
-	"'NamespaceDependencyLockFileIgnoredInput\x12\x1a\n" +
-	"\ainherit\x18\x01 \x01(\bH\x00R\ainherit\x12\x1a\n" +
-	"\aignored\x18\x02 \x01(\bH\x00R\aignoredB\a\n" +
+	"\x05value\"\xb5\x01\n" +
+	"*NamespaceDependencyLockFilePrecedenceInput\x12\x1a\n" +
+	"\ainherit\x18\x01 \x01(\bH\x00R\ainherit\x12b\n" +
+	"\n" +
+	"precedence\x18\x02 \x01(\x0e2@.martiancloud.tharsis.api.namespace.DependencyLockFilePrecedenceH\x00R\n" +
+	"precedenceB\a\n" +
 	"\x05value\"f\n" +
 	"#NamespaceProviderMirrorEnabledInput\x12\x1a\n" +
 	"\ainherit\x18\x01 \x01(\bH\x00R\ainherit\x12\x1a\n" +
 	"\aenabled\x18\x02 \x01(\bH\x00R\aenabledB\a\n" +
-	"\x05valueBIZGgitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/protos/genb\x06proto3"
+	"\x05value*\xf5\x01\n" +
+	"\x1cDependencyLockFilePrecedence\x12/\n" +
+	"+DEPENDENCY_LOCK_FILE_PRECEDENCE_UNSPECIFIED\x10\x00\x127\n" +
+	"3DEPENDENCY_LOCK_FILE_PRECEDENCE_CONFIGURATION_FIRST\x10\x01\x123\n" +
+	"/DEPENDENCY_LOCK_FILE_PRECEDENCE_WORKSPACE_FIRST\x10\x02\x126\n" +
+	"2DEPENDENCY_LOCK_FILE_PRECEDENCE_CONFIGURATION_ONLY\x10\x03BIZGgitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/protos/genb\x06proto3"
 
 var (
 	file_namespace_proto_rawDescOnce sync.Once
@@ -359,19 +421,22 @@ func file_namespace_proto_rawDescGZIP() []byte {
 	return file_namespace_proto_rawDescData
 }
 
+var file_namespace_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_namespace_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_namespace_proto_goTypes = []any{
-	(*NamespaceRunnerTagsInput)(nil),                // 0: martiancloud.tharsis.api.namespace.NamespaceRunnerTagsInput
-	(*NamespaceDriftDetectionEnabledInput)(nil),     // 1: martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
-	(*NamespaceDependencyLockFileIgnoredInput)(nil), // 2: martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInput
-	(*NamespaceProviderMirrorEnabledInput)(nil),     // 3: martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
+	(DependencyLockFilePrecedence)(0),                  // 0: martiancloud.tharsis.api.namespace.DependencyLockFilePrecedence
+	(*NamespaceRunnerTagsInput)(nil),                   // 1: martiancloud.tharsis.api.namespace.NamespaceRunnerTagsInput
+	(*NamespaceDriftDetectionEnabledInput)(nil),        // 2: martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
+	(*NamespaceDependencyLockFilePrecedenceInput)(nil), // 3: martiancloud.tharsis.api.namespace.NamespaceDependencyLockFilePrecedenceInput
+	(*NamespaceProviderMirrorEnabledInput)(nil),        // 4: martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
 }
 var file_namespace_proto_depIdxs = []int32{
-	0, // [0:0] is the sub-list for method output_type
-	0, // [0:0] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	0, // 0: martiancloud.tharsis.api.namespace.NamespaceDependencyLockFilePrecedenceInput.precedence:type_name -> martiancloud.tharsis.api.namespace.DependencyLockFilePrecedence
+	1, // [1:1] is the sub-list for method output_type
+	1, // [1:1] is the sub-list for method input_type
+	1, // [1:1] is the sub-list for extension type_name
+	1, // [1:1] is the sub-list for extension extendee
+	0, // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_namespace_proto_init() }
@@ -384,8 +449,8 @@ func file_namespace_proto_init() {
 		(*NamespaceDriftDetectionEnabledInput_Enabled)(nil),
 	}
 	file_namespace_proto_msgTypes[2].OneofWrappers = []any{
-		(*NamespaceDependencyLockFileIgnoredInput_Inherit)(nil),
-		(*NamespaceDependencyLockFileIgnoredInput_Ignored)(nil),
+		(*NamespaceDependencyLockFilePrecedenceInput_Inherit)(nil),
+		(*NamespaceDependencyLockFilePrecedenceInput_Precedence)(nil),
 	}
 	file_namespace_proto_msgTypes[3].OneofWrappers = []any{
 		(*NamespaceProviderMirrorEnabledInput_Inherit)(nil),
@@ -396,13 +461,14 @@ func file_namespace_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_namespace_proto_rawDesc), len(file_namespace_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_namespace_proto_goTypes,
 		DependencyIndexes: file_namespace_proto_depIdxs,
+		EnumInfos:         file_namespace_proto_enumTypes,
 		MessageInfos:      file_namespace_proto_msgTypes,
 	}.Build()
 	File_namespace_proto = out.File

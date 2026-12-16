@@ -13,7 +13,7 @@ ALTER TABLE object_store_refs DROP COLUMN IF EXISTS workspace_id;
 
 ALTER TABLE run_nodes DROP COLUMN IF EXISTS plan_dependency_lock_file_object_store_key;
 
-ALTER TABLE workspaces DROP COLUMN IF EXISTS ignore_dependency_lock_file;
-ALTER TABLE groups DROP COLUMN IF EXISTS ignore_dependency_lock_file;
+ALTER TABLE workspaces DROP COLUMN IF EXISTS dependency_lock_file_precedence;
+ALTER TABLE groups DROP COLUMN IF EXISTS dependency_lock_file_precedence;
 
 ALTER TABLE workspaces DROP COLUMN IF EXISTS dependency_lock_file_object_store_key;
