@@ -13,24 +13,24 @@ type MockInheritedSettingResolver struct {
 	mock.Mock
 }
 
-// GetDependencyLockFileIgnored provides a mock function with given fields: ctx, namespace
-func (_m *MockInheritedSettingResolver) GetDependencyLockFileIgnored(ctx context.Context, namespace Namespace) (*DependencyLockFileIgnoredSetting, error) {
+// GetDependencyLockFilePrecedence provides a mock function with given fields: ctx, namespace
+func (_m *MockInheritedSettingResolver) GetDependencyLockFilePrecedence(ctx context.Context, namespace Namespace) (*DependencyLockFilePrecedenceSetting, error) {
 	ret := _m.Called(ctx, namespace)
 
 	if len(ret) == 0 {
-		panic("no return value specified for GetDependencyLockFileIgnored")
+		panic("no return value specified for GetDependencyLockFilePrecedence")
 	}
 
-	var r0 *DependencyLockFileIgnoredSetting
+	var r0 *DependencyLockFilePrecedenceSetting
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, Namespace) (*DependencyLockFileIgnoredSetting, error)); ok {
+	if rf, ok := ret.Get(0).(func(context.Context, Namespace) (*DependencyLockFilePrecedenceSetting, error)); ok {
 		return rf(ctx, namespace)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, Namespace) *DependencyLockFileIgnoredSetting); ok {
+	if rf, ok := ret.Get(0).(func(context.Context, Namespace) *DependencyLockFilePrecedenceSetting); ok {
 		r0 = rf(ctx, namespace)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*DependencyLockFileIgnoredSetting)
+			r0 = ret.Get(0).(*DependencyLockFilePrecedenceSetting)
 		}
 	}
 

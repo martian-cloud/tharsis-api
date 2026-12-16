@@ -239,7 +239,7 @@ type Service interface {
 	GetRunnerTagsSetting(ctx context.Context, workspace *models.Workspace) (*namespace.RunnerTagsSetting, error)
 	GetDriftDetectionEnabledSetting(ctx context.Context, workspace *models.Workspace) (*namespace.DriftDetectionEnabledSetting, error)
 	GetProviderMirrorEnabledSetting(ctx context.Context, workspace *models.Workspace) (*namespace.ProviderMirrorEnabledSetting, error)
-	GetDependencyLockFileIgnoredSetting(ctx context.Context, workspace *models.Workspace) (*namespace.DependencyLockFileIgnoredSetting, error)
+	GetDependencyLockFilePrecedenceSetting(ctx context.Context, workspace *models.Workspace) (*namespace.DependencyLockFilePrecedenceSetting, error)
 	GetOutputVisibilitySetting(ctx context.Context, workspace *models.Workspace) (*namespace.OutputVisibilitySetting, error)
 }
 
@@ -2178,9 +2178,9 @@ func (s *service) GetProviderMirrorEnabledSetting(ctx context.Context, workspace
 	return s.inheritedSettingsResolver.GetProviderMirrorEnabled(ctx, workspace)
 }
 
-// GetDependencyLockFileIgnoredSetting returns the (inherited or direct) ignore dependency lock file setting for a workspace.
-func (s *service) GetDependencyLockFileIgnoredSetting(ctx context.Context, workspace *models.Workspace) (*namespace.DependencyLockFileIgnoredSetting, error) {
-	ctx, span := tracer.Start(ctx, "svc.GetDependencyLockFileIgnoredSetting")
+// GetDependencyLockFilePrecedenceSetting returns the (inherited or direct) dependency lock file precedence setting for a workspace.
+func (s *service) GetDependencyLockFilePrecedenceSetting(ctx context.Context, workspace *models.Workspace) (*namespace.DependencyLockFilePrecedenceSetting, error) {
+	ctx, span := tracer.Start(ctx, "svc.GetDependencyLockFilePrecedenceSetting")
 	defer span.End()
 
 	caller, err := auth.AuthorizeCaller(ctx)
@@ -2193,7 +2193,7 @@ func (s *service) GetDependencyLockFileIgnoredSetting(ctx context.Context, works
 		return nil, err
 	}
 
-	return s.inheritedSettingsResolver.GetDependencyLockFileIgnored(ctx, workspace)
+	return s.inheritedSettingsResolver.GetDependencyLockFilePrecedence(ctx, workspace)
 }
 
 // GetOutputVisibilitySetting returns the (inherited or direct) output visibility setting for a workspace.

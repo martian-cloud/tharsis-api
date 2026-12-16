@@ -61,10 +61,10 @@ type Workspace struct {
 	RunnerTags            []string
 	EnableDriftDetection  *bool
 	EnableProviderMirror  *bool
-	// IgnoreDependencyLockFile stops plan runs from restoring the workspace's lock file.
-	IgnoreDependencyLockFile *bool
-	OutputVisibility         *NamespaceOutputVisibilityLevel
-	Labels                   map[string]string
+	// DependencyLockFilePrecedence decides which lock file a plan's init starts from.
+	DependencyLockFilePrecedence *DependencyLockFilePrecedence
+	OutputVisibility             *NamespaceOutputVisibilityLevel
+	Labels                       map[string]string
 	// DependencyLockFileObjectStoreKey is the key of the workspace's promoted .terraform.lock.hcl.
 	DependencyLockFileObjectStoreKey *string
 }
@@ -121,6 +121,10 @@ func (w *Workspace) Validate() error {
 		return err
 	}
 
+	if err := validateDependencyLockFilePrecedence(w.DependencyLockFilePrecedence); err != nil {
+		return err
+	}
+
 	// Validate labels
 	return validateLabels(w.Labels)
 }
@@ -150,9 +154,9 @@ func (w *Workspace) ProviderMirrorEnabled() *bool {
 	return w.EnableProviderMirror
 }
 
-// DependencyLockFileIgnored returns the ignore dependency lock file setting
-func (w *Workspace) DependencyLockFileIgnored() *bool {
-	return w.IgnoreDependencyLockFile
+// GetDependencyLockFilePrecedence returns the dependency lock file precedence setting
+func (w *Workspace) GetDependencyLockFilePrecedence() *DependencyLockFilePrecedence {
+	return w.DependencyLockFilePrecedence
 }
 
 // GetOutputVisibility returns the output visibility setting

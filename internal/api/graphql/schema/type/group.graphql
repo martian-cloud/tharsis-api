@@ -171,7 +171,7 @@ type Group implements Node, Namespace {
   runnerTags: NamespaceRunnerTags!
   driftDetectionEnabled: NamespaceDriftDetectionEnabled!
   providerMirrorEnabled: NamespaceProviderMirrorEnabled!
-  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnored!
+  dependencyLockFilePrecedence: NamespaceDependencyLockFilePrecedence!
   outputVisibility: NamespaceOutputVisibility!
   effectiveCleanupPolicies: [CleanupPolicy!]!
   memberships: [NamespaceMembership!]!
@@ -264,7 +264,7 @@ input CreateGroupInput {
   runnerTags: NamespaceRunnerTagsInput
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   providerMirrorEnabled: NamespaceProviderMirrorEnabledInput
-  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
+  dependencyLockFilePrecedence: NamespaceDependencyLockFilePrecedenceInput
   outputVisibility: NamespaceOutputVisibilityInput
 }
 
@@ -280,7 +280,7 @@ input UpdateGroupInput {
   runnerTags: NamespaceRunnerTagsInput
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   providerMirrorEnabled: NamespaceProviderMirrorEnabledInput
-  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
+  dependencyLockFilePrecedence: NamespaceDependencyLockFilePrecedenceInput
   outputVisibility: NamespaceOutputVisibilityInput
 }
 

@@ -4,9 +4,8 @@ import { useSnackbar } from 'notistack';
 import { useState } from 'react';
 import { useFragment, useMutation } from 'react-relay/hooks';
 import { MutationError } from '../../common/error';
-import { FormData } from '../../common/InheritableToggleSetting';
 import SettingsSection from '../../common/SettingsSection';
-import DependencyLockFileSetting, { dependencyLockFileIgnoredInput } from '../../namespace/DependencyLockFileSetting';
+import DependencyLockFileSetting, { FormData, dependencyLockFilePrecedenceFormData, dependencyLockFilePrecedenceInput } from '../../namespace/DependencyLockFileSetting';
 import { GroupRunSettingsFragment_group$key } from './__generated__/GroupRunSettingsFragment_group.graphql';
 import { GroupRunSettingsUpdateMutation } from './__generated__/GroupRunSettingsUpdateMutation.graphql';
 
@@ -21,7 +20,7 @@ function GroupRunSettings({ fragmentRef }: Props) {
     const data = useFragment<GroupRunSettingsFragment_group$key>(graphql`
         fragment GroupRunSettingsFragment_group on Group {
             fullPath
-            dependencyLockFileIgnored {
+            dependencyLockFilePrecedence {
                 inherited
                 namespacePath
                 value
@@ -44,12 +43,12 @@ function GroupRunSettings({ fragmentRef }: Props) {
         }
     `);
 
-    const setting = data.dependencyLockFileIgnored;
-    const [formData, setFormData] = useState<FormData>({ inherit: setting.inherited, enabled: setting.value });
+    const setting = data.dependencyLockFilePrecedence;
+    const [formData, setFormData] = useState<FormData>(() => dependencyLockFilePrecedenceFormData(setting));
 
     const onSave = () => {
         commit({
-            variables: { input: { groupPath: data.fullPath, dependencyLockFileIgnored: dependencyLockFileIgnoredInput(formData) } },
+            variables: { input: { groupPath: data.fullPath, dependencyLockFilePrecedence: dependencyLockFilePrecedenceInput(formData) } },
             onCompleted: response => {
                 const { problems, group } = response.updateGroup;
                 if (problems.length) {

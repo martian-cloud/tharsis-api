@@ -215,20 +215,20 @@ func (x *GetWorkspacesRequest) GetLabelFilters() map[string]string {
 
 // CreateWorkspaceRequest is the input for creating a new Workspace.
 type CreateWorkspaceRequest struct {
-	state                     protoimpl.MessageState                   `protogen:"open.v1"`
-	Name                      string                                   `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Description               string                                   `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	GroupId                   string                                   `protobuf:"bytes,3,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
-	TerraformVersion          string                                   `protobuf:"bytes,4,opt,name=terraform_version,json=terraformVersion,proto3" json:"terraform_version,omitempty"`
-	MaxJobDuration            *int32                                   `protobuf:"varint,5,opt,name=max_job_duration,json=maxJobDuration,proto3,oneof" json:"max_job_duration,omitempty"`
-	PreventDestroyPlan        bool                                     `protobuf:"varint,6,opt,name=prevent_destroy_plan,json=preventDestroyPlan,proto3" json:"prevent_destroy_plan,omitempty"`
-	RunnerTags                *NamespaceRunnerTagsInput                `protobuf:"bytes,7,opt,name=runner_tags,json=runnerTags,proto3,oneof" json:"runner_tags,omitempty"`
-	DriftDetectionEnabled     *NamespaceDriftDetectionEnabledInput     `protobuf:"bytes,8,opt,name=drift_detection_enabled,json=driftDetectionEnabled,proto3,oneof" json:"drift_detection_enabled,omitempty"`
-	Labels                    map[string]string                        `protobuf:"bytes,9,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	ProviderMirrorEnabled     *NamespaceProviderMirrorEnabledInput     `protobuf:"bytes,10,opt,name=provider_mirror_enabled,json=providerMirrorEnabled,proto3,oneof" json:"provider_mirror_enabled,omitempty"`
-	DependencyLockFileIgnored *NamespaceDependencyLockFileIgnoredInput `protobuf:"bytes,11,opt,name=dependency_lock_file_ignored,json=dependencyLockFileIgnored,proto3,oneof" json:"dependency_lock_file_ignored,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	state                        protoimpl.MessageState                      `protogen:"open.v1"`
+	Name                         string                                      `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description                  string                                      `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	GroupId                      string                                      `protobuf:"bytes,3,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	TerraformVersion             string                                      `protobuf:"bytes,4,opt,name=terraform_version,json=terraformVersion,proto3" json:"terraform_version,omitempty"`
+	MaxJobDuration               *int32                                      `protobuf:"varint,5,opt,name=max_job_duration,json=maxJobDuration,proto3,oneof" json:"max_job_duration,omitempty"`
+	PreventDestroyPlan           bool                                        `protobuf:"varint,6,opt,name=prevent_destroy_plan,json=preventDestroyPlan,proto3" json:"prevent_destroy_plan,omitempty"`
+	RunnerTags                   *NamespaceRunnerTagsInput                   `protobuf:"bytes,7,opt,name=runner_tags,json=runnerTags,proto3,oneof" json:"runner_tags,omitempty"`
+	DriftDetectionEnabled        *NamespaceDriftDetectionEnabledInput        `protobuf:"bytes,8,opt,name=drift_detection_enabled,json=driftDetectionEnabled,proto3,oneof" json:"drift_detection_enabled,omitempty"`
+	Labels                       map[string]string                           `protobuf:"bytes,9,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	ProviderMirrorEnabled        *NamespaceProviderMirrorEnabledInput        `protobuf:"bytes,10,opt,name=provider_mirror_enabled,json=providerMirrorEnabled,proto3,oneof" json:"provider_mirror_enabled,omitempty"`
+	DependencyLockFilePrecedence *NamespaceDependencyLockFilePrecedenceInput `protobuf:"bytes,11,opt,name=dependency_lock_file_precedence,json=dependencyLockFilePrecedence,proto3,oneof" json:"dependency_lock_file_precedence,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *CreateWorkspaceRequest) Reset() {
@@ -331,29 +331,29 @@ func (x *CreateWorkspaceRequest) GetProviderMirrorEnabled() *NamespaceProviderMi
 	return nil
 }
 
-func (x *CreateWorkspaceRequest) GetDependencyLockFileIgnored() *NamespaceDependencyLockFileIgnoredInput {
+func (x *CreateWorkspaceRequest) GetDependencyLockFilePrecedence() *NamespaceDependencyLockFilePrecedenceInput {
 	if x != nil {
-		return x.DependencyLockFileIgnored
+		return x.DependencyLockFilePrecedence
 	}
 	return nil
 }
 
 // UpdateWorkspaceRequest is the input for updating a Workspace.
 type UpdateWorkspaceRequest struct {
-	state                     protoimpl.MessageState                   `protogen:"open.v1"`
-	Id                        string                                   `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Description               *string                                  `protobuf:"bytes,2,opt,name=description,proto3,oneof" json:"description,omitempty"`
-	Version                   *int64                                   `protobuf:"varint,3,opt,name=version,proto3,oneof" json:"version,omitempty"`
-	TerraformVersion          *string                                  `protobuf:"bytes,4,opt,name=terraform_version,json=terraformVersion,proto3,oneof" json:"terraform_version,omitempty"`
-	MaxJobDuration            *int32                                   `protobuf:"varint,5,opt,name=max_job_duration,json=maxJobDuration,proto3,oneof" json:"max_job_duration,omitempty"`
-	PreventDestroyPlan        *bool                                    `protobuf:"varint,6,opt,name=prevent_destroy_plan,json=preventDestroyPlan,proto3,oneof" json:"prevent_destroy_plan,omitempty"`
-	RunnerTags                *NamespaceRunnerTagsInput                `protobuf:"bytes,7,opt,name=runner_tags,json=runnerTags,proto3,oneof" json:"runner_tags,omitempty"`
-	DriftDetectionEnabled     *NamespaceDriftDetectionEnabledInput     `protobuf:"bytes,8,opt,name=drift_detection_enabled,json=driftDetectionEnabled,proto3,oneof" json:"drift_detection_enabled,omitempty"`
-	Labels                    map[string]string                        `protobuf:"bytes,9,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	ProviderMirrorEnabled     *NamespaceProviderMirrorEnabledInput     `protobuf:"bytes,10,opt,name=provider_mirror_enabled,json=providerMirrorEnabled,proto3,oneof" json:"provider_mirror_enabled,omitempty"`
-	DependencyLockFileIgnored *NamespaceDependencyLockFileIgnoredInput `protobuf:"bytes,11,opt,name=dependency_lock_file_ignored,json=dependencyLockFileIgnored,proto3,oneof" json:"dependency_lock_file_ignored,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	state                        protoimpl.MessageState                      `protogen:"open.v1"`
+	Id                           string                                      `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Description                  *string                                     `protobuf:"bytes,2,opt,name=description,proto3,oneof" json:"description,omitempty"`
+	Version                      *int64                                      `protobuf:"varint,3,opt,name=version,proto3,oneof" json:"version,omitempty"`
+	TerraformVersion             *string                                     `protobuf:"bytes,4,opt,name=terraform_version,json=terraformVersion,proto3,oneof" json:"terraform_version,omitempty"`
+	MaxJobDuration               *int32                                      `protobuf:"varint,5,opt,name=max_job_duration,json=maxJobDuration,proto3,oneof" json:"max_job_duration,omitempty"`
+	PreventDestroyPlan           *bool                                       `protobuf:"varint,6,opt,name=prevent_destroy_plan,json=preventDestroyPlan,proto3,oneof" json:"prevent_destroy_plan,omitempty"`
+	RunnerTags                   *NamespaceRunnerTagsInput                   `protobuf:"bytes,7,opt,name=runner_tags,json=runnerTags,proto3,oneof" json:"runner_tags,omitempty"`
+	DriftDetectionEnabled        *NamespaceDriftDetectionEnabledInput        `protobuf:"bytes,8,opt,name=drift_detection_enabled,json=driftDetectionEnabled,proto3,oneof" json:"drift_detection_enabled,omitempty"`
+	Labels                       map[string]string                           `protobuf:"bytes,9,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	ProviderMirrorEnabled        *NamespaceProviderMirrorEnabledInput        `protobuf:"bytes,10,opt,name=provider_mirror_enabled,json=providerMirrorEnabled,proto3,oneof" json:"provider_mirror_enabled,omitempty"`
+	DependencyLockFilePrecedence *NamespaceDependencyLockFilePrecedenceInput `protobuf:"bytes,11,opt,name=dependency_lock_file_precedence,json=dependencyLockFilePrecedence,proto3,oneof" json:"dependency_lock_file_precedence,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *UpdateWorkspaceRequest) Reset() {
@@ -456,9 +456,9 @@ func (x *UpdateWorkspaceRequest) GetProviderMirrorEnabled() *NamespaceProviderMi
 	return nil
 }
 
-func (x *UpdateWorkspaceRequest) GetDependencyLockFileIgnored() *NamespaceDependencyLockFileIgnoredInput {
+func (x *UpdateWorkspaceRequest) GetDependencyLockFilePrecedence() *NamespaceDependencyLockFilePrecedenceInput {
 	if x != nil {
-		return x.DependencyLockFileIgnored
+		return x.DependencyLockFilePrecedence
 	}
 	return nil
 }
@@ -1165,7 +1165,7 @@ const file_workspace_proto_rawDesc = "" +
 	"\a_searchB\v\n" +
 	"\t_group_idB\x1f\n" +
 	"\x1d_assigned_managed_identity_idB\x11\n" +
-	"\x0f_workspace_path\"\x96\b\n" +
+	"\x0f_workspace_path\"\xa2\b\n" +
 	"\x16CreateWorkspaceRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x19\n" +
@@ -1178,16 +1178,16 @@ const file_workspace_proto_rawDesc = "" +
 	"\x17drift_detection_enabled\x18\b \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInputH\x02R\x15driftDetectionEnabled\x88\x01\x01\x12^\n" +
 	"\x06labels\x18\t \x03(\v2F.martiancloud.tharsis.api.workspace.CreateWorkspaceRequest.LabelsEntryR\x06labels\x12\x84\x01\n" +
 	"\x17provider_mirror_enabled\x18\n" +
-	" \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInputH\x03R\x15providerMirrorEnabled\x88\x01\x01\x12\x91\x01\n" +
-	"\x1cdependency_lock_file_ignored\x18\v \x01(\v2K.martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInputH\x04R\x19dependencyLockFileIgnored\x88\x01\x01\x1a9\n" +
+	" \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInputH\x03R\x15providerMirrorEnabled\x88\x01\x01\x12\x9a\x01\n" +
+	"\x1fdependency_lock_file_precedence\x18\v \x01(\v2N.martiancloud.tharsis.api.namespace.NamespaceDependencyLockFilePrecedenceInputH\x04R\x1cdependencyLockFilePrecedence\x88\x01\x01\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x13\n" +
 	"\x11_max_job_durationB\x0e\n" +
 	"\f_runner_tagsB\x1a\n" +
 	"\x18_drift_detection_enabledB\x1a\n" +
-	"\x18_provider_mirror_enabledB\x1f\n" +
-	"\x1d_dependency_lock_file_ignored\"\xf0\b\n" +
+	"\x18_provider_mirror_enabledB\"\n" +
+	" _dependency_lock_file_precedence\"\xfc\b\n" +
 	"\x16UpdateWorkspaceRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
 	"\vdescription\x18\x02 \x01(\tH\x00R\vdescription\x88\x01\x01\x12\x1d\n" +
@@ -1200,8 +1200,8 @@ const file_workspace_proto_rawDesc = "" +
 	"\x17drift_detection_enabled\x18\b \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInputH\x06R\x15driftDetectionEnabled\x88\x01\x01\x12^\n" +
 	"\x06labels\x18\t \x03(\v2F.martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.LabelsEntryR\x06labels\x12\x84\x01\n" +
 	"\x17provider_mirror_enabled\x18\n" +
-	" \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInputH\aR\x15providerMirrorEnabled\x88\x01\x01\x12\x91\x01\n" +
-	"\x1cdependency_lock_file_ignored\x18\v \x01(\v2K.martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInputH\bR\x19dependencyLockFileIgnored\x88\x01\x01\x1a9\n" +
+	" \x01(\v2G.martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInputH\aR\x15providerMirrorEnabled\x88\x01\x01\x12\x9a\x01\n" +
+	"\x1fdependency_lock_file_precedence\x18\v \x01(\v2N.martiancloud.tharsis.api.namespace.NamespaceDependencyLockFilePrecedenceInputH\bR\x1cdependencyLockFilePrecedence\x88\x01\x01\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x0e\n" +
@@ -1213,8 +1213,8 @@ const file_workspace_proto_rawDesc = "" +
 	"\x15_prevent_destroy_planB\x0e\n" +
 	"\f_runner_tagsB\x1a\n" +
 	"\x18_drift_detection_enabledB\x1a\n" +
-	"\x18_provider_mirror_enabledB\x1f\n" +
-	"\x1d_dependency_lock_file_ignored\"x\n" +
+	"\x18_provider_mirror_enabledB\"\n" +
+	" _dependency_lock_file_precedence\"x\n" +
 	"\x16DeleteWorkspaceRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\aversion\x18\x02 \x01(\x03H\x00R\aversion\x88\x01\x01\x12\x19\n" +
@@ -1331,7 +1331,7 @@ var file_workspace_proto_goTypes = []any{
 	(*NamespaceRunnerTagsInput)(nil),                    // 21: martiancloud.tharsis.api.namespace.NamespaceRunnerTagsInput
 	(*NamespaceDriftDetectionEnabledInput)(nil),         // 22: martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
 	(*NamespaceProviderMirrorEnabledInput)(nil),         // 23: martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
-	(*NamespaceDependencyLockFileIgnoredInput)(nil),     // 24: martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInput
+	(*NamespaceDependencyLockFilePrecedenceInput)(nil),  // 24: martiancloud.tharsis.api.namespace.NamespaceDependencyLockFilePrecedenceInput
 	(*ResourceMetadata)(nil),                            // 25: martiancloud.tharsis.api.metadata.ResourceMetadata
 	(*Actor)(nil),                                       // 26: martiancloud.tharsis.api.actor.Actor
 	(*PageInfo)(nil),                                    // 27: martiancloud.tharsis.api.pagination.PageInfo
@@ -1345,12 +1345,12 @@ var file_workspace_proto_depIdxs = []int32{
 	22, // 4: martiancloud.tharsis.api.workspace.CreateWorkspaceRequest.drift_detection_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
 	17, // 5: martiancloud.tharsis.api.workspace.CreateWorkspaceRequest.labels:type_name -> martiancloud.tharsis.api.workspace.CreateWorkspaceRequest.LabelsEntry
 	23, // 6: martiancloud.tharsis.api.workspace.CreateWorkspaceRequest.provider_mirror_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
-	24, // 7: martiancloud.tharsis.api.workspace.CreateWorkspaceRequest.dependency_lock_file_ignored:type_name -> martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInput
+	24, // 7: martiancloud.tharsis.api.workspace.CreateWorkspaceRequest.dependency_lock_file_precedence:type_name -> martiancloud.tharsis.api.namespace.NamespaceDependencyLockFilePrecedenceInput
 	21, // 8: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.runner_tags:type_name -> martiancloud.tharsis.api.namespace.NamespaceRunnerTagsInput
 	22, // 9: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.drift_detection_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceDriftDetectionEnabledInput
 	18, // 10: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.labels:type_name -> martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.LabelsEntry
 	23, // 11: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.provider_mirror_enabled:type_name -> martiancloud.tharsis.api.namespace.NamespaceProviderMirrorEnabledInput
-	24, // 12: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.dependency_lock_file_ignored:type_name -> martiancloud.tharsis.api.namespace.NamespaceDependencyLockFileIgnoredInput
+	24, // 12: martiancloud.tharsis.api.workspace.UpdateWorkspaceRequest.dependency_lock_file_precedence:type_name -> martiancloud.tharsis.api.namespace.NamespaceDependencyLockFilePrecedenceInput
 	25, // 13: martiancloud.tharsis.api.workspace.WorkspaceRoleBinding.metadata:type_name -> martiancloud.tharsis.api.metadata.ResourceMetadata
 	26, // 14: martiancloud.tharsis.api.workspace.WorkspaceRoleBinding.created_by_actor:type_name -> martiancloud.tharsis.api.actor.Actor
 	25, // 15: martiancloud.tharsis.api.workspace.Workspace.metadata:type_name -> martiancloud.tharsis.api.metadata.ResourceMetadata

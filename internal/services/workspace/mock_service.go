@@ -338,24 +338,24 @@ func (_m *MockService) GetDependencyLockFile(ctx context.Context, workspaceID st
 	return r0, r1
 }
 
-// GetDependencyLockFileIgnoredSetting provides a mock function with given fields: ctx, workspace
-func (_m *MockService) GetDependencyLockFileIgnoredSetting(ctx context.Context, workspace *models.Workspace) (*namespace.DependencyLockFileIgnoredSetting, error) {
+// GetDependencyLockFilePrecedenceSetting provides a mock function with given fields: ctx, workspace
+func (_m *MockService) GetDependencyLockFilePrecedenceSetting(ctx context.Context, workspace *models.Workspace) (*namespace.DependencyLockFilePrecedenceSetting, error) {
 	ret := _m.Called(ctx, workspace)
 
 	if len(ret) == 0 {
-		panic("no return value specified for GetDependencyLockFileIgnoredSetting")
+		panic("no return value specified for GetDependencyLockFilePrecedenceSetting")
 	}
 
-	var r0 *namespace.DependencyLockFileIgnoredSetting
+	var r0 *namespace.DependencyLockFilePrecedenceSetting
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, *models.Workspace) (*namespace.DependencyLockFileIgnoredSetting, error)); ok {
+	if rf, ok := ret.Get(0).(func(context.Context, *models.Workspace) (*namespace.DependencyLockFilePrecedenceSetting, error)); ok {
 		return rf(ctx, workspace)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, *models.Workspace) *namespace.DependencyLockFileIgnoredSetting); ok {
+	if rf, ok := ret.Get(0).(func(context.Context, *models.Workspace) *namespace.DependencyLockFilePrecedenceSetting); ok {
 		r0 = rf(ctx, workspace)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*namespace.DependencyLockFileIgnoredSetting)
+			r0 = ret.Get(0).(*namespace.DependencyLockFilePrecedenceSetting)
 		}
 	}
 

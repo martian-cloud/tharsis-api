@@ -2,10 +2,12 @@ package models
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 )
 
 var _ Model = (*Job)(nil)
@@ -70,9 +72,60 @@ type OPAJobData struct {
 // Job Property Keys
 const (
 	JobPropertyProviderMirrorEnabled = "providerMirrorEnabled"
-	// JobPropertyDependencyLockFileIgnored stops a plan job from restoring the workspace's lock file.
-	JobPropertyDependencyLockFileIgnored = "dependencyLockFileIgnored"
+	// JobPropertyDependencyLockFilePrecedence tells a plan job which lock file its init starts from.
+	JobPropertyDependencyLockFilePrecedence = "dependencyLockFilePrecedence"
 )
+
+// DependencyLockFilePrecedence decides which .terraform.lock.hcl a plan's init starts from: the one included
+// with the configuration or module, or the workspace's (the lock file its last applied run promoted).
+type DependencyLockFilePrecedence string
+
+const (
+	// DependencyLockFilePrecedenceConfigurationFirst uses the configuration's lock file, else the workspace's.
+	DependencyLockFilePrecedenceConfigurationFirst DependencyLockFilePrecedence = "configuration_first"
+	// DependencyLockFilePrecedenceWorkspaceFirst uses the workspace's lock file, else the configuration's.
+	DependencyLockFilePrecedenceWorkspaceFirst DependencyLockFilePrecedence = "workspace_first"
+	// DependencyLockFilePrecedenceConfigurationOnly never uses the workspace's lock file.
+	DependencyLockFilePrecedenceConfigurationOnly DependencyLockFilePrecedence = "configuration_only"
+)
+
+// DefaultDependencyLockFilePrecedence applies when no namespace in the hierarchy sets the precedence.
+const DefaultDependencyLockFilePrecedence = DependencyLockFilePrecedenceConfigurationFirst
+
+// ValidDependencyLockFilePrecedences contains all valid dependency lock file precedence values
+var ValidDependencyLockFilePrecedences = []DependencyLockFilePrecedence{
+	DependencyLockFilePrecedenceConfigurationFirst,
+	DependencyLockFilePrecedenceWorkspaceFirst,
+	DependencyLockFilePrecedenceConfigurationOnly,
+}
+
+// IsValid returns true if the precedence is one of the known values
+func (p DependencyLockFilePrecedence) IsValid() bool {
+	for _, valid := range ValidDependencyLockFilePrecedences {
+		if p == valid {
+			return true
+		}
+	}
+	return false
+}
+
+func validateDependencyLockFilePrecedence(p *DependencyLockFilePrecedence) error {
+	if p == nil || p.IsValid() {
+		return nil
+	}
+
+	validNames := make([]string, len(ValidDependencyLockFilePrecedences))
+	for i, v := range ValidDependencyLockFilePrecedences {
+		validNames[i] = string(v)
+	}
+
+	return errors.New(
+		"invalid dependency lock file precedence %q, must be one of: %s",
+		*p,
+		strings.Join(validNames, ", "),
+		errors.WithErrorCode(errors.EInvalid),
+	)
+}
 
 // CurrentJobProtocolVersion is the current version of the job protocol.
 // This should only be incremented when the protocol between the job executor and the API changes.

@@ -68,10 +68,10 @@ export function LockedTerraformProviderVersion({ version, onShowDigests }: Versi
             </Box>
             <Button
                 size="small"
-                color="secondary"
+                color="inherit"
                 aria-haspopup="dialog"
                 startIcon={<DigestsIcon />}
-                sx={{ textTransform: 'none', fontSize: 12, minWidth: 0, px: 1 }}
+                sx={{ textTransform: 'none', fontSize: 12, minWidth: 0, px: 1, color: 'text.secondary' }}
                 onClick={onShowDigests}
             >
                 Digests

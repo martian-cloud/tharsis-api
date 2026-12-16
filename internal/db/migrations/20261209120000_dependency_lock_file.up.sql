@@ -1,9 +1,9 @@
 -- The workspace's dependency lock file: the .terraform.lock.hcl of the providers that wrote its current state.
 ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS dependency_lock_file_object_store_key VARCHAR;
 
--- Inherited: plan runs don't restore the workspace's lock file, so they select the newest allowed providers.
-ALTER TABLE groups ADD COLUMN IF NOT EXISTS ignore_dependency_lock_file BOOLEAN;
-ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS ignore_dependency_lock_file BOOLEAN;
+-- Inherited: which lock file a plan's init starts from, the configuration's or the workspace's. NULL inherits.
+ALTER TABLE groups ADD COLUMN IF NOT EXISTS dependency_lock_file_precedence VARCHAR;
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS dependency_lock_file_precedence VARCHAR;
 
 -- The lock file each plan job uploaded after init; the apply job restores it.
 ALTER TABLE run_nodes ADD COLUMN IF NOT EXISTS plan_dependency_lock_file_object_store_key VARCHAR;

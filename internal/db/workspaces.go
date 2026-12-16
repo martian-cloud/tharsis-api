@@ -131,7 +131,7 @@ var workspaceFieldList = append(
 	"labels",
 	"output_visibility",
 	"dependency_lock_file_object_store_key",
-	"ignore_dependency_lock_file",
+	"dependency_lock_file_precedence",
 )
 
 // NewWorkspaces returns an instance of the Workspaces interface
@@ -387,7 +387,7 @@ func (w *workspaces) UpdateWorkspace(ctx context.Context, workspace *models.Work
 						"labels":                                labelsJSON,
 						"output_visibility":                     workspace.OutputVisibility,
 						"dependency_lock_file_object_store_key": workspace.DependencyLockFileObjectStoreKey,
-						"ignore_dependency_lock_file":           workspace.IgnoreDependencyLockFile,
+						"dependency_lock_file_precedence":       workspace.DependencyLockFilePrecedence,
 					},
 				).Where(goqu.Ex{"id": workspace.Metadata.ID, "version": workspace.Metadata.Version}).
 				Returning("*"),
@@ -480,7 +480,7 @@ func (w *workspaces) CreateWorkspace(ctx context.Context, workspace *models.Work
 			"labels":                                labelsJSON,
 			"output_visibility":                     workspace.OutputVisibility,
 			"dependency_lock_file_object_store_key": workspace.DependencyLockFileObjectStoreKey,
-			"ignore_dependency_lock_file":           workspace.IgnoreDependencyLockFile,
+			"dependency_lock_file_precedence":       workspace.DependencyLockFilePrecedence,
 		}),
 		w.getSelectFields(),
 	))
@@ -785,7 +785,7 @@ type workspaceRow struct {
 	labelsJSON            []byte
 	outputVisibility      *models.NamespaceOutputVisibilityLevel
 	dependencyLockFileKey *string
-	ignoreLockFile        *bool
+	lockFilePrecedence    *models.DependencyLockFilePrecedence
 }
 
 // targets returns the scan destinations in workspaceFieldList order.
@@ -815,7 +815,7 @@ func (r *workspaceRow) targets() []interface{} {
 		&r.labelsJSON,
 		&r.outputVisibility,
 		&r.dependencyLockFileKey,
-		&r.ignoreLockFile,
+		&r.lockFilePrecedence,
 	}
 }
 
@@ -847,7 +847,7 @@ func (r *workspaceRow) toModel(fullPath string) (*models.Workspace, error) {
 		EnableProviderMirror:             r.providerMirror,
 		OutputVisibility:                 r.outputVisibility,
 		DependencyLockFileObjectStoreKey: r.dependencyLockFileKey,
-		IgnoreDependencyLockFile:         r.ignoreLockFile,
+		DependencyLockFilePrecedence:     r.lockFilePrecedence,
 	}
 
 	if len(r.labelsJSON) > 0 {

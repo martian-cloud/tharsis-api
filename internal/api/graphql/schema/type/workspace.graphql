@@ -225,7 +225,7 @@ type Workspace implements Node, Namespace {
   runnerTags: NamespaceRunnerTags!
   driftDetectionEnabled: NamespaceDriftDetectionEnabled!
   providerMirrorEnabled: NamespaceProviderMirrorEnabled!
-  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnored!
+  dependencyLockFilePrecedence: NamespaceDependencyLockFilePrecedence!
   outputVisibility: NamespaceOutputVisibility!
   effectiveCleanupPolicies: [CleanupPolicy!]!
   """
@@ -260,7 +260,7 @@ input CreateWorkspaceInput {
   runnerTags: NamespaceRunnerTagsInput
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   providerMirrorEnabled: NamespaceProviderMirrorEnabledInput
-  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
+  dependencyLockFilePrecedence: NamespaceDependencyLockFilePrecedenceInput
   outputVisibility: NamespaceOutputVisibilityInput
   labels: [WorkspaceLabelInput!]
 }
@@ -280,7 +280,7 @@ input UpdateWorkspaceInput {
   runnerTags: NamespaceRunnerTagsInput
   driftDetectionEnabled: NamespaceDriftDetectionEnabledInput
   providerMirrorEnabled: NamespaceProviderMirrorEnabledInput
-  dependencyLockFileIgnored: NamespaceDependencyLockFileIgnoredInput
+  dependencyLockFilePrecedence: NamespaceDependencyLockFilePrecedenceInput
   outputVisibility: NamespaceOutputVisibilityInput
   labels: [WorkspaceLabelInput!]
 }

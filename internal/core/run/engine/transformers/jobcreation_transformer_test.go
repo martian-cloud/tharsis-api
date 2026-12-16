@@ -35,7 +35,8 @@ func TestJobCreationTransformer_Transform_CreatesPlanJob(t *testing.T) {
 
 	mockJobs := db.NewMockJobs(t)
 	mockJobs.On("CreateJob", mock.Anything, mock.MatchedBy(func(j *models.Job) bool {
-		return j.Type == models.JobPlanType && j.WorkspaceID == "ws-1" && j.RunID == "run-1"
+		return j.Type == models.JobPlanType && j.WorkspaceID == "ws-1" && j.RunID == "run-1" &&
+			j.Properties[models.JobPropertyDependencyLockFilePrecedence] == string(models.DependencyLockFilePrecedenceConfigurationOnly)
 	})).Return(&models.Job{Metadata: models.ResourceMetadata{ID: "job-1"}}, nil)
 
 	mockLogStreams := db.NewMockLogStreams(t)
@@ -46,7 +47,7 @@ func TestJobCreationTransformer_Transform_CreatesPlanJob(t *testing.T) {
 	resolver := namespace.NewMockInheritedSettingResolver(t)
 	resolver.On("GetRunnerTags", mock.Anything, ws).Return(&namespace.RunnerTagsSetting{Value: []string{"tag1"}}, nil)
 	resolver.On("GetProviderMirrorEnabled", mock.Anything, ws).Return(&namespace.ProviderMirrorEnabledSetting{Value: true}, nil)
-	resolver.On("GetDependencyLockFileIgnored", mock.Anything, ws).Return(&namespace.DependencyLockFileIgnoredSetting{Value: true}, nil)
+	resolver.On("GetDependencyLockFilePrecedence", mock.Anything, ws).Return(&namespace.DependencyLockFilePrecedenceSetting{Value: models.DependencyLockFilePrecedenceConfigurationOnly}, nil)
 
 	dbClient := &db.Client{
 		Workspaces: mockWorkspaces,
@@ -97,7 +98,7 @@ func TestJobCreationTransformer_Transform_CreatesApplyJob(t *testing.T) {
 	resolver := namespace.NewMockInheritedSettingResolver(t)
 	resolver.On("GetRunnerTags", mock.Anything, ws).Return(&namespace.RunnerTagsSetting{Value: []string{}}, nil)
 	resolver.On("GetProviderMirrorEnabled", mock.Anything, ws).Return(&namespace.ProviderMirrorEnabledSetting{Value: false}, nil)
-	resolver.On("GetDependencyLockFileIgnored", mock.Anything, ws).Return(&namespace.DependencyLockFileIgnoredSetting{Value: false}, nil)
+	resolver.On("GetDependencyLockFilePrecedence", mock.Anything, ws).Return(&namespace.DependencyLockFilePrecedenceSetting{Value: models.DependencyLockFilePrecedenceConfigurationFirst}, nil)
 
 	dbClient := &db.Client{
 		Workspaces: mockWorkspaces,
@@ -216,7 +217,7 @@ func TestJobCreationTransformer_Transform_CreatesPolicyCheckJobForOPACheck(t *te
 	resolver := namespace.NewMockInheritedSettingResolver(t)
 	resolver.On("GetRunnerTags", mock.Anything, ws).Return(&namespace.RunnerTagsSetting{Value: []string{}}, nil)
 	resolver.On("GetProviderMirrorEnabled", mock.Anything, ws).Return(&namespace.ProviderMirrorEnabledSetting{Value: false}, nil)
-	resolver.On("GetDependencyLockFileIgnored", mock.Anything, ws).Return(&namespace.DependencyLockFileIgnoredSetting{Value: false}, nil)
+	resolver.On("GetDependencyLockFilePrecedence", mock.Anything, ws).Return(&namespace.DependencyLockFilePrecedenceSetting{Value: models.DependencyLockFilePrecedenceConfigurationFirst}, nil)
 
 	dbClient := &db.Client{
 		Workspaces: mockWorkspaces,

@@ -1,0 +1,90 @@
+# Processes of the per-worktree dev environment. process-compose/env.sh exports every DEV_* and THARSIS_* variable
+# used here, so start it with `process-compose/env.sh up` rather than running process-compose directly.
+version: "0.5"
+
+processes:
+  db:
+    command: >-
+      docker run --rm --name "$DEV_DB_CONTAINER"
+      -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=tharsis
+      -p "127.0.0.1:$DEV_DB_PORT:5432"
+      -v "$DEV_DB_VOLUME:/var/lib/postgresql"
+      "$DEV_PG_IMAGE"
+    readiness_probe:
+      # Over TCP: while the image initializes a new database, its temporary server only listens on a socket.
+      exec:
+        command: docker exec "$DEV_DB_CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d tharsis
+      period_seconds: 1
+      failure_threshold: 120
+    shutdown:
+      command: docker stop "$DEV_DB_CONTAINER"
+      timeout_seconds: 30
+    availability:
+      restart: on_failure
+      max_restarts: 3
+
+  db-prepare:
+    command: process-compose/env.sh _db-prepare
+    working_dir: ${DEV_ROOT_DIR}
+    depends_on:
+      db:
+        condition: process_healthy
+
+  # Builds while Postgres starts. The api process builds again, which is a no-op here but rebuilds on restart.
+  api-build:
+    command: go build -tags noui -o "$DEV_STATE_DIR/bin/apiserver" ./cmd/apiserver
+    working_dir: ${DEV_ROOT_DIR}
+
+  api:
+    command: go build -tags noui -o "$DEV_STATE_DIR/bin/apiserver" ./cmd/apiserver && exec "$DEV_STATE_DIR/bin/apiserver"
+    working_dir: ${DEV_ROOT_DIR}
+    depends_on:
+      api-build:
+        condition: process_completed_successfully
+      db-prepare:
+        condition: process_completed_successfully
+    readiness_probe:
+      http_get:
+        host: 127.0.0.1
+        scheme: http
+        path: /health
+        port: ${DEV_API_PORT}
+      period_seconds: 2
+      failure_threshold: 300
+    availability:
+      restart: on_failure
+      backoff_seconds: 3
+      max_restarts: 3
+
+  # Seeds sample data and runs into a new database; does nothing once the database is seeded.
+  seed:
+    command: process-compose/env.sh _seed
+    working_dir: ${DEV_ROOT_DIR}
+    depends_on:
+      api:
+        condition: process_healthy
+
+  ui-deps:
+    command: process-compose/env.sh _ui-deps
+    working_dir: ${DEV_ROOT_DIR}
+
+  ui:
+    command: npm start
+    working_dir: ${DEV_ROOT_DIR}/frontend
+    depends_on:
+      ui-deps:
+        condition: process_completed_successfully
+    availability:
+      restart: on_failure
+      max_restarts: 3
+
+  # Regenerates Relay artifacts when GraphQL in the UI changes.
+  relay:
+    command: npm run relay
+    working_dir: ${DEV_ROOT_DIR}/frontend
+    depends_on:
+      ui-deps:
+        condition: process_completed_successfully
+    availability:
+      restart: on_failure
+      max_restarts: 3

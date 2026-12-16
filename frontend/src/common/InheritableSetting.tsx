@@ -1,36 +1,40 @@
 import { ReactNode, useMemo } from 'react';
-import { Alert, Box, Button, Checkbox, Chip, FormControlLabel, Paper, Switch, Typography } from '@mui/material';
+import { Alert, Box, Button, Checkbox, Chip, FormControlLabel, Paper, Typography } from '@mui/material';
 import { MutationError } from './error';
 import Link from '../routes/Link';
 
-export interface FormData {
+export interface FormData<T> {
     inherit: boolean;
-    enabled: boolean;
+    value: T;
 }
 
-interface Setting {
+interface Setting<T> {
     inherited: boolean;
     namespacePath: string;
-    value: boolean;
+    value: T;
 }
 
-interface Props {
+interface Props<T> {
     namespacePath: string;
-    setting: Setting;
-    formData: FormData;
-    onChange: (data: FormData) => void;
+    setting: Setting<T>;
+    formData: FormData<T>;
+    onChange: (data: FormData<T>) => void;
     // Without onSave there is no Save button, for a setting that is saved with the rest of its form.
     onSave?: () => void;
     isSaving?: boolean;
     error?: MutationError;
-    toggleTitle: string;
+    title: string;
     inheritedLabel: string;
     inheritedLinkTo?: string;
     description?: ReactNode;
-    enabledContent?: ReactNode;
+    // valueLabel names a value on the inherited setting's chip.
+    valueLabel: (value: T) => string;
+    // children edit formData.value when the setting isn't inherited.
+    children: ReactNode;
 }
 
-function InheritableToggleSetting({
+// InheritableSetting is a namespace setting that is either inherited from the parent group or set directly.
+function InheritableSetting<T>({
     namespacePath,
     setting,
     formData,
@@ -38,23 +42,24 @@ function InheritableToggleSetting({
     onSave,
     isSaving,
     error,
-    toggleTitle,
+    title,
     inheritedLabel,
     inheritedLinkTo,
     description,
-    enabledContent
-}: Props) {
+    valueLabel,
+    children
+}: Props<T>) {
     // A root namespace has no parent to inherit from.
     const showInherit = namespacePath.includes('/');
 
     const noChanges = useMemo(
-        () => setting.inherited === formData.inherit && setting.value === formData.enabled,
+        () => setting.inherited === formData.inherit && setting.value === formData.value,
         [setting, formData]
     );
 
-    // Snap the switch to the inherited value so it never shows a value that saving wouldn't keep.
+    // Snap the value to the inherited one so the form never shows a value that saving wouldn't keep.
     const onInheritChanged = (inherit: boolean) => {
-        onChange({ inherit, enabled: inherit ? setting.value : formData.enabled });
+        onChange({ inherit, value: inherit ? setting.value : formData.value });
     };
 
     return (
@@ -96,27 +101,15 @@ function InheritableToggleSetting({
                     <Chip
                         sx={{ mt: 2 }}
                         size="xs"
-                        color={setting.value ? 'secondary' : 'info'}
-                        label={setting.value ? 'Enabled' : 'Disabled'}
+                        color="info"
+                        label={valueLabel(setting.value)}
                         variant="outlined"
                     />
-                    {setting.value && enabledContent}
                 </Paper>}
             </Box>}
             {!formData.inherit && <Box sx={{ mt: 2 }}>
-                <Typography variant="subtitle1">{toggleTitle}</Typography>
-                <FormControlLabel
-                    control={
-                        <Switch
-                            sx={{ m: 2 }}
-                            checked={formData.enabled}
-                            color="secondary"
-                            onChange={event => onChange({ ...formData, enabled: event.target.checked })}
-                        />
-                    }
-                    label={formData.enabled ? 'Enabled' : 'Disabled'}
-                />
-                {formData.enabled && enabledContent}
+                <Typography variant="subtitle1" sx={{ mb: 1 }}>{title}</Typography>
+                {children}
             </Box>}
             {onSave && <Box>
                 <Button
@@ -135,4 +128,4 @@ function InheritableToggleSetting({
     );
 }
 
-export default InheritableToggleSetting;
+export default InheritableSetting;

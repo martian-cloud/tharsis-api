@@ -58,8 +58,8 @@ terraform {
 
 	// Job property key for provider mirror enabled setting
 	jobPropertyProviderMirrorEnabled = "providerMirrorEnabled"
-	// Job property key for the ignore dependency lock file setting
-	jobPropertyDependencyLockFileIgnored = "dependencyLockFileIgnored"
+	// Job property key for the dependency lock file precedence setting
+	jobPropertyDependencyLockFilePrecedence = "dependencyLockFilePrecedence"
 
 	// Terraform variable suffix for write-only version variables that are automatically injected
 	writeOnlyVariableSuffix = "_wo_version"
@@ -471,7 +471,7 @@ func (t *terraformWorkspace) init(ctx context.Context) (*tfexec.Terraform, error
 		return nil, fmt.Errorf("job cancelled while terraform init command was in progress")
 	} else if err != nil {
 		if usedWorkspaceLockFile && isLockedVersionConstraintError(err) {
-			t.jobLogger.Errorf("The workspace's dependency lock file selects a provider version the configuration no longer allows. Delete the workspace's lock file, or turn on the Ignore Dependency Lock File setting, so the next run selects new versions")
+			t.jobLogger.Errorf("The workspace's dependency lock file selects a provider version the configuration no longer allows. Delete the workspace's lock file, or set the dependency lock file precedence to Configuration only, so the next run selects new versions")
 		}
 		return nil, fmt.Errorf("failed to run init command %v", err)
 	}
@@ -622,20 +622,25 @@ func (t *terraformWorkspace) resolveDependencyLockFile(ctx context.Context) (boo
 	}
 	sourceHasLockFile := err == nil
 
-	if propValue, ok := t.job.Properties[jobPropertyDependencyLockFileIgnored]; ok {
-		ignored, pErr := strconv.ParseBool(propValue)
-		if pErr != nil {
-			return false, fmt.Errorf("invalid value for job property %s: %v", jobPropertyDependencyLockFileIgnored, pErr)
+	precedence := models.DefaultDependencyLockFilePrecedence
+	if propValue, ok := t.job.Properties[jobPropertyDependencyLockFilePrecedence]; ok {
+		precedence = models.DependencyLockFilePrecedence(propValue)
+		if !precedence.IsValid() {
+			return false, fmt.Errorf("invalid value for job property %s: %q", jobPropertyDependencyLockFilePrecedence, propValue)
 		}
-		if ignored {
-			// The plan still uploads the lock file init writes, so applying it replaces the workspace's.
-			if sourceHasLockFile {
-				t.jobLogger.Infof("Ignoring the workspace's dependency lock file and using the %s's", source)
-			} else {
-				t.jobLogger.Infof("Ignoring the workspace's dependency lock file, so the newest allowed provider versions are selected")
-			}
-			return false, nil
-		}
+	}
+
+	// The plan uploads whatever lock file init leaves here, so applying it replaces the workspace's.
+	switch {
+	case precedence == models.DependencyLockFilePrecedenceConfigurationOnly && sourceHasLockFile:
+		t.jobLogger.Infof("Using the %s's dependency lock file (precedence: Configuration only)", source)
+		return false, nil
+	case precedence == models.DependencyLockFilePrecedenceConfigurationOnly:
+		t.jobLogger.Infof("The %s has no dependency lock file, so the newest allowed provider versions are selected (precedence: Configuration only)", source)
+		return false, nil
+	case precedence == models.DependencyLockFilePrecedenceConfigurationFirst && sourceHasLockFile:
+		t.jobLogger.Infof("Using the %s's dependency lock file (precedence: Configuration first)", source)
+		return false, nil
 	}
 
 	var sourceLockFile []byte
@@ -644,8 +649,7 @@ func (t *terraformWorkspace) resolveDependencyLockFile(ctx context.Context) (boo
 		sourceLockFile, _ = os.ReadFile(lockFilePath) // nosemgrep: gosec.G304-1
 	}
 
-	// The workspace's copy wins: a committed lock file is often left over from early local testing and never
-	// updated, while the workspace's tracks what applied runs actually used.
+	// Workspace first, or configuration first without a configuration lock file.
 	found, err := t.writeDependencyLockFile(lockFilePath, func(w io.Writer) error {
 		return t.client.DownloadWorkspaceDependencyLockFile(ctx, t.workspace.Metadata.Id, w)
 	})
@@ -655,7 +659,7 @@ func (t *terraformWorkspace) resolveDependencyLockFile(ctx context.Context) (boo
 
 	switch {
 	case found && sourceHasLockFile:
-		t.jobLogger.Warningf("WARNING: The %s includes a dependency lock file (%s); the workspace's lock file is used instead. Delete the workspace's lock file, or turn on the Ignore Dependency Lock File setting, to use the %s's.%s",
+		t.jobLogger.Warningf("WARNING: The %s includes a dependency lock file (%s); the workspace's lock file is used instead because the dependency lock file precedence is Workspace first. Set it to Configuration first, or delete the workspace's lock file, to use the %s's.%s",
 			source, dependencyLockFileName, source, t.lockedVersionDifferences(source, sourceLockFile, lockFilePath))
 	case found:
 		t.jobLogger.Infof("Using workspace dependency lock file")

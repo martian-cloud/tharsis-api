@@ -1,3 +1,4 @@
 .vscode/
 testdata/postgres/
 frontend/node_modules/
+process-compose/.state/

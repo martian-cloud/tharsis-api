@@ -601,9 +601,9 @@ func (r *WorkspaceResolver) ProviderMirrorEnabled(ctx context.Context) (*namespa
 	return getServiceCatalog(ctx).WorkspaceService.GetProviderMirrorEnabledSetting(ctx, r.workspace)
 }
 
-// DependencyLockFileIgnored resolver
-func (r *WorkspaceResolver) DependencyLockFileIgnored(ctx context.Context) (*namespace.DependencyLockFileIgnoredSetting, error) {
-	return getServiceCatalog(ctx).WorkspaceService.GetDependencyLockFileIgnoredSetting(ctx, r.workspace)
+// DependencyLockFilePrecedence resolver
+func (r *WorkspaceResolver) DependencyLockFilePrecedence(ctx context.Context) (*namespace.DependencyLockFilePrecedenceSetting, error) {
+	return getServiceCatalog(ctx).WorkspaceService.GetDependencyLockFilePrecedenceSetting(ctx, r.workspace)
 }
 
 // OutputVisibility resolver
@@ -725,8 +725,8 @@ type CreateWorkspaceInput struct {
 	ProviderMirrorEnabled *NamespaceProviderMirrorEnabledInput
 	OutputVisibility      *NamespaceOutputVisibilityInput
 	Labels                *[]WorkspaceLabelInput
-	// DependencyLockFileIgnored stops plan runs from restoring the workspace's lock file.
-	DependencyLockFileIgnored *NamespaceDependencyLockFileIgnoredInput
+	// DependencyLockFilePrecedence decides which lock file a plan's init starts from.
+	DependencyLockFilePrecedence *NamespaceDependencyLockFilePrecedenceInput
 }
 
 // UpdateWorkspaceInput contains the input for updating a workspace
@@ -746,8 +746,8 @@ type UpdateWorkspaceInput struct {
 	ProviderMirrorEnabled *NamespaceProviderMirrorEnabledInput
 	OutputVisibility      *NamespaceOutputVisibilityInput
 	Labels                *[]WorkspaceLabelInput
-	// DependencyLockFileIgnored stops plan runs from restoring the workspace's lock file.
-	DependencyLockFileIgnored *NamespaceDependencyLockFileIgnoredInput
+	// DependencyLockFilePrecedence decides which lock file a plan's init starts from.
+	DependencyLockFilePrecedence *NamespaceDependencyLockFilePrecedenceInput
 }
 
 // DeleteWorkspaceInput contains the input for deleting a workspace
@@ -877,7 +877,7 @@ func createWorkspaceMutation(ctx context.Context, input *CreateWorkspaceInput) (
 		}
 	}
 
-	if err = input.DependencyLockFileIgnored.apply(&wsCreateOptions.IgnoreDependencyLockFile); err != nil {
+	if err = input.DependencyLockFilePrecedence.apply(&wsCreateOptions.DependencyLockFilePrecedence); err != nil {
 		return nil, err
 	}
 
@@ -984,7 +984,7 @@ func updateWorkspaceMutation(ctx context.Context, input *UpdateWorkspaceInput) (
 		}
 	}
 
-	if err = input.DependencyLockFileIgnored.apply(&ws.IgnoreDependencyLockFile); err != nil {
+	if err = input.DependencyLockFilePrecedence.apply(&ws.DependencyLockFilePrecedence); err != nil {
 		return nil, err
 	}
 

@@ -247,22 +247,22 @@ func (r *NamespaceProviderMirrorEnabledInput) Validate() error {
 	return nil
 }
 
-// NamespaceDependencyLockFileIgnoredInput represents the setting for ignoring the workspace's dependency lock file
-type NamespaceDependencyLockFileIgnoredInput struct {
-	Ignored *bool
-	Inherit bool
+// NamespaceDependencyLockFilePrecedenceInput represents the setting for which lock file a plan's init starts from
+type NamespaceDependencyLockFilePrecedenceInput struct {
+	Precedence *models.DependencyLockFilePrecedence
+	Inherit    bool
 }
 
 // Validate returns an error if the input is not valid.
-func (r *NamespaceDependencyLockFileIgnoredInput) Validate() error {
-	if r != nil && r.Ignored != nil && r.Inherit {
-		return errors.New("cannot specify both ignored and inherit", errors.WithErrorCode(errors.EInvalid))
+func (r *NamespaceDependencyLockFilePrecedenceInput) Validate() error {
+	if r != nil && r.Precedence != nil && r.Inherit {
+		return errors.New("cannot specify both precedence and inherit", errors.WithErrorCode(errors.EInvalid))
 	}
 	return nil
 }
 
 // apply sets the field the input targets, leaving it unchanged when the input is nil.
-func (r *NamespaceDependencyLockFileIgnoredInput) apply(target **bool) error {
+func (r *NamespaceDependencyLockFilePrecedenceInput) apply(target **models.DependencyLockFilePrecedence) error {
 	if r == nil {
 		return nil
 	}
@@ -271,8 +271,8 @@ func (r *NamespaceDependencyLockFileIgnoredInput) apply(target **bool) error {
 	}
 	if r.Inherit {
 		*target = nil
-	} else if r.Ignored != nil {
-		*target = r.Ignored
+	} else if r.Precedence != nil {
+		*target = r.Precedence
 	}
 	return nil
 }
@@ -313,13 +313,13 @@ func (r *NamespaceResolver) ProviderMirrorEnabled(ctx context.Context) (*namespa
 	return nil, r.invalidNamespaceType()
 }
 
-// DependencyLockFileIgnored resolver
-func (r *NamespaceResolver) DependencyLockFileIgnored(ctx context.Context) (*namespace.DependencyLockFileIgnoredSetting, error) {
+// DependencyLockFilePrecedence resolver
+func (r *NamespaceResolver) DependencyLockFilePrecedence(ctx context.Context) (*namespace.DependencyLockFilePrecedenceSetting, error) {
 	switch v := r.result.(type) {
 	case *GroupResolver:
-		return v.DependencyLockFileIgnored(ctx)
+		return v.DependencyLockFilePrecedence(ctx)
 	case *WorkspaceResolver:
-		return v.DependencyLockFileIgnored(ctx)
+		return v.DependencyLockFilePrecedence(ctx)
 	}
 	return nil, r.invalidNamespaceType()
 }

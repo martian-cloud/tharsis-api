@@ -129,7 +129,7 @@ func (s *GroupServer) CreateGroup(ctx context.Context, req *pb.CreateGroupReques
 		}
 	}
 
-	applyDependencyLockFileIgnored(req.DependencyLockFileIgnored, &toCreate.IgnoreDependencyLockFile)
+	applyDependencyLockFilePrecedence(req.DependencyLockFilePrecedence, &toCreate.DependencyLockFilePrecedence)
 
 	if req.ParentId != nil {
 		parentID, err := s.serviceCatalog.FetchModelID(ctx, *req.ParentId)
@@ -192,7 +192,7 @@ func (s *GroupServer) UpdateGroup(ctx context.Context, req *pb.UpdateGroupReques
 		}
 	}
 
-	applyDependencyLockFileIgnored(req.DependencyLockFileIgnored, &gotGroup.IgnoreDependencyLockFile)
+	applyDependencyLockFilePrecedence(req.DependencyLockFilePrecedence, &gotGroup.DependencyLockFilePrecedence)
 
 	updatedGroup, err := s.serviceCatalog.GroupService.UpdateGroup(ctx, gotGroup)
 	if err != nil {

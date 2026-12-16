@@ -72,7 +72,7 @@ message CreateWorkspaceRequest {
   optional namespace.NamespaceDriftDetectionEnabledInput drift_detection_enabled = 8;
   map<string, string>                                    labels                  = 9;
   optional namespace.NamespaceProviderMirrorEnabledInput provider_mirror_enabled = 10;
-  optional namespace.NamespaceDependencyLockFileIgnoredInput dependency_lock_file_ignored = 11;
+  optional namespace.NamespaceDependencyLockFilePrecedenceInput dependency_lock_file_precedence = 11;
 }
 
 // UpdateWorkspaceRequest is the input for updating a Workspace.
@@ -87,7 +87,7 @@ message UpdateWorkspaceRequest {
   optional namespace.NamespaceDriftDetectionEnabledInput drift_detection_enabled = 8;
   map<string, string>                                    labels                  = 9;
   optional namespace.NamespaceProviderMirrorEnabledInput provider_mirror_enabled = 10;
-  optional namespace.NamespaceDependencyLockFileIgnoredInput dependency_lock_file_ignored = 11;
+  optional namespace.NamespaceDependencyLockFilePrecedenceInput dependency_lock_file_precedence = 11;
 }
 
 // DeleteWorkspaceRequest is the input for deleting a Workspace.

@@ -94,15 +94,15 @@ func toPBPackageVersion(packageVersion *models.PackageVersion) *pb.PackageVersio
 	}
 }
 
-// applyDependencyLockFileIgnored matches GraphQL: inherit clears the setting, ignored pins it, and anything else
-// (inherit false or no value) leaves it unchanged.
-func applyDependencyLockFileIgnored(input *pb.NamespaceDependencyLockFileIgnoredInput, target **bool) {
+// applyDependencyLockFilePrecedence matches GraphQL: inherit clears the setting, a precedence pins it, and anything
+// else (inherit false or no value) leaves it unchanged. UNSPECIFIED fails the model's validation.
+func applyDependencyLockFilePrecedence(input *pb.NamespaceDependencyLockFilePrecedenceInput, target **models.DependencyLockFilePrecedence) {
 	switch v := input.GetValue().(type) {
-	case *pb.NamespaceDependencyLockFileIgnoredInput_Inherit:
+	case *pb.NamespaceDependencyLockFilePrecedenceInput_Inherit:
 		if v.Inherit {
 			*target = nil
 		}
-	case *pb.NamespaceDependencyLockFileIgnoredInput_Ignored:
-		*target = &v.Ignored
+	case *pb.NamespaceDependencyLockFilePrecedenceInput_Precedence:
+		*target = new(enumFromPB[models.DependencyLockFilePrecedence](v.Precedence, "DEPENDENCY_LOCK_FILE_PRECEDENCE_"))
 	}
 }

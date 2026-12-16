@@ -41,11 +41,11 @@ type MovePrevious struct {
 // parent group, and is recorded as null so a change to inherited can be read from the details alone.
 type NamespaceSettings struct {
 	// RunnerTags is a pointer so an explicit empty list, which runs untagged jobs only, differs from inherited.
-	RunnerTags                *[]string `json:"runner_tags"`
-	DriftDetectionEnabled     *bool     `json:"drift_detection_enabled"`
-	ProviderMirrorEnabled     *bool     `json:"provider_mirror_enabled"`
-	OutputVisibility          *string   `json:"output_visibility"`
-	DependencyLockFileIgnored *bool     `json:"dependency_lock_file_ignored"`
+	RunnerTags                   *[]string `json:"runner_tags"`
+	DriftDetectionEnabled        *bool     `json:"drift_detection_enabled"`
+	ProviderMirrorEnabled        *bool     `json:"provider_mirror_enabled"`
+	OutputVisibility             *string   `json:"output_visibility"`
+	DependencyLockFilePrecedence *string   `json:"dependency_lock_file_precedence"`
 }
 
 // WorkspaceSettings are a workspace's settings. Its description is free text and never recorded.

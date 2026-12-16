@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<6a07d99df23914afd0507507c08b91c6>>
+ * @generated SignedSource<<455823d689e93193b009fa7a8e7bf87d>>
  * @lightSyntaxTransform
  */
 
@@ -8,12 +8,13 @@
 // @ts-nocheck
 
 import { ReaderFragment } from 'relay-runtime';
+export type NamespaceDependencyLockFilePrecedenceLevel = "configuration_first" | "configuration_only" | "workspace_first" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type WorkspaceRunSettingsFragment_workspace$data = {
-  readonly dependencyLockFileIgnored: {
+  readonly dependencyLockFilePrecedence: {
     readonly inherited: boolean;
     readonly namespacePath: string;
-    readonly value: boolean;
+    readonly value: NamespaceDependencyLockFilePrecedenceLevel;
   };
   readonly description: string;
   readonly fullPath: string;
@@ -80,9 +81,9 @@ const node: ReaderFragment = {
     {
       "alias": null,
       "args": null,
-      "concreteType": "NamespaceDependencyLockFileIgnored",
+      "concreteType": "NamespaceDependencyLockFilePrecedence",
       "kind": "LinkedField",
-      "name": "dependencyLockFileIgnored",
+      "name": "dependencyLockFilePrecedence",
       "plural": false,
       "selections": [
         {
@@ -119,6 +120,6 @@ const node: ReaderFragment = {
   "abstractKey": null
 };
 
-(node as any).hash = "cec3d97e9923d56a5beb1158cf15fe71";
+(node as any).hash = "000667eae3c0a7f93aa5ae89ddca64e3";
 
 export default node;

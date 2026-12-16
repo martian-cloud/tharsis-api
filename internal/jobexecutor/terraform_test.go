@@ -381,10 +381,11 @@ func TestResolveDependencyLockFile(t *testing.T) {
 	notFound := func(context.Context, string, io.Writer) error { return client.ErrDependencyLockFileNotFound }
 
 	tests := []struct {
-		name          string
-		jobType       models.JobType
-		moduleSource  *string
-		ignored       string
+		name         string
+		jobType      models.JobType
+		moduleSource *string
+		// precedence is the job property; "" sets configuration_first and "-" leaves it out.
+		precedence    string
 		configLock    bool
 		planFile      func(context.Context, string, io.Writer) error
 		workspaceFile func(context.Context, string, io.Writer) error
@@ -394,11 +395,24 @@ func TestResolveDependencyLockFile(t *testing.T) {
 		expectError   string
 	}{
 		{
-			name:          "plan uses the workspace lock file",
+			name:          "configuration first uses the workspace lock file when the configuration has none",
 			jobType:       models.JobPlanType,
 			workspaceFile: serve(workspaceLock),
 			expectLock:    new(workspaceLock),
 			expectUsed:    true,
+		},
+		{
+			name:       "configuration first uses the configuration lock file without downloading the workspace's",
+			jobType:    models.JobPlanType,
+			configLock: true,
+			expectLock: new(configLock),
+		},
+		{
+			name:         "configuration first uses the module lock file",
+			jobType:      models.JobPlanType,
+			moduleSource: new("registry.example.com/a/b/c"),
+			configLock:   true,
+			expectLock:   new(configLock),
 		},
 		{
 			name:          "plan without any lock file",
@@ -406,8 +420,25 @@ func TestResolveDependencyLockFile(t *testing.T) {
 			workspaceFile: notFound,
 		},
 		{
-			name:          "workspace lock file overwrites the configuration's with a warning",
+			name:          "missing property defaults to configuration first",
 			jobType:       models.JobPlanType,
+			precedence:    "-",
+			workspaceFile: serve(workspaceLock),
+			expectLock:    new(workspaceLock),
+			expectUsed:    true,
+		},
+		{
+			name:          "workspace first uses the workspace lock file",
+			jobType:       models.JobPlanType,
+			precedence:    "workspace_first",
+			workspaceFile: serve(workspaceLock),
+			expectLock:    new(workspaceLock),
+			expectUsed:    true,
+		},
+		{
+			name:          "workspace first overwrites the configuration's lock file with a warning",
+			jobType:       models.JobPlanType,
+			precedence:    "workspace_first",
 			configLock:    true,
 			workspaceFile: serve(workspaceLock),
 			expectLock:    new(workspaceLock),
@@ -415,8 +446,9 @@ func TestResolveDependencyLockFile(t *testing.T) {
 			expectUsed:    true,
 		},
 		{
-			name:          "workspace lock file overwrites the module's with a warning",
+			name:          "workspace first overwrites the module's lock file with a warning",
 			jobType:       models.JobPlanType,
+			precedence:    "workspace_first",
 			moduleSource:  new("registry.example.com/a/b/c"),
 			configLock:    true,
 			workspaceFile: serve(workspaceLock),
@@ -425,8 +457,9 @@ func TestResolveDependencyLockFile(t *testing.T) {
 			expectUsed:    true,
 		},
 		{
-			name:          "configuration lock file is used when the workspace has none",
+			name:          "workspace first uses the configuration lock file when the workspace has none",
 			jobType:       models.JobPlanType,
+			precedence:    "workspace_first",
 			configLock:    true,
 			workspaceFile: notFound,
 			expectLock:    new(configLock),
@@ -436,6 +469,18 @@ func TestResolveDependencyLockFile(t *testing.T) {
 			jobType:       models.JobPlanType,
 			workspaceFile: func(context.Context, string, io.Writer) error { return assert.AnError },
 			expectError:   "failed to download the workspace's dependency lock file",
+		},
+		{
+			name:       "configuration only never downloads the workspace's lock file",
+			jobType:    models.JobPlanType,
+			precedence: "configuration_only",
+		},
+		{
+			name:       "configuration only uses the configuration's lock file",
+			jobType:    models.JobPlanType,
+			precedence: "configuration_only",
+			configLock: true,
+			expectLock: new(configLock),
 		},
 		{
 			name:       "apply overwrites the configuration lock file with the plan's",
@@ -457,36 +502,16 @@ func TestResolveDependencyLockFile(t *testing.T) {
 			planFile: notFound,
 		},
 		{
-			name:    "plan ignoring the lock file never downloads the workspace's",
-			jobType: models.JobPlanType,
-			ignored: "true",
-		},
-		{
-			name:       "plan ignoring the lock file uses the configuration's",
-			jobType:    models.JobPlanType,
-			ignored:    "true",
-			configLock: true,
-			expectLock: new(configLock),
-		},
-		{
-			name:       "apply ignoring the lock file still uses the plan's",
+			name:       "apply with configuration only still uses the plan's",
 			jobType:    models.JobApplyType,
-			ignored:    "true",
+			precedence: "configuration_only",
 			planFile:   serve(planLock),
 			expectLock: new(planLock),
 		},
 		{
-			name:          "plan with the setting off uses the workspace lock file",
-			jobType:       models.JobPlanType,
-			ignored:       "false",
-			workspaceFile: serve(workspaceLock),
-			expectLock:    new(workspaceLock),
-			expectUsed:    true,
-		},
-		{
-			name:        "invalid ignore property fails",
+			name:        "invalid precedence property fails",
 			jobType:     models.JobPlanType,
-			ignored:     "maybe",
+			precedence:  "maybe",
 			expectError: "invalid value for job property",
 		},
 	}
@@ -523,8 +548,12 @@ func TestResolveDependencyLockFile(t *testing.T) {
 				workspace:    &pb.Workspace{Metadata: &pb.ResourceMetadata{Id: "ws-1"}},
 			}
 
-			if test.ignored != "" {
-				tw.job.Properties[jobPropertyDependencyLockFileIgnored] = test.ignored
+			switch test.precedence {
+			case "-":
+			case "":
+				tw.job.Properties[jobPropertyDependencyLockFilePrecedence] = string(models.DependencyLockFilePrecedenceConfigurationFirst)
+			default:
+				tw.job.Properties[jobPropertyDependencyLockFilePrecedence] = test.precedence
 			}
 
 			used, err := tw.resolveDependencyLockFile(ctx)

@@ -349,3 +349,6 @@ oss/
 *npm-debug.log*
 *yarn-debug.log*
 *yarn-error.log*
+
+# Dev environment state
+process-compose/.state/

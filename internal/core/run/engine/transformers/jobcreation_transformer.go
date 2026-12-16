@@ -101,9 +101,9 @@ func (t *JobCreationTransformer) createJob(ctx context.Context, run *models.Run,
 		return nil, errors.Wrap(err, "failed to get provider mirror enabled setting")
 	}
 
-	lockFileSetting, err := t.inheritedSettingsResolver.GetDependencyLockFileIgnored(ctx, ws)
+	lockFileSetting, err := t.inheritedSettingsResolver.GetDependencyLockFilePrecedence(ctx, ws)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get ignore dependency lock file setting")
+		return nil, errors.Wrap(err, "failed to get dependency lock file precedence setting")
 	}
 
 	now := time.Now().UTC()
@@ -117,8 +117,8 @@ func (t *JobCreationTransformer) createJob(ctx context.Context, run *models.Run,
 		MaxJobDuration: *ws.MaxJobDuration,
 		Tags:           runnerTagsSetting.Value,
 		Properties: map[string]string{
-			models.JobPropertyProviderMirrorEnabled:     strconv.FormatBool(providerMirrorSetting.Value),
-			models.JobPropertyDependencyLockFileIgnored: strconv.FormatBool(lockFileSetting.Value),
+			models.JobPropertyProviderMirrorEnabled:        strconv.FormatBool(providerMirrorSetting.Value),
+			models.JobPropertyDependencyLockFilePrecedence: string(lockFileSetting.Value),
 		},
 		OPAData: opaData,
 	}

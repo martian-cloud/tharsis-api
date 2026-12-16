@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<be1ae165d7039f917f70fdc736d90ab9>>
+ * @generated SignedSource<<4462d9a034f90434e4d1c8d3e18d901a>>
  * @lightSyntaxTransform
  */
 
@@ -8,11 +8,12 @@
 // @ts-nocheck
 
 import { ConcreteRequest } from 'relay-runtime';
+export type NamespaceDependencyLockFilePrecedenceLevel = "configuration_first" | "configuration_only" | "workspace_first" | "%future added value";
 export type NamespaceOutputVisibilityLevel = "direct_group_and_subgroups" | "direct_group_only" | "global" | "root_group" | "%future added value";
 export type ProblemType = "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN" | "NOT_FOUND" | "SERVICE_UNAVAILABLE" | "%future added value";
 export type UpdateWorkspaceInput = {
   clientMutationId?: string | null | undefined;
-  dependencyLockFileIgnored?: NamespaceDependencyLockFileIgnoredInput | null | undefined;
+  dependencyLockFilePrecedence?: NamespaceDependencyLockFilePrecedenceInput | null | undefined;
   description?: string | null | undefined;
   driftDetectionEnabled?: NamespaceDriftDetectionEnabledInput | null | undefined;
   id?: string | null | undefined;
@@ -26,9 +27,9 @@ export type UpdateWorkspaceInput = {
   terraformVersion?: string | null | undefined;
   workspacePath?: string | null | undefined;
 };
-export type NamespaceDependencyLockFileIgnoredInput = {
-  ignored?: boolean | null | undefined;
+export type NamespaceDependencyLockFilePrecedenceInput = {
   inherit: boolean;
+  precedence?: NamespaceDependencyLockFilePrecedenceLevel | null | undefined;
 };
 export type NamespaceDriftDetectionEnabledInput = {
   enabled?: boolean | null | undefined;
@@ -64,10 +65,10 @@ export type WorkspaceRunSettingsUpdateMutation$data = {
       readonly type: ProblemType;
     }>;
     readonly workspace: {
-      readonly dependencyLockFileIgnored: {
+      readonly dependencyLockFilePrecedence: {
         readonly inherited: boolean;
         readonly namespacePath: string;
-        readonly value: boolean;
+        readonly value: NamespaceDependencyLockFilePrecedenceLevel;
       };
       readonly fullPath: string;
       readonly maxJobDuration: number;
@@ -127,9 +128,9 @@ v5 = {
 v6 = {
   "alias": null,
   "args": null,
-  "concreteType": "NamespaceDependencyLockFileIgnored",
+  "concreteType": "NamespaceDependencyLockFilePrecedence",
   "kind": "LinkedField",
-  "name": "dependencyLockFileIgnored",
+  "name": "dependencyLockFilePrecedence",
   "plural": false,
   "selections": [
     {
@@ -271,16 +272,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "adb13c23d4b4f0af7acffb832c5759f9",
+    "cacheID": "d25e8b1e779807ea9d3a571b3e533b31",
     "id": null,
     "metadata": {},
     "name": "WorkspaceRunSettingsUpdateMutation",
     "operationKind": "mutation",
-    "text": "mutation WorkspaceRunSettingsUpdateMutation(\n  $input: UpdateWorkspaceInput!\n) {\n  updateWorkspace(input: $input) {\n    workspace {\n      fullPath\n      maxJobDuration\n      terraformVersion\n      preventDestroyPlan\n      dependencyLockFileIgnored {\n        inherited\n        namespacePath\n        value\n      }\n      id\n    }\n    problems {\n      message\n      field\n      type\n    }\n  }\n}\n"
+    "text": "mutation WorkspaceRunSettingsUpdateMutation(\n  $input: UpdateWorkspaceInput!\n) {\n  updateWorkspace(input: $input) {\n    workspace {\n      fullPath\n      maxJobDuration\n      terraformVersion\n      preventDestroyPlan\n      dependencyLockFilePrecedence {\n        inherited\n        namespacePath\n        value\n      }\n      id\n    }\n    problems {\n      message\n      field\n      type\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "0e7df6ed4c7ac46fb12134c48036e49c";
+(node as any).hash = "90f18202245fec9b442bbb657937feba";
 
 export default node;
