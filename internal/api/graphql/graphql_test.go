@@ -13,14 +13,17 @@ import (
 
 	"github.com/graph-gophers/graphql-go"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	complexity "gitlab.com/infor-cloud/martian-cloud/tharsis/graphql-query-complexity"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/graphql/loader"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/graphql/resolver"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/graphql/schema"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/ratelimit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
+	pkgratelimit "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/ratelimit"
 )
 
 type panickingResolver struct{}
@@ -44,20 +47,24 @@ func TestHTTPHandler_ServeHTTP_PanicSanitizedAndLogged(t *testing.T) {
 	calculator, err := complexity.NewCalculator(schema.AST(), &complexityOpts)
 	require.NoError(t, err)
 
+	limiter := ratelimit.NewMockLimiter(t)
+	limiter.On("Take", mock.Anything, ratelimit.GraphQL, "anonymous-10.0.0.1", mock.Anything).Return(&pkgratelimit.Result{Allowed: true, Limit: 4000})
+
 	h := &httpHandler{
-		schema: schema,
-		logger: log,
+		schema:      schema,
+		logger:      log,
+		rateLimiter: limiter,
 		ctxGenerator: &contextGenerator{
 			resolverState: &resolver.State{Logger: log},
 			loaders:       loader.NewCollection(),
 		},
 		queryComplexityCalculator: calculator,
-		maxGraphqlComplexity:      0, // disables rate limiting; the rate-limit store is never touched
+		maxGraphqlComplexity:      4000,
 		maxBodySize:               1 << 20,
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader(`{"query":"{ boom }"}`))
-	req = req.WithContext(auth.WithSubject(context.Background(), "test-subject"))
+	req = req.WithContext(auth.WithClientIP(context.Background(), "10.0.0.1"))
 	rec := httptest.NewRecorder()
 
 	require.NotPanics(t, func() { h.ServeHTTP(rec, req) })
@@ -498,6 +505,63 @@ func (w *measurer) collect(sels []*sel, set *measuredSet) {
 				set.keys[fmt.Sprintf("r%d", i)] = true
 			}
 		}
+	}
+}
+
+type helloResolver struct{}
+
+func (*helloResolver) Hello() string { return "hello" }
+
+func TestCalculateQueryComplexity(t *testing.T) {
+	tests := []struct {
+		name            string
+		result          *pkgratelimit.Result
+		expectThrottled bool
+		expectRemaining int
+	}{
+		{
+			name:            "allowed",
+			result:          &pkgratelimit.Result{Allowed: true, Limit: 100, Remaining: 99},
+			expectRemaining: 99,
+		},
+		{
+			name:            "throttled",
+			result:          &pkgratelimit.Result{Limit: 100, Remaining: 0},
+			expectThrottled: true,
+		},
+		{
+			// As when the store is down: clients pacing on remaining mustn't back off.
+			name:            "unchecked result reports a full bucket",
+			result:          &pkgratelimit.Result{Allowed: true},
+			expectRemaining: 100,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			log, _ := logger.NewForTest()
+
+			schema := graphql.MustParseSchema(`schema { query: Query } type Query { hello: String! }`, &helloResolver{})
+			complexityOpts := complexity.DefaultOptions()
+			calculator, err := complexity.NewCalculator(schema.AST(), &complexityOpts)
+			require.NoError(t, err)
+
+			limiter := ratelimit.NewMockLimiter(t)
+			limiter.On("Take", mock.Anything, ratelimit.GraphQL, "alice", mock.Anything).Return(test.result)
+
+			h := &httpHandler{
+				logger:                    log,
+				rateLimiter:               limiter,
+				queryComplexityCalculator: calculator,
+				maxGraphqlComplexity:      100,
+			}
+
+			result, err := h.calculateQueryComplexity(context.Background(), query{Query: "{ hello }"}, "alice")
+			require.NoError(t, err)
+			assert.Equal(t, test.expectThrottled, result.Throttled)
+			assert.Equal(t, test.expectRemaining, result.Remaining)
+			assert.Equal(t, 100, result.MaxQueryCost)
+		})
 	}
 }
 

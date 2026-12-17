@@ -4,13 +4,8 @@ package plugin
 import (
 	"context"
 	"fmt"
-	"os"
 	"strconv"
-	"time"
 
-	"github.com/gomodule/redigo/redis"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/go-limiter/memorystore"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/go-redisstore"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/email/plunk"
@@ -19,7 +14,6 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin/email"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin/llm"
 	llmbedrock "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin/llm/bedrock"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin/ratelimitstore"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin/secret"
 	secretawskms "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin/secret/awskms"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
@@ -31,6 +25,9 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/objectstore"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/objectstore/aws"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/objectstore/filesystem"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/ratelimit"
+	ratelimitmemory "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/ratelimit/memory"
+	ratelimitredis "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/ratelimit/redis"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/signingkey"
 	signingkeyawskms "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/signingkey/awskms"
 	signingkeymemory "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/signingkey/memory"
@@ -38,14 +35,13 @@ import (
 
 // Catalog contains the available plugins
 type Catalog struct {
-	ObjectStore           objectstore.ObjectStore
-	SigningKeyProvider    signingkey.Provider
-	GraphqlRateLimitStore ratelimitstore.Store
-	HTTPRateLimitStore    ratelimitstore.Store
-	SecretManager         secret.Manager
-	EmailProvider         email.Provider
-	LLMClient             llm.Client
-	AdminLogTailStore     logstore.Store
+	ObjectStore        objectstore.ObjectStore
+	SigningKeyProvider signingkey.Provider
+	RateLimitStore     ratelimit.Store
+	SecretManager      secret.Manager
+	EmailProvider      email.Provider
+	LLMClient          llm.Client
+	AdminLogTailStore  logstore.Store
 }
 
 // NewCatalog creates a new Catalog
@@ -60,15 +56,7 @@ func NewCatalog(ctx context.Context, logger logger.Logger, cfg *config.Config) (
 		return nil, fmt.Errorf("failed to initialize signing key provider plugin: %v", err)
 	}
 
-	graphqlRateLimitStore, err := newRateLimitStore(ctx, logger,
-		cfg.RateLimitStorePluginType, cfg.RateLimitStorePluginData, cfg.MaxGraphQLComplexity)
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize rate limit store plugin: %v", err)
-	}
-
-	// An authenticated request count as 1 unit; an unauthenticated request generally counts for more than 1 unit.
-	httpRateLimitStore, err := newRateLimitStore(ctx, logger,
-		cfg.RateLimitStorePluginType, cfg.RateLimitStorePluginData, cfg.HTTPRateLimit)
+	rateLimitStore, err := newRateLimitStore(ctx, cfg.RateLimitStorePluginType, cfg.RateLimitStorePluginData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize rate limit store plugin: %v", err)
 	}
@@ -94,22 +82,26 @@ func NewCatalog(ctx context.Context, logger logger.Logger, cfg *config.Config) (
 	}
 
 	return &Catalog{
-		ObjectStore:           objectStore,
-		SigningKeyProvider:    signingKeyProvider,
-		GraphqlRateLimitStore: graphqlRateLimitStore,
-		HTTPRateLimitStore:    httpRateLimitStore,
-		SecretManager:         secretManager,
-		EmailProvider:         emailProvider,
-		LLMClient:             llmClient,
-		AdminLogTailStore:     adminLogTailStore,
+		ObjectStore:        objectStore,
+		SigningKeyProvider: signingKeyProvider,
+		RateLimitStore:     rateLimitStore,
+		SecretManager:      secretManager,
+		EmailProvider:      emailProvider,
+		LLMClient:          llmClient,
+		AdminLogTailStore:  adminLogTailStore,
 	}, nil
 }
 
-// newRateLimiterStore takes config and determines the cache type
-func newRateLimitStore(_ context.Context, logger logger.Logger, pluginType string, pluginData map[string]string,
-	tokenLimit int) (ratelimitstore.Store, error) {
-	tokenLimit64 := uint64(tokenLimit)
+// Close releases the plugins' resources, once the servers have stopped using them.
+func (c *Catalog) Close() error {
+	if err := c.RateLimitStore.Close(); err != nil {
+		return fmt.Errorf("failed to close rate limit store: %w", err)
+	}
+	return nil
+}
 
+// newRateLimitStore creates the rate limit store for the configured plugin type. Every rate limiter shares it.
+func newRateLimitStore(ctx context.Context, pluginType string, pluginData map[string]string) (ratelimit.Store, error) {
 	switch pluginType {
 	case "redis":
 		endpoint, ok := pluginData["redis_endpoint"]
@@ -117,39 +109,9 @@ func newRateLimitStore(_ context.Context, logger logger.Logger, pluginType strin
 			return nil, errors.New("'redis_endpoint' is required when using the redis rate limit store")
 		}
 
-		pool := &redis.Pool{
-			MaxIdle:   80,
-			MaxActive: 1000,
-			Dial: func() (redis.Conn, error) {
-				conn, err := redis.DialURL(endpoint, redis.DialConnectTimeout(time.Second*30))
-				if err != nil {
-					logger.Errorf("Failed to connect to redis rate limit store at endpoint %s: %v", endpoint, err)
-					os.Exit(1)
-				}
-				return conn, err
-			},
-		}
-
-		redis, err := redisstore.NewWithPool(&redisstore.Config{
-			Tokens:   uint64(tokenLimit64),
-			Interval: time.Second,
-		}, pool)
-		if err != nil {
-			return nil, err
-		}
-
-		return redis, nil
+		return ratelimitredis.New(endpoint)
 	case "memory":
-		store := &memorystore.Config{
-			Tokens:   uint64(tokenLimit64),
-			Interval: time.Second,
-		}
-		mem, err := memorystore.New(store)
-		if err != nil {
-			return nil, err
-		}
-
-		return mem, nil
+		return ratelimitmemory.New(ctx), nil
 	default:
 		return nil, errors.New(
 			"The specified rate limit store type %q is not currently supported",

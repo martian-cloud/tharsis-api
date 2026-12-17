@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
@@ -33,9 +34,11 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/maintenance"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/ratelimit"
 	terrs "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/ratelimit/memory"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
@@ -1120,6 +1123,7 @@ func TestCreateOIDCToken(t *testing.T) {
 					return mockTokenVerifier
 				},
 				secretMaxExpirationDays: 90,
+				failedLoginLimiter:      newDisabledFailedLoginLimiter(t),
 			}
 
 			resp, err := service.CreateOIDCToken(ctx, &CreateOIDCTokenInput{ServiceAccountPublicID: test.serviceAccount, Token: test.token})
@@ -1139,6 +1143,154 @@ func TestCreateOIDCToken(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCreateOIDCTokenFailedLoginLimit(t *testing.T) {
+	keys := createKeyPair(t)
+	issuer := "https://test.tharsis"
+	serviceAccountID := "d4a94ff5-154e-4758-8039-55e2147fa154"
+	serviceAccount := &models.ServiceAccount{
+		Metadata:          models.ResourceMetadata{ID: serviceAccountID, TRN: trn.TypeServiceAccount.Build("groupA/sa")},
+		Name:              "sa",
+		OIDCTrustPolicies: []models.OIDCTrustPolicy{{Issuer: issuer, BoundClaims: map[string]string{"sub": "good"}}},
+	}
+	goodToken := createJWT(t, keys.priv, keys.pub.KeyID(), issuer, "good", time.Now().Add(time.Minute))
+	badToken := createJWT(t, keys.priv, keys.pub.KeyID(), issuer, "bad", time.Now().Add(time.Minute))
+	expiredToken := createJWT(t, keys.priv, keys.pub.KeyID(), issuer, "good", time.Now().Add(-time.Minute))
+	// outageToken can't be checked, as when the issuer's keys can't be fetched.
+	outageToken := createJWT(t, keys.priv, keys.pub.KeyID(), issuer, "outage", time.Now().Add(time.Minute))
+
+	// newService limits OIDC logins to 2 failures; its verifier accepts only goodToken.
+	newService := func(t *testing.T, dbClient *db.Client, jwtKeyManager sign.JWTKeyManager) *service {
+		testLogger, _ := logger.NewForTest()
+		failedLoginLimiter, err := ratelimit.NewFailedLoginLimiter(&config.Config{
+			FailedLoginCredentialsRateLimitCapacity:   20,
+			FailedLoginCredentialsRateLimitRefillRate: 1.0 / 60,
+			FailedLoginOIDCRateLimitCapacity:          2,
+			FailedLoginOIDCRateLimitRefillRate:        1.0 / 60,
+			FailedLoginIPRateLimitCapacity:            20,
+			FailedLoginIPRateLimitRefillRate:          1.0 / 30,
+		}, memory.New(t.Context()), testLogger)
+		require.NoError(t, err)
+
+		verifier := auth.NewMockOIDCTokenVerifier(t)
+		verifier.On("VerifyToken", mock.Anything, string(goodToken), mock.Anything).Return(nil, nil).Maybe()
+		verifier.On("VerifyToken", mock.Anything, string(badToken), mock.Anything).
+			Return(nil, terrs.New("sub claim does not match", terrs.WithErrorCode(terrs.EUnauthorized))).Maybe()
+		verifier.On("VerifyToken", mock.Anything, string(outageToken), mock.Anything).
+			Return(nil, errors.New("failed to load key set for issuer")).Maybe()
+
+		return &service{
+			logger:        testLogger,
+			dbClient:      dbClient,
+			jwtKeyManager: jwtKeyManager,
+			buildOIDCTokenVerifier: func(context.Context, []string, auth.OpenIDConfigFetcher) auth.OIDCTokenVerifier {
+				return verifier
+			},
+			failedLoginLimiter: failedLoginLimiter,
+		}
+	}
+	loginFrom := func(ctx context.Context, svc *service, token []byte) error {
+		_, err := svc.CreateOIDCToken(ctx, &CreateOIDCTokenInput{
+			ServiceAccountPublicID: gid.ToGlobalID(types.ServiceAccountModelType, serviceAccountID),
+			Token:                  token,
+		})
+		return err
+	}
+	login := func(svc *service, token []byte) error {
+		return loginFrom(t.Context(), svc, token)
+	}
+
+	t.Run("blocks after failed attempts, even with a valid token", func(t *testing.T) {
+		mockServiceAccounts := db.NewMockServiceAccounts(t)
+		mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(serviceAccount, nil)
+		// The mock fails the test if a token is generated for the blocked attempt.
+		svc := newService(t, &db.Client{ServiceAccounts: mockServiceAccounts}, sign.NewMockJWTKeyManager(t))
+
+		invalid := login(svc, badToken)
+		require.Error(t, invalid)
+		require.Error(t, login(svc, badToken))
+
+		require.Error(t, login(svc, goodToken))
+		// The error echoes the token's claims, so the same token is compared.
+		blocked := login(svc, badToken)
+		assert.Equal(t, invalid.Error(), blocked.Error(), "a block looks the same as an invalid token")
+		assert.Equal(t, terrs.EUnauthorized, terrs.ErrorCode(blocked))
+	})
+
+	t.Run("untrusted issuers count", func(t *testing.T) {
+		untrusted := createJWT(t, keys.priv, keys.pub.KeyID(), "https://other.issuer", "good", time.Now().Add(time.Minute))
+		mockServiceAccounts := db.NewMockServiceAccounts(t)
+		mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(serviceAccount, nil)
+		// The mock fails the test if a token is generated for the blocked attempt.
+		svc := newService(t, &db.Client{ServiceAccounts: mockServiceAccounts}, sign.NewMockJWTKeyManager(t))
+
+		require.Error(t, login(svc, untrusted))
+		require.Error(t, login(svc, untrusted))
+		require.Error(t, login(svc, goodToken))
+	})
+
+	t.Run("unknown service accounts share one bucket per IP", func(t *testing.T) {
+		mockServiceAccounts := db.NewMockServiceAccounts(t)
+		mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, mock.Anything).Return(nil, nil)
+		svc := newService(t, &db.Client{ServiceAccounts: mockServiceAccounts}, sign.NewMockJWTKeyManager(t))
+		attacker := auth.WithClientIP(t.Context(), "10.0.0.1")
+
+		for i := 0; i < 3; i++ {
+			_, err := svc.CreateOIDCToken(attacker, &CreateOIDCTokenInput{
+				ServiceAccountPublicID: gid.ToGlobalID(types.ServiceAccountModelType, fmt.Sprintf("missing-%d", i)),
+				Token:                  goodToken,
+			})
+			require.Error(t, err)
+		}
+		mockServiceAccounts.AssertNumberOfCalls(t, "GetServiceAccountByID", 3)
+	})
+
+	t.Run("failures from another IP don't block the owner", func(t *testing.T) {
+		mockServiceAccounts := db.NewMockServiceAccounts(t)
+		mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(serviceAccount, nil)
+		mockJWTKeyManager := sign.NewMockJWTKeyManager(t)
+		mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte("signedtoken"), nil).Once()
+		mockNamespaces := db.NewMockNamespaces(t)
+		mockAuditOutbox := db.NewMockAuditEventOutbox(t)
+		expectLoginAuditEvent(t, mockNamespaces, mockAuditOutbox, serviceAccountID, "groupA", "oidc_token")
+		svc := newService(t, &db.Client{
+			ServiceAccounts:  mockServiceAccounts,
+			Namespaces:       mockNamespaces,
+			AuditEventOutbox: mockAuditOutbox,
+		}, mockJWTKeyManager)
+
+		for i := 0; i < 3; i++ {
+			require.Error(t, loginFrom(auth.WithClientIP(t.Context(), "10.0.0.1"), svc, badToken))
+		}
+		require.NoError(t, loginFrom(auth.WithClientIP(t.Context(), "10.0.0.2"), svc, goodToken))
+	})
+
+	t.Run("lookup errors, expired tokens and issuer outages don't count", func(t *testing.T) {
+		mockServiceAccounts := db.NewMockServiceAccounts(t)
+		mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(nil, errors.New("db down")).Times(3)
+		mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(serviceAccount, nil).Times(4)
+		mockJWTKeyManager := sign.NewMockJWTKeyManager(t)
+		mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte("signedtoken"), nil).Once()
+		mockNamespaces := db.NewMockNamespaces(t)
+		mockAuditOutbox := db.NewMockAuditEventOutbox(t)
+		expectLoginAuditEvent(t, mockNamespaces, mockAuditOutbox, serviceAccountID, "groupA", "oidc_token")
+		svc := newService(t, &db.Client{
+			ServiceAccounts:  mockServiceAccounts,
+			Namespaces:       mockNamespaces,
+			AuditEventOutbox: mockAuditOutbox,
+		}, mockJWTKeyManager)
+
+		// More than the limit of 2 of each.
+		for i := 0; i < 3; i++ {
+			require.Error(t, login(svc, goodToken), "lookup error %d", i+1)
+			require.Error(t, login(svc, expiredToken), "expired token %d", i+1)
+		}
+		for i := 0; i < 3; i++ {
+			require.Error(t, login(svc, outageToken), "issuer outage %d", i+1)
+		}
+		require.NoError(t, login(svc, goodToken))
+	})
 }
 
 func TestCreateClientCredentialsToken(t *testing.T) {
@@ -1275,9 +1427,10 @@ func TestCreateClientCredentialsToken(t *testing.T) {
 			}
 
 			service := &service{
-				logger:        testLogger,
-				dbClient:      dbClient,
-				jwtKeyManager: mockJWTKeyManager,
+				logger:             testLogger,
+				dbClient:           dbClient,
+				jwtKeyManager:      mockJWTKeyManager,
+				failedLoginLimiter: newDisabledFailedLoginLimiter(t),
 			}
 
 			response, err := service.CreateClientCredentialsToken(ctx, test.input)
@@ -1292,6 +1445,173 @@ func TestCreateClientCredentialsToken(t *testing.T) {
 			assert.Equal(t, int32(serviceAccountLoginDuration.Seconds()), response.ExpiresIn)
 		})
 	}
+}
+
+func TestCreateClientCredentialsTokenFailedLoginLimit(t *testing.T) {
+	serviceAccountID := "12345678-1234-1234-1234-123456789012"
+	serviceAccountGID := gid.ToGlobalID(types.ServiceAccountModelType, serviceAccountID)
+	serviceAccountTRN := trn.TypeServiceAccount.Build("group-123/test-sa")
+	clientSecret := "test-secret"
+
+	serviceAccount := &models.ServiceAccount{
+		Metadata: models.ResourceMetadata{ID: serviceAccountID, TRN: serviceAccountTRN},
+		Name:     "test-sa",
+		GroupID:  "group-123",
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(clientSecret), bcrypt.MinCost)
+	require.NoError(t, err)
+	serviceAccount.ClientSecretHash = ptr.String(string(hash))
+
+	newService := func(t *testing.T, dbClient *db.Client, jwtKeyManager sign.JWTKeyManager) *service {
+		testLogger, _ := logger.NewForTest()
+		failedLoginLimiter, err := ratelimit.NewFailedLoginLimiter(&config.Config{
+			FailedLoginCredentialsRateLimitCapacity:   2,
+			FailedLoginCredentialsRateLimitRefillRate: 1.0 / 60,
+			FailedLoginOIDCRateLimitCapacity:          2,
+			FailedLoginOIDCRateLimitRefillRate:        1.0 / 60,
+			FailedLoginIPRateLimitCapacity:            20,
+			FailedLoginIPRateLimitRefillRate:          1.0 / 30,
+		}, memory.New(t.Context()), testLogger)
+		require.NoError(t, err)
+		return &service{
+			logger:             testLogger,
+			dbClient:           dbClient,
+			jwtKeyManager:      jwtKeyManager,
+			failedLoginLimiter: failedLoginLimiter,
+		}
+	}
+
+	t.Run("blocks after failed attempts, even with the right secret", func(t *testing.T) {
+		mockServiceAccounts := db.NewMockServiceAccounts(t)
+		mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(serviceAccount, nil)
+		mockServiceAccounts.On("GetServiceAccountByTRN", mock.Anything, serviceAccountTRN).Return(serviceAccount, nil)
+		// The mock fails the test if a token is generated for the blocked attempt.
+		svc := newService(t, &db.Client{ServiceAccounts: mockServiceAccounts}, sign.NewMockJWTKeyManager(t))
+
+		attempts := []CreateClientCredentialsTokenInput{
+			{ClientID: serviceAccountGID, ClientSecret: "wrong"},
+			// The TRN counts against the same service account as the global ID.
+			{ClientID: serviceAccountTRN, ClientSecret: "wrong"},
+			{ClientID: serviceAccountGID, ClientSecret: clientSecret},
+		}
+		for _, input := range attempts {
+			_, err := svc.CreateClientCredentialsToken(t.Context(), &input)
+			assert.Equal(t, errFailedCreateClientCredentialsToken, err)
+		}
+	})
+
+	t.Run("failures from another IP don't block the owner", func(t *testing.T) {
+		mockServiceAccounts := db.NewMockServiceAccounts(t)
+		mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(serviceAccount, nil)
+		mockJWTKeyManager := sign.NewMockJWTKeyManager(t)
+		mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte("test-token"), nil).Once()
+		mockNamespaces := db.NewMockNamespaces(t)
+		mockAuditOutbox := db.NewMockAuditEventOutbox(t)
+		expectLoginAuditEvent(t, mockNamespaces, mockAuditOutbox, serviceAccountID, "group-123", "client_secret")
+
+		svc := newService(t, &db.Client{
+			ServiceAccounts:  mockServiceAccounts,
+			Namespaces:       mockNamespaces,
+			AuditEventOutbox: mockAuditOutbox,
+		}, mockJWTKeyManager)
+		attacker := auth.WithClientIP(t.Context(), "10.0.0.1")
+		owner := auth.WithClientIP(t.Context(), "10.0.0.2")
+
+		for i := 0; i < 3; i++ {
+			_, err := svc.CreateClientCredentialsToken(attacker,
+				&CreateClientCredentialsTokenInput{ClientID: serviceAccountGID, ClientSecret: "wrong"})
+			assert.Equal(t, errFailedCreateClientCredentialsToken, err)
+		}
+		_, err := svc.CreateClientCredentialsToken(owner,
+			&CreateClientCredentialsTokenInput{ClientID: serviceAccountGID, ClientSecret: clientSecret})
+		require.NoError(t, err)
+	})
+
+	t.Run("client secret failures don't use up the IP's limit", func(t *testing.T) {
+		mockServiceAccounts := db.NewMockServiceAccounts(t)
+		mockServiceAccounts.On("GetServiceAccountByTRN", mock.Anything, mock.Anything).Return(nil, nil)
+		mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(serviceAccount, nil)
+		mockJWTKeyManager := sign.NewMockJWTKeyManager(t)
+		mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte("test-token"), nil).Once()
+		mockNamespaces := db.NewMockNamespaces(t)
+		mockAuditOutbox := db.NewMockAuditEventOutbox(t)
+		expectLoginAuditEvent(t, mockNamespaces, mockAuditOutbox, serviceAccountID, "group-123", "client_secret")
+
+		svc := newService(t, &db.Client{
+			ServiceAccounts:  mockServiceAccounts,
+			Namespaces:       mockNamespaces,
+			AuditEventOutbox: mockAuditOutbox,
+		}, mockJWTKeyManager)
+		ctx := auth.WithClientIP(t.Context(), "10.0.0.1")
+
+		// More failures from one IP, across client IDs, than the IP limit of 20 allows.
+		for i := 0; i < 25; i++ {
+			_, err := svc.CreateClientCredentialsToken(ctx, &CreateClientCredentialsTokenInput{
+				ClientID: trn.TypeServiceAccount.Build(fmt.Sprintf("group-123/missing-%d", i)), ClientSecret: "wrong",
+			})
+			assert.Equal(t, errFailedCreateClientCredentialsToken, err)
+		}
+
+		_, err := svc.CreateClientCredentialsToken(ctx,
+			&CreateClientCredentialsTokenInput{ClientID: serviceAccountGID, ClientSecret: clientSecret})
+		require.NoError(t, err)
+	})
+
+	t.Run("disabled client credentials count", func(t *testing.T) {
+		disabled := *serviceAccount
+		disabled.ClientSecretHash = nil
+		mockServiceAccounts := db.NewMockServiceAccounts(t)
+		mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(&disabled, nil).Times(3)
+		mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(serviceAccount, nil).Once()
+		// The mock fails the test if a token is generated for the blocked attempt.
+		svc := newService(t, &db.Client{ServiceAccounts: mockServiceAccounts}, sign.NewMockJWTKeyManager(t))
+
+		for i := 0; i < 2; i++ {
+			_, err := svc.CreateClientCredentialsToken(t.Context(),
+				&CreateClientCredentialsTokenInput{ClientID: serviceAccountGID, ClientSecret: clientSecret})
+			assert.Equal(t, errFailedCreateClientCredentialsToken, err)
+		}
+		// Blocked, even once the credentials are enabled.
+		for i := 0; i < 2; i++ {
+			_, err := svc.CreateClientCredentialsToken(t.Context(),
+				&CreateClientCredentialsTokenInput{ClientID: serviceAccountGID, ClientSecret: clientSecret})
+			assert.Equal(t, errFailedCreateClientCredentialsToken, err)
+		}
+	})
+
+	t.Run("blocks unknown client IDs the same way", func(t *testing.T) {
+		mockServiceAccounts := db.NewMockServiceAccounts(t)
+		mockServiceAccounts.On("GetServiceAccountByTRN", mock.Anything, serviceAccountTRN).Return(nil, nil).Times(3)
+		svc := newService(t, &db.Client{ServiceAccounts: mockServiceAccounts}, sign.NewMockJWTKeyManager(t))
+
+		for i := 0; i < 3; i++ {
+			_, err := svc.CreateClientCredentialsToken(t.Context(),
+				&CreateClientCredentialsTokenInput{ClientID: serviceAccountTRN, ClientSecret: "wrong"})
+			assert.Equal(t, errFailedCreateClientCredentialsToken, err)
+		}
+	})
+
+	t.Run("successful logins do not count", func(t *testing.T) {
+		mockServiceAccounts := db.NewMockServiceAccounts(t)
+		mockServiceAccounts.On("GetServiceAccountByID", mock.Anything, serviceAccountID).Return(serviceAccount, nil)
+		mockJWTKeyManager := sign.NewMockJWTKeyManager(t)
+		mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte("test-token"), nil)
+		mockNamespaces := db.NewMockNamespaces(t)
+		mockAuditOutbox := db.NewMockAuditEventOutbox(t)
+		expectLoginAuditEvent(t, mockNamespaces, mockAuditOutbox, serviceAccountID, "group-123", "client_secret")
+
+		svc := newService(t, &db.Client{
+			ServiceAccounts:  mockServiceAccounts,
+			Namespaces:       mockNamespaces,
+			AuditEventOutbox: mockAuditOutbox,
+		}, mockJWTKeyManager)
+
+		for i := 0; i < 3; i++ {
+			_, err := svc.CreateClientCredentialsToken(t.Context(),
+				&CreateClientCredentialsTokenInput{ClientID: serviceAccountGID, ClientSecret: clientSecret})
+			require.NoError(t, err, "login %d", i+1)
+		}
+	})
 }
 
 func TestCreateClientCredentialsTokenFailsWhenLoginIsNotAudited(t *testing.T) {
@@ -1320,7 +1640,8 @@ func TestCreateClientCredentialsTokenFailsWhenLoginIsNotAudited(t *testing.T) {
 			ServiceAccounts: mockServiceAccounts,
 			Namespaces:      mockNamespaces,
 		},
-		jwtKeyManager: mockJWTKeyManager,
+		jwtKeyManager:      mockJWTKeyManager,
+		failedLoginLimiter: newDisabledFailedLoginLimiter(t),
 	}
 
 	response, err := service.CreateClientCredentialsToken(t.Context(), &CreateClientCredentialsTokenInput{
@@ -1633,6 +1954,14 @@ func FuzzExtractClaimsFromToken(f *testing.F) {
 			assert.Equal(t, json.Number(strconv.FormatInt(exp.Unix(), 10)), claims["exp"])
 		}
 	})
+}
+
+// newDisabledFailedLoginLimiter allows every login and runs its credential check.
+func newDisabledFailedLoginLimiter(t *testing.T) ratelimit.FailedLoginLimiter {
+	limiter := ratelimit.NewMockFailedLoginLimiter(t)
+	limiter.On("Do", mock.Anything, mock.Anything, mock.Anything).
+		Return(func(_ context.Context, _ ratelimit.LoginKey, fn func() error) error { return fn() }).Maybe()
+	return limiter
 }
 
 // A caller with no access to a resource gets the caller's denial for a missing ID and for an existing

@@ -1,12 +1,14 @@
 package plugin
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/ratelimit"
 )
 
 func TestNewAdminLogTailStore(t *testing.T) {
@@ -41,18 +43,30 @@ func TestNewAdminLogTailStore(t *testing.T) {
 }
 
 func TestNewRateLimitStore(t *testing.T) {
-	lg, _ := logger.NewForTest()
-
 	t.Run("memory backend", func(t *testing.T) {
-		store, err := newRateLimitStore(t.Context(), lg, "memory", nil, 100)
+		store, err := newRateLimitStore(t.Context(), "memory", nil)
 		require.NoError(t, err)
 		assert.NotNil(t, store)
 	})
 
 	t.Run("unknown type errors", func(t *testing.T) {
-		store, err := newRateLimitStore(t.Context(), lg, "bogus", nil, 100)
+		store, err := newRateLimitStore(t.Context(), "bogus", nil)
 		assert.Error(t, err)
 		assert.Nil(t, store)
+	})
+}
+
+func TestCatalogClose(t *testing.T) {
+	t.Run("closes the rate limit store", func(t *testing.T) {
+		store := ratelimit.NewMockStore(t)
+		store.On("Close").Return(nil).Once()
+		assert.NoError(t, (&Catalog{RateLimitStore: store}).Close())
+	})
+
+	t.Run("returns the store's error", func(t *testing.T) {
+		store := ratelimit.NewMockStore(t)
+		store.On("Close").Return(errors.New("connection reset")).Once()
+		assert.EqualError(t, (&Catalog{RateLimitStore: store}).Close(), "failed to close rate limit store: connection reset")
 	})
 }
 

@@ -18,28 +18,37 @@ import (
 )
 
 const (
-	defaultServerPort                       = "8000"
-	defaultGRPCServerPort                   = "50051"
-	defaultPrometheusServerPort             = "9090"
-	envOidcProviderConfigPrefix             = "THARSIS_OAUTH_PROVIDERS_"
-	envRunnerConfigPrefix                   = "THARSIS_INTERNAL_RUNNERS_"
-	envFederatedRegistryTrustPolicyName     = "THARSIS_FEDERATED_REGISTRY_TRUST_POLICIES"
-	defaultMaxGraphQLComplexity             = 0
-	defaultRateLimitStorePluginType         = "memory"
-	defaultAdminLogTailStorePluginType      = "noop"
-	defaultMaxGRPCRecvMsgSize               = 1024 * 1024 * 64   // 64 MiB
-	defaultMaxGraphQLRequestBodySize        = 1024 * 1024 * 64   // 64 MiB
-	defaultModuleRegistryMaxUploadSize      = 1024 * 1024 * 128  // 128 MiB
-	defaultPlanMaxUploadSize                = 1024 * 1024 * 1024 // 1 GiB
-	defaultStateVersionMaxUploadSize        = 1024 * 1024 * 1024 // 1 GiB
-	defaultVCSRepositorySizeLimit           = 1024 * 1024 * 5    // 5 MebiBytes in bytes.
-	defaultAsyncTaskTimeout                 = 180                // seconds
-	defaultDBAutoMigrateEnabled             = true
-	defaultOtelTraceEnabled                 = false
-	defaultHTTPRateLimit                    = 60 // in calls per second
-	defaultTerraformCLIVersions             = ">= 1.0.0"
-	defaultWorkspaceAssessmentIntervalHours = 24
-	defaultEmailEphemeralRetentionDays      = 7
+	defaultServerPort                                = "8000"
+	defaultGRPCServerPort                            = "50051"
+	defaultPrometheusServerPort                      = "9090"
+	envOidcProviderConfigPrefix                      = "THARSIS_OAUTH_PROVIDERS_"
+	envRunnerConfigPrefix                            = "THARSIS_INTERNAL_RUNNERS_"
+	envFederatedRegistryTrustPolicyName              = "THARSIS_FEDERATED_REGISTRY_TRUST_POLICIES"
+	defaultMaxGraphQLComplexity                      = 0
+	defaultRateLimitStorePluginType                  = "memory"
+	defaultAdminLogTailStorePluginType               = "noop"
+	defaultMaxGRPCRecvMsgSize                        = 1024 * 1024 * 64   // 64 MiB
+	defaultMaxGraphQLRequestBodySize                 = 1024 * 1024 * 64   // 64 MiB
+	defaultModuleRegistryMaxUploadSize               = 1024 * 1024 * 128  // 128 MiB
+	defaultPlanMaxUploadSize                         = 1024 * 1024 * 1024 // 1 GiB
+	defaultStateVersionMaxUploadSize                 = 1024 * 1024 * 1024 // 1 GiB
+	defaultVCSRepositorySizeLimit                    = 1024 * 1024 * 5    // 5 MebiBytes in bytes.
+	defaultAsyncTaskTimeout                          = 180                // seconds
+	defaultDBAutoMigrateEnabled                      = true
+	defaultOtelTraceEnabled                          = false
+	defaultHTTPRateLimitCapacity                     = 90       // largest burst, in requests
+	defaultHTTPRateLimitRefillRate                   = 30       // sustained rate, in requests per second
+	defaultGraphQLRateLimitCapacity                  = 4000     // largest burst, in query cost
+	defaultGraphQLRateLimitRefillRate                = 4000     // sustained rate, in query cost per second
+	defaultFailedLoginCredentialsRateLimitCapacity   = 5        // failed attempts allowed in a burst, per account and IP
+	defaultFailedLoginCredentialsRateLimitRefillRate = 1.0 / 60 // one more attempt each minute
+	defaultFailedLoginOIDCRateLimitCapacity          = 30       // failed OIDC token logins allowed in a burst, per service account and IP
+	defaultFailedLoginOIDCRateLimitRefillRate        = 1.0 / 10 // one more attempt every 10 seconds
+	defaultFailedLoginIPRateLimitCapacity            = 20       // failed password attempts allowed in a burst, per IP across accounts
+	defaultFailedLoginIPRateLimitRefillRate          = 1.0 / 30 // one more attempt every 30 seconds
+	defaultTerraformCLIVersions                      = ">= 1.0.0"
+	defaultWorkspaceAssessmentIntervalHours          = 24
+	defaultEmailEphemeralRetentionDays               = 7
 	// MinAuditEventRetentionDays is the committed minimum body retention for audit events, which the verifier
 	// assumes by default. Lowering it is a contractual change announced with a verifier release.
 	MinAuditEventRetentionDays                         = 365
@@ -210,6 +219,8 @@ type Config struct {
 	DBMaxConnections int `yaml:"db_max_connections" env:"DB_MAX_CONNECTIONS"`
 	DBPort           int `yaml:"db_port" env:"DB_PORT"`
 
+	// MaxGraphQLComplexity is deprecated. When it is set and the GraphQL rate limit capacity and refill rate are
+	// not, it is used for both.
 	MaxGraphQLComplexity int `yaml:"max_graphql_complexity" env:"MAX_GRAPHQL_COMPLEXITY"`
 
 	// MaxGRPCRecvMsgSize is the maximum gRPC message size (bytes) the server will accept.
@@ -238,8 +249,44 @@ type Config struct {
 	// <= 0 disables the cap.
 	MaxLogStreamSizeBytes int `yaml:"max_log_stream_size_bytes" env:"MAX_LOG_STREAM_SIZE_BYTES"`
 
-	// HTTP rate limit value
+	// HTTPRateLimitCapacity is the most HTTP and gRPC requests a caller can send at once. Like every rate limit
+	// here it is a token bucket with no time window: an empty bucket is full again after capacity / refill rate
+	// seconds.
+	HTTPRateLimitCapacity int `yaml:"http_rate_limit_capacity" env:"HTTP_RATE_LIMIT_CAPACITY"`
+
+	// HTTPRateLimitRefillRate is the HTTP and gRPC requests per second a caller earns back.
+	HTTPRateLimitRefillRate float64 `yaml:"http_rate_limit_refill_rate" env:"HTTP_RATE_LIMIT_REFILL_RATE"`
+
+	// HTTPRateLimit is deprecated. When it is set and the capacity and refill rate are not, it is used for both.
 	HTTPRateLimit int `yaml:"http_rate_limit" env:"HTTP_RATE_LIMIT"`
+
+	// GraphQLRateLimitCapacity is the most GraphQL query cost a caller can spend at once. It is also the largest
+	// cost of one query.
+	GraphQLRateLimitCapacity int `yaml:"graphql_rate_limit_capacity" env:"GRAPHQL_RATE_LIMIT_CAPACITY"`
+
+	// GraphQLRateLimitRefillRate is the GraphQL query cost per second a caller earns back.
+	GraphQLRateLimitRefillRate float64 `yaml:"graphql_rate_limit_refill_rate" env:"GRAPHQL_RATE_LIMIT_REFILL_RATE"`
+
+	// FailedLoginCredentialsRateLimitCapacity is the number of failed password and client secret logins an account
+	// allows from one client IP before that IP is blocked for the account. The failed login limits are always on.
+	FailedLoginCredentialsRateLimitCapacity int `yaml:"failed_login_credentials_rate_limit_capacity" env:"FAILED_LOGIN_CREDENTIALS_RATE_LIMIT_CAPACITY"`
+
+	// FailedLoginCredentialsRateLimitRefillRate is the failed logins per second an account earns back for one client IP.
+	FailedLoginCredentialsRateLimitRefillRate float64 `yaml:"failed_login_credentials_rate_limit_refill_rate" env:"FAILED_LOGIN_CREDENTIALS_RATE_LIMIT_REFILL_RATE"`
+
+	// FailedLoginOIDCRateLimitCapacity is the failed OIDC token logins a service account allows from one client IP.
+	// It is higher than the client secret limit, since CI jobs on a shared runner share an IP.
+	FailedLoginOIDCRateLimitCapacity int `yaml:"failed_login_oidc_rate_limit_capacity" env:"FAILED_LOGIN_OIDC_RATE_LIMIT_CAPACITY"`
+
+	// FailedLoginOIDCRateLimitRefillRate is the failed OIDC token logins per second earned back.
+	FailedLoginOIDCRateLimitRefillRate float64 `yaml:"failed_login_oidc_rate_limit_refill_rate" env:"FAILED_LOGIN_OIDC_RATE_LIMIT_REFILL_RATE"`
+
+	// FailedLoginIPRateLimitCapacity is the number of failed password logins a client IP can make, across all
+	// accounts, before it is blocked.
+	FailedLoginIPRateLimitCapacity int `yaml:"failed_login_ip_rate_limit_capacity" env:"FAILED_LOGIN_IP_RATE_LIMIT_CAPACITY"`
+
+	// FailedLoginIPRateLimitRefillRate is the failed logins per second a client IP earns back.
+	FailedLoginIPRateLimitRefillRate float64 `yaml:"failed_login_ip_rate_limit_refill_rate" env:"FAILED_LOGIN_IP_RATE_LIMIT_REFILL_RATE"`
 
 	OtelTraceCollectorPort int  `yaml:"otel_trace_port" env:"OTEL_TRACE_PORT" sensitive:"true"`
 	OtelTraceEnabled       bool `yaml:"otel_trace_enabled" env:"OTEL_TRACE_ENABLED" sensitive:"true"`
@@ -302,6 +349,17 @@ func (c Config) Validate() error {
 		validation.Field(&c.TharsisUIURL, validation.Required),
 		validation.Field(&c.SigningKeyProviderPluginType, validation.Required),
 		validation.Field(&c.AuditEventRetentionDays, validation.Min(MinAuditEventRetentionDays)),
+		validation.Field(&c.HTTPRateLimitCapacity, validation.Min(1)),
+		validation.Field(&c.HTTPRateLimitRefillRate, validation.Min(0.0).Exclusive()),
+		validation.Field(&c.MaxGraphQLComplexity, validation.Min(0)),
+		validation.Field(&c.GraphQLRateLimitCapacity, validation.Min(1)),
+		validation.Field(&c.GraphQLRateLimitRefillRate, validation.Min(0.0).Exclusive()),
+		validation.Field(&c.FailedLoginCredentialsRateLimitCapacity, validation.Min(1)),
+		validation.Field(&c.FailedLoginCredentialsRateLimitRefillRate, validation.Min(0.0).Exclusive()),
+		validation.Field(&c.FailedLoginOIDCRateLimitCapacity, validation.Min(1)),
+		validation.Field(&c.FailedLoginOIDCRateLimitRefillRate, validation.Min(0.0).Exclusive()),
+		validation.Field(&c.FailedLoginIPRateLimitCapacity, validation.Min(1)),
+		validation.Field(&c.FailedLoginIPRateLimitRefillRate, validation.Min(0.0).Exclusive()),
 		validation.Field(&c.UserCredentialLoginEnabled, validation.By(func(any) error {
 			if !c.UserCredentialLoginEnabled && len(c.OauthProviders) == 0 {
 				return errors.New("must be true when no identity provider is configured")
@@ -330,7 +388,6 @@ func Load(file string, logger logger.Logger) (*Config, error) {
 		AsyncTaskTimeout:                            defaultAsyncTaskTimeout,
 		DBAutoMigrateEnabled:                        defaultDBAutoMigrateEnabled,
 		OtelTraceEnabled:                            defaultOtelTraceEnabled,
-		HTTPRateLimit:                               defaultHTTPRateLimit,
 		TerraformCLIVersionConstraint:               defaultTerraformCLIVersions,
 		WorkspaceAssessmentIntervalHours:            defaultWorkspaceAssessmentIntervalHours,
 		EmailEphemeralRetentionDays:                 defaultEmailEphemeralRetentionDays,
@@ -498,12 +555,84 @@ func Load(file string, logger logger.Logger) (*Config, error) {
 		c.CorsAllowedOrigins = c.TharsisUIURL
 	}
 
+	c.resolveHTTPRateLimit(logger)
+	c.resolveGraphQLRateLimit(logger)
+	c.resolveFailedLoginRateLimit()
+
 	// validation
 	if err := c.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid config: %w", err)
 	}
 
 	return &c, nil
+}
+
+// resolveFailedLoginRateLimit fills in the failed login limits' defaults. Zero means unset.
+func (c *Config) resolveFailedLoginRateLimit() {
+	if c.FailedLoginCredentialsRateLimitCapacity == 0 {
+		c.FailedLoginCredentialsRateLimitCapacity = defaultFailedLoginCredentialsRateLimitCapacity
+	}
+	if c.FailedLoginCredentialsRateLimitRefillRate == 0 {
+		c.FailedLoginCredentialsRateLimitRefillRate = defaultFailedLoginCredentialsRateLimitRefillRate
+	}
+	if c.FailedLoginOIDCRateLimitCapacity == 0 {
+		c.FailedLoginOIDCRateLimitCapacity = defaultFailedLoginOIDCRateLimitCapacity
+	}
+	if c.FailedLoginOIDCRateLimitRefillRate == 0 {
+		c.FailedLoginOIDCRateLimitRefillRate = defaultFailedLoginOIDCRateLimitRefillRate
+	}
+	if c.FailedLoginIPRateLimitCapacity == 0 {
+		c.FailedLoginIPRateLimitCapacity = defaultFailedLoginIPRateLimitCapacity
+	}
+	if c.FailedLoginIPRateLimitRefillRate == 0 {
+		c.FailedLoginIPRateLimitRefillRate = defaultFailedLoginIPRateLimitRefillRate
+	}
+}
+
+// resolveGraphQLRateLimit fills in the GraphQL rate limit capacity and refill rate. Zero means unset. The
+// deprecated MaxGraphQLComplexity is used for both when neither is set.
+func (c *Config) resolveGraphQLRateLimit(logger logger.Logger) {
+	if c.MaxGraphQLComplexity != 0 {
+		logger.Warnf("max_graphql_complexity (THARSIS_MAX_GRAPHQL_COMPLEXITY) is deprecated; use " +
+			"graphql_rate_limit_capacity (THARSIS_GRAPHQL_RATE_LIMIT_CAPACITY) and graphql_rate_limit_refill_rate " +
+			"(THARSIS_GRAPHQL_RATE_LIMIT_REFILL_RATE)")
+		if c.GraphQLRateLimitCapacity == 0 && c.GraphQLRateLimitRefillRate == 0 {
+			c.GraphQLRateLimitCapacity = c.MaxGraphQLComplexity
+			c.GraphQLRateLimitRefillRate = float64(c.MaxGraphQLComplexity)
+		}
+	}
+
+	if c.GraphQLRateLimitCapacity == 0 {
+		c.GraphQLRateLimitCapacity = defaultGraphQLRateLimitCapacity
+	}
+	if c.GraphQLRateLimitRefillRate == 0 {
+		c.GraphQLRateLimitRefillRate = defaultGraphQLRateLimitRefillRate
+	}
+}
+
+// resolveHTTPRateLimit fills in the HTTP rate limit capacity and refill rate. Zero means unset, so the
+// defaults are applied here rather than in Load, where they would hide whether the deprecated setting is used.
+func (c *Config) resolveHTTPRateLimit(logger logger.Logger) {
+	if c.HTTPRateLimit != 0 {
+		logger.Warnf("http_rate_limit (THARSIS_HTTP_RATE_LIMIT) is deprecated; use http_rate_limit_capacity " +
+			"(THARSIS_HTTP_RATE_LIMIT_CAPACITY) and http_rate_limit_refill_rate (THARSIS_HTTP_RATE_LIMIT_REFILL_RATE)")
+		if c.HTTPRateLimitCapacity == 0 && c.HTTPRateLimitRefillRate == 0 {
+			c.HTTPRateLimitCapacity = c.HTTPRateLimit
+			c.HTTPRateLimitRefillRate = float64(c.HTTPRateLimit)
+		}
+	}
+
+	if c.HTTPRateLimitCapacity == 0 {
+		c.HTTPRateLimitCapacity = defaultHTTPRateLimitCapacity
+	}
+	if c.HTTPRateLimitRefillRate == 0 {
+		c.HTTPRateLimitRefillRate = defaultHTTPRateLimitRefillRate
+	}
+
+	if c.HTTPRateLimitRefillRate > 0 && float64(c.HTTPRateLimitCapacity) < c.HTTPRateLimitRefillRate {
+		logger.Warnf("http_rate_limit_capacity (%d) is lower than http_rate_limit_refill_rate (%g), "+
+			"so a burst is smaller than one second of refill", c.HTTPRateLimitCapacity, c.HTTPRateLimitRefillRate)
+	}
 }
 
 // renamedYAMLSettings maps removed YAML keys to the keys that replaced them. The YAML parser ignores unknown keys,

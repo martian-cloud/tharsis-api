@@ -21,6 +21,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/limits"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/ratelimit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
@@ -190,6 +191,7 @@ type service struct {
 	openIDConfigFetcher     auth.OpenIDConfigFetcher
 	buildOIDCTokenVerifier  func(ctx context.Context, issuers []string, oidcConfigFetcher auth.OpenIDConfigFetcher) auth.OIDCTokenVerifier
 	secretMaxExpirationDays int
+	failedLoginLimiter      ratelimit.FailedLoginLimiter
 }
 
 // NewService creates an instance of Service
@@ -200,6 +202,7 @@ func NewService(
 	jwtKeyManager sign.JWTKeyManager,
 	openIDConfigFetcher auth.OpenIDConfigFetcher,
 	secretMaxExpirationDays int,
+	failedLoginLimiter ratelimit.FailedLoginLimiter,
 ) Service {
 	return newService(
 		logger,
@@ -209,6 +212,7 @@ func NewService(
 		openIDConfigFetcher,
 		buildOIDCTokenVerifier,
 		secretMaxExpirationDays,
+		failedLoginLimiter,
 	)
 }
 
@@ -220,6 +224,7 @@ func newService(
 	openIDConfigFetcher auth.OpenIDConfigFetcher,
 	buildOIDCTokenVerifier func(ctx context.Context, issuers []string, oidcConfigFetcher auth.OpenIDConfigFetcher) auth.OIDCTokenVerifier,
 	secretMaxExpirationDays int,
+	failedLoginLimiter ratelimit.FailedLoginLimiter,
 ) Service {
 	return &service{
 		logger:                  logger,
@@ -229,6 +234,7 @@ func newService(
 		openIDConfigFetcher:     openIDConfigFetcher,
 		buildOIDCTokenVerifier:  buildOIDCTokenVerifier,
 		secretMaxExpirationDays: secretMaxExpirationDays,
+		failedLoginLimiter:      failedLoginLimiter,
 	}
 }
 
@@ -668,7 +674,29 @@ func (s *service) CreateOIDCToken(ctx context.Context, input *CreateOIDCTokenInp
 		serviceAccount, err = s.dbClient.ServiceAccounts.GetServiceAccountByID(ctx, gid.FromGlobalID(input.ServiceAccountPublicID))
 	}
 
-	if err != nil || serviceAccount == nil {
+	if err != nil {
+		s.logger.WithContextFields(ctx).Infof("Failed to create token for service account %s; failed to get service account: %v", input.ServiceAccountPublicID, err)
+		return nil, createGenericOIDCLoginError(input.ServiceAccountPublicID, token)
+	}
+
+	// A blocked login gets the same error as an invalid token.
+	var trustPolicy *models.OIDCTrustPolicy
+	if err := s.failedLoginLimiter.Do(ctx, ratelimit.OIDCLoginKey(serviceAccount), func() error {
+		var vErr error
+		trustPolicy, vErr = s.verifyOIDCToken(ctx, input, token, serviceAccount)
+		return vErr
+	}); err != nil {
+		return nil, createGenericOIDCLoginError(input.ServiceAccountPublicID, token)
+	}
+
+	return s.generateToken(ctx, serviceAccount, GrantTypeOIDCRelyingParty, trustPolicy.Issuer)
+}
+
+// verifyOIDCToken returns the trust policy the token satisfies. A failure to check the token, such as an issuer
+// outage, is returned as is rather than as unauthorized, so it doesn't count as a failed login.
+func (s *service) verifyOIDCToken(ctx context.Context, input *CreateOIDCTokenInput, token jwt.Token, serviceAccount *models.ServiceAccount) (*models.OIDCTrustPolicy, error) {
+	issuer := token.Issuer()
+	if serviceAccount == nil {
 		s.logger.WithContextFields(ctx).Infof("Failed to create token for service account; service account %s does not exist", input.ServiceAccountPublicID)
 		return nil, createGenericOIDCLoginError(input.ServiceAccountPublicID, token)
 	}
@@ -682,28 +710,39 @@ func (s *service) CreateOIDCToken(ctx context.Context, input *CreateOIDCTokenInp
 	// One satisfied trust policy is sufficient for service account token creation.
 	// However, must keep all the failures in case everything fails.
 	mismatchesFound := []string{}
+	var verifyErr error
 	for _, trustPolicy := range trustPolicies {
-
 		err := s.verifyOneTrustPolicy(ctx, input.Token, trustPolicy)
-		if err != nil {
-
-			// Catch bubbled-up invalid token signature errors here.
-			if strings.Contains(err.Error(), failedToVerifyJWSSignature) {
-				s.logger.WithContextFields(ctx).Infof("Failed to create token for service account %s due to invalid token signature",
-					serviceAccount.Metadata.TRN)
-				return nil, createGenericOIDCLoginError(input.ServiceAccountPublicID, token)
-			}
-
-			// Record this claim mismatch in case no other, later trust policy is satisfied
-			mismatchesFound = append(mismatchesFound, err.Error())
-		} else {
+		if err == nil {
 			// The input token satisfied this trust policy, so the service account token creation succeeded.
-			return s.generateToken(ctx, serviceAccount, GrantTypeOIDCRelyingParty, trustPolicy.Issuer)
+			return &trustPolicy, nil
 		}
+
+		// The verifier marks a bad token unauthorized; anything else means the token couldn't be checked.
+		if errors.ErrorCode(err) != errors.EUnauthorized {
+			s.logger.WithContextFields(ctx).Infof("Failed to verify token for service account %s with issuer %s: %v",
+				serviceAccount.Metadata.TRN, trustPolicy.Issuer, err)
+			verifyErr = err
+			continue
+		}
+
+		// Catch bubbled-up invalid token signature errors here.
+		if strings.Contains(err.Error(), failedToVerifyJWSSignature) {
+			s.logger.WithContextFields(ctx).Infof("Failed to create token for service account %s due to invalid token signature",
+				serviceAccount.Metadata.TRN)
+			return nil, createGenericOIDCLoginError(input.ServiceAccountPublicID, token)
+		}
+
+		// Record this claim mismatch in case no other, later trust policy is satisfied
+		mismatchesFound = append(mismatchesFound, err.Error())
 	}
 
 	// Log all the mismatches found so we can look them up if needed.
 	s.logger.WithContextFields(ctx).Infof("failed to create service account token for issuer %s; %s", issuer, strings.Join(mismatchesFound, "; "))
+
+	if verifyErr != nil {
+		return nil, verifyErr
+	}
 
 	// We know there was at least one trust policy checked, otherwise we would have returned before the for loop.
 	// To get here, all of the trust policies that were checked must have failed.
@@ -730,22 +769,34 @@ func (s *service) CreateClientCredentialsToken(ctx context.Context, input *Creat
 		return nil, errFailedCreateClientCredentialsToken
 	}
 
-	if serviceAccount == nil {
-		s.logger.WithContextFields(ctx).Infof("Service account %s not found for client credentials authentication.", input.ClientID)
-		return nil, errFailedCreateClientCredentialsToken
-	}
-
-	if !serviceAccount.ClientCredentialsEnabled() {
-		s.logger.WithContextFields(ctx).Infof("Client credentials not enabled for service account %s.", serviceAccount.Metadata.ID)
-		return nil, errFailedCreateClientCredentialsToken
-	}
-
-	if !serviceAccount.VerifyClientSecret(input.ClientSecret) {
-		s.logger.WithContextFields(ctx).Infof("Invalid or expired client secret for service account %s.", serviceAccount.Metadata.ID)
+	// A blocked login gets the same error as invalid credentials.
+	if err := s.failedLoginLimiter.Do(ctx, ratelimit.ServiceAccountLoginKey(serviceAccount), func() error {
+		return s.verifyClientCredentials(ctx, input, serviceAccount)
+	}); err != nil {
 		return nil, errFailedCreateClientCredentialsToken
 	}
 
 	return s.generateToken(ctx, serviceAccount, GrantTypeClientCredentials, "")
+}
+
+// verifyClientCredentials returns an unauthorized error unless the secret logs in to serviceAccount.
+func (s *service) verifyClientCredentials(ctx context.Context, input *CreateClientCredentialsTokenInput, serviceAccount *models.ServiceAccount) error {
+	if serviceAccount == nil {
+		s.logger.WithContextFields(ctx).Infof("Service account %s not found for client credentials authentication.", input.ClientID)
+		return errFailedCreateClientCredentialsToken
+	}
+
+	if !serviceAccount.ClientCredentialsEnabled() {
+		s.logger.WithContextFields(ctx).Infof("Client credentials not enabled for service account %s.", serviceAccount.Metadata.ID)
+		return errFailedCreateClientCredentialsToken
+	}
+
+	if !serviceAccount.VerifyClientSecret(input.ClientSecret) {
+		s.logger.WithContextFields(ctx).Infof("Invalid or expired client secret for service account %s.", serviceAccount.Metadata.ID)
+		return errFailedCreateClientCredentialsToken
+	}
+
+	return nil
 }
 
 func (s *service) ResetClientCredentials(ctx context.Context, input *ResetClientCredentialsInput) (*Response, error) {

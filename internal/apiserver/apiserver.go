@@ -55,6 +55,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/namespace"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/objectstoregc"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/ratelimit"
 	rnr "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/runner"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services/activityevent"
@@ -111,6 +112,7 @@ type APIServer struct {
 	srv           *http.Server
 	grpcServer    *grpc.Server
 	traceShutdown func(context.Context) error
+	pluginCatalog *plugin.Catalog
 	tlsConfig     *tls.Config
 	shutdownOnce  sync.Once
 	// promAddr is the listen address of the Prometheus metrics server
@@ -253,6 +255,16 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 	inheritedSettingsResolver := namespace.NewInheritedSettingResolver(dbClient)
 
 	authenticator := auth.NewAuthenticator(userAuth, federatedRegistryAuth, jwtKeyManager, dbClient, maintenanceMonitor, cfg.JWTIssuerURL)
+
+	rateLimiter, err := ratelimit.New(cfg, pluginCatalog.RateLimitStore, logger)
+	if err != nil {
+		return nil, err
+	}
+	failedLoginLimiter, err := ratelimit.NewFailedLoginLimiter(cfg, pluginCatalog.RateLimitStore, logger)
+	if err != nil {
+		return nil, err
+	}
+
 	userSessionManager, err := usersession.NewManager(
 		dbClient,
 		jwtKeyManager,
@@ -264,6 +276,7 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 		cfg.TharsisAPIURL,
 		cfg.TharsisUIURL,
 		cfg.UserCredentialLoginEnabled,
+		failedLoginLimiter,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize user session manager: %w", err)
@@ -363,7 +376,7 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 		workspaceService           = workspacesvc.NewService(logger, dbClient, limits, artifactStore, eventManager, cfg.TerraformCLIVersionConstraint, inheritedSettingsResolver)
 		jobService                 = job.NewService(logger, dbClient, runCmdProcessor, runCmdFactory, jwtKeyManager, logStreamManager, eventManager)
 		managedIdentityService     = managedidentity.NewService(logger, dbClient, limits, managedIdentityDelegates, workspaceService)
-		saService                  = serviceaccount.NewService(logger, dbClient, limits, jwtKeyManager, openIDConfigFetcher, cfg.ServiceAccountClientSecretMaxExpirationDays)
+		saService                  = serviceaccount.NewService(logger, dbClient, limits, jwtKeyManager, openIDConfigFetcher, cfg.ServiceAccountClientSecretMaxExpirationDays, failedLoginLimiter)
 		variableService            = variable.NewService(logger, dbClient, limits, pluginCatalog.SecretManager, cfg.DisableSensitiveVariableFeature)
 		teamService                = team.NewService(logger, dbClient)
 		providerRegistryService    = providerregistry.NewService(logger, dbClient, limits, providerRegistryStore)
@@ -509,7 +522,7 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 		}
 	}
 
-	router, err := api.BuildRouter(ctx, cfg, logger, respWriter, pluginCatalog, authenticator, openIDConfigFetcher, serviceCatalog, universalSearchManager, userSessionManager, jwtKeyManager, checkpointKeyManager, httpClient, apiVersion)
+	router, err := api.BuildRouter(ctx, cfg, logger, respWriter, pluginCatalog, authenticator, openIDConfigFetcher, serviceCatalog, universalSearchManager, userSessionManager, jwtKeyManager, checkpointKeyManager, httpClient, apiVersion, rateLimiter)
 	if err != nil {
 		return nil, err
 	}
@@ -583,7 +596,7 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 		Authenticator:   authenticator,
 		APIServerConfig: cfg,
 		ServiceCatalog:  serviceCatalog,
-		RateLimitStore:  pluginCatalog.HTTPRateLimitStore,
+		RateLimiter:     rateLimiter,
 	})
 
 	rootHandler := buildRootHandler(router, grpcServer)
@@ -605,6 +618,7 @@ func New(ctx context.Context, cfg *config.Config, logger logger.Logger, apiVersi
 			TLSConfig:         tlsConfig,
 		},
 		traceShutdown: traceProviderShutdown,
+		pluginCatalog: pluginCatalog,
 		tlsConfig:     tlsConfig,
 		promAddr:      fmt.Sprintf(":%v", cfg.PrometheusServerPort),
 	}, nil
@@ -678,6 +692,10 @@ func (api *APIServer) Shutdown(ctx context.Context) {
 
 		// Shutdown gRPC server.
 		api.grpcServer.Shutdown(ctx)
+
+		if err := api.pluginCatalog.Close(); err != nil {
+			api.logger.Errorf("failed to close plugins: %v", err)
+		}
 
 		// Shutdown trace provider.
 		if err := api.traceShutdown(ctx); err != nil {

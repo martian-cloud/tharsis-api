@@ -3,13 +3,36 @@ package interceptors
 import (
 	"context"
 	stderrors "errors"
+	"time"
 
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
+
+// retryAfterError is an API error that tells the client how long to wait before retrying. ErrorHandler adds the
+// delay to the status as RetryInfo, which an API error can't carry.
+type retryAfterError struct {
+	err        error
+	retryAfter time.Duration
+}
+
+func (e *retryAfterError) Error() string { return e.err.Error() }
+
+func (e *retryAfterError) Unwrap() error { return e.err }
+
+// withRetryInfo adds the retry delay to st as RetryInfo, or returns st unchanged if it can't.
+func (e *retryAfterError) withRetryInfo(st *status.Status) *status.Status {
+	withDetails, err := st.WithDetails(&errdetails.RetryInfo{RetryDelay: durationpb.New(e.retryAfter)})
+	if err != nil {
+		return st
+	}
+	return withDetails
+}
 
 // errorToStatusCode maps from API errors to gRPC status code.
 var errorToStatusCode = map[errors.CodeType]codes.Code{
@@ -93,7 +116,13 @@ func handleError(ctx context.Context, err error, logger logger.Logger) error {
 	}
 
 	// Convert error to gRPC equivalent.
-	return buildStatusError(err)
+	statusErr := buildStatusError(err)
+
+	var retryErr *retryAfterError
+	if stderrors.As(err, &retryErr) {
+		return retryErr.withRetryInfo(status.Convert(statusErr)).Err()
+	}
+	return statusErr
 }
 
 // isTransportDisconnect reports a raw gRPC disconnect status, not one built from a Tharsis

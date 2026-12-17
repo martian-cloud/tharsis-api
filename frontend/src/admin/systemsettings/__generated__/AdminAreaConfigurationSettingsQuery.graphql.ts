@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f736ba04c3e709a78bd22379598c75ff>>
+ * @generated SignedSource<<a4b005cbd9e4e46c345204373826ccc9>>
  * @lightSyntaxTransform
  */
 
@@ -41,7 +41,6 @@ export type AdminAreaConfigurationSettingsQuery$data = {
       readonly issuerUrl: string;
       readonly subject: string | null | undefined;
     }>;
-    readonly httpRateLimit: number;
     readonly internalRunners: ReadonlyArray<{
       readonly jobDispatcherData: ReadonlyArray<{
         readonly key: string;
@@ -53,7 +52,6 @@ export type AdminAreaConfigurationSettingsQuery$data = {
     readonly jwtIssuerUrl: string;
     readonly jwtSigningKeyDecommissionPeriodDays: number;
     readonly jwtSigningKeyRotationPeriodDays: number;
-    readonly maxGraphQlComplexity: number;
     readonly mcpServerConfig: {
       readonly enabledTools: ReadonlyArray<string>;
       readonly enabledToolsets: ReadonlyArray<string>;
@@ -84,6 +82,28 @@ export type AdminAreaConfigurationSettingsQuery$data = {
       readonly value: string;
     }>;
     readonly rateLimitStorePluginType: string;
+    readonly rateLimits: {
+      readonly failedLoginCredentials: {
+        readonly capacity: number;
+        readonly refillRate: number;
+      };
+      readonly failedLoginIp: {
+        readonly capacity: number;
+        readonly refillRate: number;
+      };
+      readonly failedLoginOidc: {
+        readonly capacity: number;
+        readonly refillRate: number;
+      };
+      readonly graphql: {
+        readonly capacity: number;
+        readonly refillRate: number;
+      };
+      readonly http: {
+        readonly capacity: number;
+        readonly refillRate: number;
+      };
+    };
     readonly secretManagerPluginData: ReadonlyArray<{
       readonly key: string;
       readonly value: string;
@@ -132,6 +152,22 @@ v1 = [
     "alias": null,
     "args": null,
     "kind": "ScalarField",
+    "name": "capacity",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "refillRate",
+    "storageKey": null
+  }
+],
+v2 = [
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
     "name": "key",
     "storageKey": null
   },
@@ -143,7 +179,7 @@ v1 = [
     "storageKey": null
   }
 ],
-v2 = [
+v3 = [
   {
     "alias": null,
     "args": null,
@@ -199,13 +235,6 @@ v2 = [
         "args": null,
         "kind": "ScalarField",
         "name": "tlsEnabled",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "httpRateLimit",
         "storageKey": null
       },
       {
@@ -307,8 +336,62 @@ v2 = [
       {
         "alias": null,
         "args": null,
-        "kind": "ScalarField",
-        "name": "maxGraphQlComplexity",
+        "concreteType": "RateLimitsConfig",
+        "kind": "LinkedField",
+        "name": "rateLimits",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "RateLimitConfig",
+            "kind": "LinkedField",
+            "name": "http",
+            "plural": false,
+            "selections": (v1/*:: as any*/),
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "RateLimitConfig",
+            "kind": "LinkedField",
+            "name": "graphql",
+            "plural": false,
+            "selections": (v1/*:: as any*/),
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "RateLimitConfig",
+            "kind": "LinkedField",
+            "name": "failedLoginCredentials",
+            "plural": false,
+            "selections": (v1/*:: as any*/),
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "RateLimitConfig",
+            "kind": "LinkedField",
+            "name": "failedLoginOidc",
+            "plural": false,
+            "selections": (v1/*:: as any*/),
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "RateLimitConfig",
+            "kind": "LinkedField",
+            "name": "failedLoginIp",
+            "plural": false,
+            "selections": (v1/*:: as any*/),
+            "storageKey": null
+          }
+        ],
         "storageKey": null
       },
       {
@@ -451,7 +534,7 @@ v2 = [
         "kind": "LinkedField",
         "name": "objectStorePluginData",
         "plural": true,
-        "selections": (v1/*:: as any*/),
+        "selections": (v2/*:: as any*/),
         "storageKey": null
       },
       {
@@ -461,7 +544,7 @@ v2 = [
         "kind": "LinkedField",
         "name": "rateLimitStorePluginData",
         "plural": true,
-        "selections": (v1/*:: as any*/),
+        "selections": (v2/*:: as any*/),
         "storageKey": null
       },
       {
@@ -471,7 +554,7 @@ v2 = [
         "kind": "LinkedField",
         "name": "signingKeyProviderPluginData",
         "plural": true,
-        "selections": (v1/*:: as any*/),
+        "selections": (v2/*:: as any*/),
         "storageKey": null
       },
       {
@@ -481,7 +564,7 @@ v2 = [
         "kind": "LinkedField",
         "name": "secretManagerPluginData",
         "plural": true,
-        "selections": (v1/*:: as any*/),
+        "selections": (v2/*:: as any*/),
         "storageKey": null
       },
       {
@@ -491,7 +574,7 @@ v2 = [
         "kind": "LinkedField",
         "name": "emailClientPluginData",
         "plural": true,
-        "selections": (v1/*:: as any*/),
+        "selections": (v2/*:: as any*/),
         "storageKey": null
       },
       {
@@ -501,7 +584,7 @@ v2 = [
         "kind": "LinkedField",
         "name": "adminLogTailStorePluginData",
         "plural": true,
-        "selections": (v1/*:: as any*/),
+        "selections": (v2/*:: as any*/),
         "storageKey": null
       },
       {
@@ -664,7 +747,7 @@ v2 = [
             "kind": "LinkedField",
             "name": "jobDispatcherData",
             "plural": true,
-            "selections": (v1/*:: as any*/),
+            "selections": (v2/*:: as any*/),
             "storageKey": null
           }
         ],
@@ -719,7 +802,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "AdminAreaConfigurationSettingsQuery",
-    "selections": (v2/*:: as any*/),
+    "selections": (v3/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -728,19 +811,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "AdminAreaConfigurationSettingsQuery",
-    "selections": (v2/*:: as any*/)
+    "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "272a67cbd70cc6c26bb735d96ce5b562",
+    "cacheID": "ee36dbd474c31dfe70eba9ea38626099",
     "id": null,
     "metadata": {},
     "name": "AdminAreaConfigurationSettingsQuery",
     "operationKind": "query",
-    "text": "query AdminAreaConfigurationSettingsQuery {\n  config {\n    serverPort\n    tharsisApiUrl\n    tharsisUiUrl\n    tharsisSupportUrl\n    serviceDiscoveryHost\n    corsAllowedOrigins\n    tlsEnabled\n    httpRateLimit\n    jwtIssuerUrl\n    oidcInternalIdentityProviderClientID\n    cliLoginOIDCClientID\n    oauthProviders {\n      issuerUrl\n      clientId\n      usernameClaim\n      scope\n      externalIdClaim\n      emailLinking\n      allowAdminBootstrap\n    }\n    userSessionAccessTokenExpirationMinutes\n    userSessionRefreshTokenExpirationMinutes\n    userSessionMaxSessionsPerUser\n    maxGraphQlComplexity\n    moduleRegistryMaxUploadSize\n    asyncTaskTimeout\n    vcsRepositorySizeLimit\n    serviceAccountClientSecretMaxExpirationDays\n    terraformCliVersionConstraint\n    workspaceAssessmentIntervalHours\n    workspaceAssessmentRunLimit\n    jwtSigningKeyRotationPeriodDays\n    jwtSigningKeyDecommissionPeriodDays\n    aiEnabled\n    disableSensitiveVariableFeature\n    emailFooter\n    emailEphemeralRetentionDays\n    objectStorePluginType\n    rateLimitStorePluginType\n    signingKeyProviderPluginType\n    secretManagerPluginType\n    emailClientPluginType\n    adminLogTailStorePluginType\n    objectStorePluginData {\n      key\n      value\n    }\n    rateLimitStorePluginData {\n      key\n      value\n    }\n    signingKeyProviderPluginData {\n      key\n      value\n    }\n    secretManagerPluginData {\n      key\n      value\n    }\n    emailClientPluginData {\n      key\n      value\n    }\n    adminLogTailStorePluginData {\n      key\n      value\n    }\n    dbHost\n    dbName\n    dbSslMode\n    dbPort\n    dbMaxConnections\n    dbAutoMigrateEnabled\n    tlsCertFile\n    tlsKeyFile\n    adminUserEmail\n    userCredentialLoginEnabled\n    otelTraceEnabled\n    otelTraceType\n    otelTraceCollectorHost\n    otelTraceCollectorPort\n    federatedRegistryTrustPolicies {\n      issuerUrl\n      subject\n      audience\n      groupGlobPatterns\n    }\n    internalRunners {\n      name\n      jobDispatcherType\n      jobDispatcherData {\n        key\n        value\n      }\n    }\n    mcpServerConfig {\n      enabledToolsets\n      enabledTools\n      readOnly\n    }\n    sensitiveFields\n  }\n}\n"
+    "text": "query AdminAreaConfigurationSettingsQuery {\n  config {\n    serverPort\n    tharsisApiUrl\n    tharsisUiUrl\n    tharsisSupportUrl\n    serviceDiscoveryHost\n    corsAllowedOrigins\n    tlsEnabled\n    jwtIssuerUrl\n    oidcInternalIdentityProviderClientID\n    cliLoginOIDCClientID\n    oauthProviders {\n      issuerUrl\n      clientId\n      usernameClaim\n      scope\n      externalIdClaim\n      emailLinking\n      allowAdminBootstrap\n    }\n    userSessionAccessTokenExpirationMinutes\n    userSessionRefreshTokenExpirationMinutes\n    userSessionMaxSessionsPerUser\n    rateLimits {\n      http {\n        capacity\n        refillRate\n      }\n      graphql {\n        capacity\n        refillRate\n      }\n      failedLoginCredentials {\n        capacity\n        refillRate\n      }\n      failedLoginOidc {\n        capacity\n        refillRate\n      }\n      failedLoginIp {\n        capacity\n        refillRate\n      }\n    }\n    moduleRegistryMaxUploadSize\n    asyncTaskTimeout\n    vcsRepositorySizeLimit\n    serviceAccountClientSecretMaxExpirationDays\n    terraformCliVersionConstraint\n    workspaceAssessmentIntervalHours\n    workspaceAssessmentRunLimit\n    jwtSigningKeyRotationPeriodDays\n    jwtSigningKeyDecommissionPeriodDays\n    aiEnabled\n    disableSensitiveVariableFeature\n    emailFooter\n    emailEphemeralRetentionDays\n    objectStorePluginType\n    rateLimitStorePluginType\n    signingKeyProviderPluginType\n    secretManagerPluginType\n    emailClientPluginType\n    adminLogTailStorePluginType\n    objectStorePluginData {\n      key\n      value\n    }\n    rateLimitStorePluginData {\n      key\n      value\n    }\n    signingKeyProviderPluginData {\n      key\n      value\n    }\n    secretManagerPluginData {\n      key\n      value\n    }\n    emailClientPluginData {\n      key\n      value\n    }\n    adminLogTailStorePluginData {\n      key\n      value\n    }\n    dbHost\n    dbName\n    dbSslMode\n    dbPort\n    dbMaxConnections\n    dbAutoMigrateEnabled\n    tlsCertFile\n    tlsKeyFile\n    adminUserEmail\n    userCredentialLoginEnabled\n    otelTraceEnabled\n    otelTraceType\n    otelTraceCollectorHost\n    otelTraceCollectorPort\n    federatedRegistryTrustPolicies {\n      issuerUrl\n      subject\n      audience\n      groupGlobPatterns\n    }\n    internalRunners {\n      name\n      jobDispatcherType\n      jobDispatcherData {\n        key\n        value\n      }\n    }\n    mcpServerConfig {\n      enabledToolsets\n      enabledTools\n      readOnly\n    }\n    sensitiveFields\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "9cda92c3d1c07ecd86082b41fb57d6e0";
+(node as any).hash = "44684198f3e52b2da5124383abe26ef4";
 
 export default node;

@@ -39,7 +39,6 @@ const query = graphql`
             serviceDiscoveryHost
             corsAllowedOrigins
             tlsEnabled
-            httpRateLimit
             jwtIssuerUrl
             oidcInternalIdentityProviderClientID
             cliLoginOIDCClientID
@@ -55,7 +54,28 @@ const query = graphql`
             userSessionAccessTokenExpirationMinutes
             userSessionRefreshTokenExpirationMinutes
             userSessionMaxSessionsPerUser
-            maxGraphQlComplexity
+            rateLimits {
+                http {
+                    capacity
+                    refillRate
+                }
+                graphql {
+                    capacity
+                    refillRate
+                }
+                failedLoginCredentials {
+                    capacity
+                    refillRate
+                }
+                failedLoginOidc {
+                    capacity
+                    refillRate
+                }
+                failedLoginIp {
+                    capacity
+                    refillRate
+                }
+            }
             moduleRegistryMaxUploadSize
             asyncTaskTimeout
             vcsRepositorySizeLimit

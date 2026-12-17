@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -134,6 +136,8 @@ func TestHandleError(t *testing.T) {
 		err          error
 		expectedCode codes.Code
 		expectLog    bool
+		// expectedRetryDelay is the RetryInfo the status should carry; zero for none.
+		expectedRetryDelay time.Duration
 	}{
 		{
 			name:         "internal error is logged",
@@ -164,6 +168,15 @@ func TestHandleError(t *testing.T) {
 			err:          fmt.Errorf("random error"),
 			expectedCode: codes.Internal,
 			expectLog:    true,
+		},
+		{
+			name: "a retry delay is added as RetryInfo and not logged",
+			err: &retryAfterError{
+				err:        errors.New("rate limit exceeded", errors.WithErrorCode(errors.ETooManyRequests)),
+				retryAfter: 1500 * time.Millisecond,
+			},
+			expectedCode:       codes.ResourceExhausted,
+			expectedRetryDelay: 1500 * time.Millisecond,
 		},
 		{
 			// Mirrors the job claim path: DB error wrapped with %w at every layer.
@@ -242,6 +255,15 @@ func TestHandleError(t *testing.T) {
 			st, ok := status.FromError(result)
 			assert.True(t, ok)
 			assert.Equal(t, test.expectedCode, st.Code())
+
+			if test.expectedRetryDelay == 0 {
+				assert.Empty(t, st.Details())
+			} else {
+				require.Len(t, st.Details(), 1)
+				retryInfo, ok := st.Details()[0].(*errdetails.RetryInfo)
+				require.True(t, ok)
+				assert.Equal(t, test.expectedRetryDelay, retryInfo.RetryDelay.AsDuration())
+			}
 
 			if test.expectLog {
 				assert.Equal(t, 1, logs.Len())

@@ -7,11 +7,12 @@ type Config {
   jwtIssuerUrl: String!
   cliLoginOIDCClientID: String
   oidcInternalIdentityProviderClientID: String!
-  maxGraphQlComplexity: Int!
+  maxGraphQlComplexity: Int! @deprecated(reason: "Use rateLimits.graphql.capacity instead.")
   moduleRegistryMaxUploadSize: Int!
   asyncTaskTimeout: Int!
   vcsRepositorySizeLimit: Int!
-  httpRateLimit: Int!
+  httpRateLimit: Int! @deprecated(reason: "Use rateLimits.http.capacity instead.")
+  rateLimits: RateLimitsConfig!
   serviceDiscoveryHost: String!
   terraformCliVersionConstraint: String!
   workspaceAssessmentIntervalHours: Int!
@@ -66,6 +67,28 @@ type Config {
   adminLogTailStorePluginData: [KeyValueEntry!]!
   mcpServerConfig: MCPServerConfig!
   sensitiveFields: [String!]!
+}
+
+"""
+The API's rate limits. Each is a token bucket: capacity is the most a caller can use at once, and refillRate the
+tokens it earns back per second.
+"""
+type RateLimitsConfig {
+  "HTTP and gRPC requests, per caller."
+  http: RateLimitConfig!
+  "GraphQL query cost, per caller. The capacity is also the largest cost of one query."
+  graphql: RateLimitConfig!
+  "Failed password and client secret logins, per account and client IP."
+  failedLoginCredentials: RateLimitConfig!
+  "Failed OIDC token logins, per service account and client IP."
+  failedLoginOidc: RateLimitConfig!
+  "Failed password logins, per client IP across all accounts."
+  failedLoginIp: RateLimitConfig!
+}
+
+type RateLimitConfig {
+  capacity: Int!
+  refillRate: Float!
 }
 
 type MCPServerConfig {

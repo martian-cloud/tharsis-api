@@ -22,7 +22,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/graphql/schema"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/metric"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin/ratelimitstore"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/ratelimit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 )
@@ -86,7 +86,7 @@ type GraphQL struct {
 func NewGraphQL(
 	resolverState *resolver.State,
 	logger logger.Logger,
-	ratelimitStore ratelimitstore.Store,
+	rateLimiter ratelimit.Limiter,
 	authenticator auth.Authenticator,
 	maxGraphqlComplexity int,
 	maxBodySize int,
@@ -163,9 +163,9 @@ func NewGraphQL(
 	}
 
 	httpHandler := httpHandler{
-		schema:         schema,
-		logger:         logger,
-		rateLimitStore: ratelimitStore,
+		schema:      schema,
+		logger:      logger,
+		rateLimiter: rateLimiter,
 		ctxGenerator: &contextGenerator{
 			resolverState: resolverState,
 			loaders:       loaderCollection,
@@ -205,14 +205,13 @@ type httpHandler struct {
 	schema                    *graphql.Schema
 	logger                    logger.Logger
 	ctxGenerator              *contextGenerator
-	rateLimitStore            ratelimitstore.Store
+	rateLimiter               ratelimit.Limiter
 	queryComplexityCalculator *complexity.Calculator
 	maxGraphqlComplexity      int
 	maxBodySize               int
 }
 
 var (
-	rateLimitExceededCount   = metric.NewCounter("rate_limit_exceeded_count", "Amount of times rate limit exceeded.")
 	queryExecutionTime       = metric.NewHistogram("query_execution_time", "Amount of time a query took to execute.", 1, 4, 6)
 	queryComplexityHistogram = metric.NewHistogram("query_complexity", "Query complexity.", 1, 5, 10)
 )
@@ -224,8 +223,8 @@ func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	subject := auth.GetSubject(r.Context())
-	if subject == nil {
+	rateLimitKey, ok := ratelimit.RequestKey(r.Context())
+	if !ok {
 		respond(w, errorJSON("no subject string in context"), http.StatusInternalServerError)
 		return
 	}
@@ -260,7 +259,7 @@ func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			var res *graphql.Response
 
 			// Rate limit query
-			queryComplexity, qcErr := h.calculateQueryComplexity(ctx, q, *subject)
+			queryComplexity, qcErr := h.calculateQueryComplexity(ctx, q, rateLimitKey)
 			if qcErr != nil {
 				err := errors.New(
 					"invalid graphql query: "+strings.TrimPrefix(qcErr.Error(), "graphql: syntax error: "),
@@ -276,7 +275,6 @@ func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				// more than one error (for example, a list resolver).
 				res.Errors = expandResolverErrors(res.Errors)
 			} else {
-				rateLimitExceededCount.Inc()
 				err := errors.New(
 					"max query complexity exceeded",
 					errors.WithErrorCode(errors.ETooManyRequests),
@@ -342,7 +340,7 @@ func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	respond(w, resp, responseStatusCode)
 }
 
-func (h *httpHandler) calculateQueryComplexity(ctx context.Context, q query, subject string) (*queryComplexityResult, error) {
+func (h *httpHandler) calculateQueryComplexity(ctx context.Context, q query, rateLimitKey string) (*queryComplexityResult, error) {
 	// calculate query complexity. Per field costs come from @complexity directives in the schema.
 	queryCost, err := h.queryComplexityCalculator.Calculate(q.Query, q.Variables)
 	if err != nil {
@@ -350,27 +348,22 @@ func (h *httpHandler) calculateQueryComplexity(ctx context.Context, q query, sub
 	}
 	queryComplexityHistogram.Observe(float64(queryCost))
 
-	// Max Complexity of 0 disables rate limiting
-	if h.maxGraphqlComplexity == 0 {
+	// Take determines if the query needs to be rate limited
+	result := h.rateLimiter.Take(ctx, ratelimit.GraphQL, rateLimitKey, uint64(queryCost))
+	if result.Limit == 0 {
+		// Not checked, as when the store is down. A full bucket keeps clients that pace on remaining from backing off.
 		return &queryComplexityResult{
-			Throttled:          false,
 			RequestedQueryCost: queryCost,
 			MaxQueryCost:       h.maxGraphqlComplexity,
-			Remaining:          0,
+			Remaining:          h.maxGraphqlComplexity,
 		}, nil
 	}
 
-	// TakeMany determines if the query needs to be rate limited
-	_, remaining, _, ok, err := h.rateLimitStore.TakeMany(ctx, "graphql-"+subject, uint64(queryCost))
-	if err != nil {
-		return nil, err
-	}
-
 	return &queryComplexityResult{
-		Throttled:          !ok,
+		Throttled:          !result.Allowed,
 		RequestedQueryCost: queryCost,
 		MaxQueryCost:       h.maxGraphqlComplexity,
-		Remaining:          int(remaining),
+		Remaining:          int(result.Remaining),
 	}, nil
 }
 
