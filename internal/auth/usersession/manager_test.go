@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/audit/audittest"
@@ -23,9 +24,11 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/ratelimit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/ratelimit/memory"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/trn"
 )
 
@@ -78,6 +81,7 @@ func TestNewManager(t *testing.T) {
 				test.tharsisAPIURL,
 				test.tharsisUIURL,
 				true,
+				nil,
 			)
 
 			if test.expectErrorMessage != "" {
@@ -216,6 +220,29 @@ func TestManager_CreateSession(t *testing.T) {
 	username := "testuser"
 	password := "testpass"
 	email := "testuser@example.com"
+	mixedCaseUsername := "TestUser"
+	mixedCaseEmail := "TestUser@Example.com"
+
+	// passwordLogin mocks a password login that finds testuser.
+	passwordLogin := func(mockUserSessions *db.MockUserSessions, mockUsers *db.MockUsers, mockTx *db.MockTransactions, mockSigning *sign.MockJWTKeyManager, succeeds bool) {
+		user := &models.User{Metadata: models.ResourceMetadata{ID: userID}, Email: email}
+		require.NoError(t, user.SetPassword(password))
+		mockUsers.On("GetUserByTRN", mock.Anything, trn.TypeUser.Build(username)).Return(user, nil)
+		if !succeeds {
+			return
+		}
+
+		mockTx.On("BeginTx", mock.Anything).Return(context.Background(), nil)
+		mockTx.On("CommitTx", mock.Anything).Return(nil)
+		mockTx.On("RollbackTx", mock.Anything).Return(nil)
+		mockUserSessions.On("CreateUserSession", mock.Anything, mock.AnythingOfType("*models.UserSession")).
+			Return(&models.UserSession{UserID: userID, UserAgent: "test-agent", Metadata: models.ResourceMetadata{ID: sessionID}}, nil)
+		mockUserSessions.On("GetUserSessions", mock.Anything, mock.AnythingOfType("*db.GetUserSessionsInput")).Return(&db.UserSessionsResult{
+			UserSessions: []models.UserSession{},
+			PageInfo:     &pagination.PageInfo{TotalCount: pagination.StaticCount(0)},
+		}, nil)
+		mockSigning.On("GenerateToken", mock.Anything, mock.AnythingOfType("*sign.TokenInput")).Return([]byte("access-token"), nil).Times(3)
+	}
 
 	tests := []struct {
 		name               string
@@ -299,6 +326,52 @@ func TestManager_CreateSession(t *testing.T) {
 
 				mockSigning.On("GenerateToken", mock.Anything, mock.AnythingOfType("*sign.TokenInput")).Return([]byte("access-token"), nil).Times(3)
 			},
+		},
+		{
+			// Usernames are stored lowercase, so a username login ignores case.
+			name: "username login ignores case",
+			input: &CreateSessionInput{
+				Username:  &mixedCaseUsername,
+				Password:  &password,
+				UserAgent: "test-agent",
+			},
+			expectLogin: &audit.UserLoginDetails{Method: audit.UserLoginMethodPassword},
+			setupContext: func() context.Context {
+				return context.Background()
+			},
+			mockSetup: func(mockUserSessions *db.MockUserSessions, mockUsers *db.MockUsers, mockTx *db.MockTransactions, _ *auth.MockAuthenticator, mockSigning *sign.MockJWTKeyManager) {
+				passwordLogin(mockUserSessions, mockUsers, mockTx, mockSigning, true)
+			},
+		},
+		{
+			name: "email login",
+			input: &CreateSessionInput{
+				Username:  &email,
+				Password:  &password,
+				UserAgent: "test-agent",
+			},
+			expectLogin: &audit.UserLoginDetails{Method: audit.UserLoginMethodPassword},
+			setupContext: func() context.Context {
+				return context.Background()
+			},
+			mockSetup: func(mockUserSessions *db.MockUserSessions, mockUsers *db.MockUsers, mockTx *db.MockTransactions, _ *auth.MockAuthenticator, mockSigning *sign.MockJWTKeyManager) {
+				passwordLogin(mockUserSessions, mockUsers, mockTx, mockSigning, true)
+			},
+		},
+		{
+			name: "email login still matches the email exactly",
+			input: &CreateSessionInput{
+				Username:  &mixedCaseEmail,
+				Password:  &password,
+				UserAgent: "test-agent",
+			},
+			setupContext: func() context.Context {
+				return context.Background()
+			},
+			mockSetup: func(mockUserSessions *db.MockUserSessions, mockUsers *db.MockUsers, mockTx *db.MockTransactions, _ *auth.MockAuthenticator, mockSigning *sign.MockJWTKeyManager) {
+				passwordLogin(mockUserSessions, mockUsers, mockTx, mockSigning, false)
+			},
+			expectErrorMessage: ErrInvalidLoginCredentials.Error(),
 		},
 		{
 			name: "audit event fails",
@@ -424,6 +497,7 @@ func TestManager_CreateSession(t *testing.T) {
 				refreshTokenExpirationMinutes: 60 * time.Minute,
 				maxSessionsPerUser:            5,
 				userCredentialLoginEnabled:    test.name != "user credential login disabled",
+				failedLoginLimiter:            newDisabledFailedLoginLimiter(t),
 			}
 
 			ctx := test.setupContext()
@@ -453,6 +527,156 @@ func TestManager_CreateSession(t *testing.T) {
 		})
 	}
 }
+func TestManager_CreateSession_FailedLoginLimit(t *testing.T) {
+	password := "testpass"
+	user := &models.User{
+		Metadata: models.ResourceMetadata{ID: "22222222-3333-4444-8555-666666666666"},
+		Username: "testuser",
+		Email:    "testuser@example.com",
+	}
+	require.NoError(t, user.SetPassword(password))
+
+	newManager := func(t *testing.T, mockDBClient *db.Client, mockJWTKeyManager sign.JWTKeyManager) *sessionManager {
+		log, _ := logger.NewForTest()
+		failedLoginLimiter, err := ratelimit.NewFailedLoginLimiter(&config.Config{
+			FailedLoginCredentialsRateLimitCapacity:   2,
+			FailedLoginCredentialsRateLimitRefillRate: 1.0 / 60,
+			FailedLoginOIDCRateLimitCapacity:          2,
+			FailedLoginOIDCRateLimitRefillRate:        1.0 / 60,
+			FailedLoginIPRateLimitCapacity:            20,
+			FailedLoginIPRateLimitRefillRate:          1.0 / 30,
+		}, memory.New(t.Context()), log)
+		require.NoError(t, err)
+
+		return &sessionManager{
+			dbClient:                      mockDBClient,
+			jwtKeyManager:                 mockJWTKeyManager,
+			logger:                        log,
+			accessTokenExpirationMinutes:  15 * time.Minute,
+			refreshTokenExpirationMinutes: 60 * time.Minute,
+			maxSessionsPerUser:            5,
+			userCredentialLoginEnabled:    true,
+			failedLoginLimiter:            failedLoginLimiter,
+		}
+	}
+
+	loginFrom := func(ctx context.Context, manager *sessionManager, username, password string) error {
+		_, err := manager.CreateSession(ctx, &CreateSessionInput{Username: &username, Password: &password})
+		return err
+	}
+	login := func(manager *sessionManager, username, password string) error {
+		return loginFrom(context.Background(), manager, username, password)
+	}
+
+	t.Run("blocks after failed attempts, even with the right password", func(t *testing.T) {
+		mockUsers := db.NewMockUsers(t)
+		// Only the two allowed attempts look the user up; the blocked one doesn't check the password.
+		mockUsers.On("GetUserByTRN", mock.Anything, trn.TypeUser.Build("testuser")).Return(user, nil).Times(2)
+		manager := newManager(t, &db.Client{Users: mockUsers}, &sign.MockJWTKeyManager{})
+
+		assert.Equal(t, ErrInvalidLoginCredentials, login(manager, "testuser", "wrong"))
+		// The email form of the username counts against the same account.
+		assert.Equal(t, ErrInvalidLoginCredentials, login(manager, "testuser@example.com", "wrong"))
+		assert.Equal(t, ErrInvalidLoginCredentials, login(manager, "testuser", password))
+	})
+
+	t.Run("failures from another IP don't block the owner", func(t *testing.T) {
+		mockUsers := db.NewMockUsers(t)
+		// Two lookups from the attacker's IP, none for its blocked attempt, and one from the owner's IP.
+		mockUsers.On("GetUserByTRN", mock.Anything, trn.TypeUser.Build("testuser")).Return(user, nil).Times(3)
+		manager := newManager(t, &db.Client{Users: mockUsers}, &sign.MockJWTKeyManager{})
+		attacker := auth.WithClientIP(context.Background(), "10.0.0.1")
+		owner := auth.WithClientIP(context.Background(), "10.0.0.2")
+
+		for i := 0; i < 3; i++ {
+			assert.Equal(t, ErrInvalidLoginCredentials, loginFrom(attacker, manager, "testuser", "wrong"))
+		}
+		// Not blocked, so the password is checked.
+		assert.Equal(t, ErrInvalidLoginCredentials, loginFrom(owner, manager, "testuser", "wrong"))
+	})
+
+	t.Run("lookup errors don't count", func(t *testing.T) {
+		mockUsers := db.NewMockUsers(t)
+		dbErr := errors.New("db down")
+		// More errors than the capacity of 2, then a wrong password that is still checked.
+		mockUsers.On("GetUserByTRN", mock.Anything, trn.TypeUser.Build("testuser")).Return(nil, dbErr).Times(3)
+		mockUsers.On("GetUserByTRN", mock.Anything, trn.TypeUser.Build("testuser")).Return(user, nil).Once()
+		manager := newManager(t, &db.Client{Users: mockUsers}, &sign.MockJWTKeyManager{})
+
+		for i := 0; i < 3; i++ {
+			assert.Equal(t, dbErr, login(manager, "testuser", password))
+		}
+		assert.Equal(t, ErrInvalidLoginCredentials, login(manager, "testuser", "wrong"))
+	})
+
+	t.Run("failures are logged without what was typed", func(t *testing.T) {
+		mockUsers := db.NewMockUsers(t)
+		mockUsers.On("GetUserByTRN", mock.Anything, trn.TypeUser.Build("my-password")).Return(nil, nil).Once()
+		mockUsers.On("GetUserByTRN", mock.Anything, trn.TypeUser.Build("testuser")).Return(user, nil).Once()
+		manager := newManager(t, &db.Client{Users: mockUsers}, &sign.MockJWTKeyManager{})
+		log, observed := logger.NewForTest()
+		manager.logger = log
+		ctx := auth.WithClientIP(context.Background(), "10.0.0.1")
+
+		assert.Equal(t, ErrInvalidLoginCredentials, loginFrom(ctx, manager, "my-password", "wrong"))
+		assert.Equal(t, ErrInvalidLoginCredentials, loginFrom(ctx, manager, "testuser", "wrong"))
+
+		entries := observed.FilterMessage("Failed login attempt").All()
+		require.Len(t, entries, 2)
+		assert.Equal(t, map[string]any{"reason": "user not found", "clientIP": "10.0.0.1"}, entries[0].ContextMap())
+		assert.Equal(t, map[string]any{"reason": "invalid password", "clientIP": "10.0.0.1", "userID": user.Metadata.ID}, entries[1].ContextMap())
+	})
+
+	t.Run("email mismatches count", func(t *testing.T) {
+		mockUsers := db.NewMockUsers(t)
+		// The two mismatches look the user up; the blocked login doesn't.
+		mockUsers.On("GetUserByTRN", mock.Anything, trn.TypeUser.Build("testuser")).Return(user, nil).Times(2)
+		manager := newManager(t, &db.Client{Users: mockUsers}, &sign.MockJWTKeyManager{})
+
+		for i := 0; i < 3; i++ {
+			assert.Equal(t, ErrInvalidLoginCredentials, login(manager, "testuser@other.com", password))
+		}
+	})
+
+	t.Run("blocks unknown users the same way", func(t *testing.T) {
+		mockUsers := db.NewMockUsers(t)
+		mockUsers.On("GetUserByTRN", mock.Anything, trn.TypeUser.Build("nobody")).Return(nil, nil).Times(2)
+		manager := newManager(t, &db.Client{Users: mockUsers}, &sign.MockJWTKeyManager{})
+
+		for i := 0; i < 3; i++ {
+			assert.Equal(t, ErrInvalidLoginCredentials, login(manager, "nobody", "wrong"))
+		}
+	})
+
+	t.Run("successful logins do not count", func(t *testing.T) {
+		mockUsers := db.NewMockUsers(t)
+		mockUsers.On("GetUserByTRN", mock.Anything, trn.TypeUser.Build("testuser")).Return(user, nil)
+		mockTransactions := db.NewMockTransactions(t)
+		mockTransactions.On("BeginTx", mock.Anything).Return(context.Background(), nil)
+		mockTransactions.On("CommitTx", mock.Anything).Return(nil)
+		mockTransactions.On("RollbackTx", mock.Anything).Return(nil)
+		mockUserSessions := db.NewMockUserSessions(t)
+		mockUserSessions.On("CreateUserSession", mock.Anything, mock.Anything).
+			Return(&models.UserSession{UserID: user.Metadata.ID, Metadata: models.ResourceMetadata{ID: "01234567-89ab-cdef-0123-456789abcdef"}}, nil)
+		mockUserSessions.On("GetUserSessions", mock.Anything, mock.Anything).Return(&db.UserSessionsResult{
+			PageInfo: &pagination.PageInfo{TotalCount: pagination.StaticCount(0)},
+		}, nil)
+		mockJWTKeyManager := &sign.MockJWTKeyManager{}
+		mockJWTKeyManager.On("GenerateToken", mock.Anything, mock.Anything).Return([]byte("token"), nil)
+
+		dbClient := &db.Client{Users: mockUsers, Transactions: mockTransactions, UserSessions: mockUserSessions}
+		audittest.Stub(t, dbClient)
+		manager := newManager(t, dbClient, mockJWTKeyManager)
+
+		// More successful logins than the capacity, with one failure in between.
+		require.NoError(t, login(manager, "testuser", password))
+		assert.Equal(t, ErrInvalidLoginCredentials, login(manager, "testuser", "wrong"))
+		for i := 0; i < 3; i++ {
+			require.NoError(t, login(manager, "testuser", password), "login %d", i+1)
+		}
+	})
+}
+
 func TestManager_RefreshSession(t *testing.T) {
 	sessionID := "01234567-89ab-cdef-0123-456789abcdef"
 	userID := "11111111-2222-4333-8444-555555555555"
@@ -1457,6 +1681,14 @@ func (m *mockJWT) Clone() (jwt.Token, error)                             { retur
 func (m *mockJWT) Iterate(context.Context) jwt.Iterator                  { return nil }
 func (m *mockJWT) Walk(context.Context, jwt.Visitor) error               { return nil }
 func (m *mockJWT) AsMap(context.Context) (map[string]interface{}, error) { return nil, nil }
+
+// newDisabledFailedLoginLimiter allows every login and runs its credential check.
+func newDisabledFailedLoginLimiter(t *testing.T) ratelimit.FailedLoginLimiter {
+	limiter := ratelimit.NewMockFailedLoginLimiter(t)
+	limiter.On("Do", mock.Anything, mock.Anything, mock.Anything).
+		Return(func(_ context.Context, _ ratelimit.LoginKey, fn func() error) error { return fn() }).Maybe()
+	return limiter
+}
 
 // sessionTestIDPToken returns an unsigned JWT from issuer. CreateSession's authenticator is mocked, so only its
 // issuer is read.

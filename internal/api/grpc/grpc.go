@@ -12,7 +12,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/api/grpc/servers"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/apiserver/config"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/auth"
-	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin/ratelimitstore"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/ratelimit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	log "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	pb "gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/protos/gen"
@@ -29,7 +29,7 @@ type ServerOptions struct {
 	Authenticator   auth.Authenticator
 	APIServerConfig *config.Config
 	ServiceCatalog  *services.Catalog
-	RateLimitStore  ratelimitstore.Store
+	RateLimiter     ratelimit.Limiter
 }
 
 // Server implements functions needed to configure, start and stop the gRPC server.
@@ -54,7 +54,7 @@ func NewServer(ctx context.Context, options *ServerOptions) *Server {
 			interceptors.DrainStream(drainCtx),
 			interceptors.AuthenticationStream(options.Authenticator),
 			interceptors.SubjectStream(),
-			interceptors.RateLimiterStream(options.RateLimitStore),
+			interceptors.RateLimiterStream(options.RateLimiter),
 		),
 		grpc.ChainUnaryInterceptor(
 			interceptors.RequestIDUnary(),
@@ -63,7 +63,7 @@ func NewServer(ctx context.Context, options *ServerOptions) *Server {
 			interceptors.ErrorHandlerUnary(options.Logger),
 			interceptors.AuthenticationUnary(options.Authenticator),
 			interceptors.SubjectUnary(),
-			interceptors.RateLimiterUnary(options.RateLimitStore),
+			interceptors.RateLimiterUnary(options.RateLimiter),
 		),
 		grpc.KeepaliveParams(keepalive.ServerParameters{
 			// Max time that a connection can exist without any active RPCs

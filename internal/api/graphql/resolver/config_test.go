@@ -190,3 +190,38 @@ func TestFilterSensitiveFields(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigRateLimits(t *testing.T) {
+	rateLimits := (&ConfigResolver{cfg: &config.Config{
+		HTTPRateLimitCapacity:                     90,
+		HTTPRateLimitRefillRate:                   30,
+		GraphQLRateLimitCapacity:                  4000,
+		GraphQLRateLimitRefillRate:                2000,
+		FailedLoginCredentialsRateLimitCapacity:   5,
+		FailedLoginCredentialsRateLimitRefillRate: 1.0 / 60,
+		FailedLoginOIDCRateLimitCapacity:          30,
+		FailedLoginOIDCRateLimitRefillRate:        0.1,
+		FailedLoginIPRateLimitCapacity:            20,
+		FailedLoginIPRateLimitRefillRate:          1.0 / 30,
+	}}).RateLimits()
+
+	tests := []struct {
+		name             string
+		limit            *RateLimitConfigResolver
+		expectCapacity   int32
+		expectRefillRate float64
+	}{
+		{name: "http", limit: rateLimits.HTTP(), expectCapacity: 90, expectRefillRate: 30},
+		{name: "graphql", limit: rateLimits.GraphQL(), expectCapacity: 4000, expectRefillRate: 2000},
+		{name: "failed login account", limit: rateLimits.FailedLoginCredentials(), expectCapacity: 5, expectRefillRate: 1.0 / 60},
+		{name: "failed login OIDC", limit: rateLimits.FailedLoginOIDC(), expectCapacity: 30, expectRefillRate: 0.1},
+		{name: "failed login IP", limit: rateLimits.FailedLoginIP(), expectCapacity: 20, expectRefillRate: 1.0 / 30},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.expectCapacity, test.limit.Capacity())
+			assert.Equal(t, test.expectRefillRate, test.limit.RefillRate())
+		})
+	}
+}

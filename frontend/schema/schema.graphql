@@ -842,12 +842,12 @@ type Config {
   emailEphemeralRetentionDays: Int!
   emailFooter: String
   federatedRegistryTrustPolicies: [FederatedRegistryTrustPolicy!]!
-  httpRateLimit: Int!
+  httpRateLimit: Int! @deprecated(reason: "Use rateLimits.http.capacity instead.")
   internalRunners: [RunnerConfig!]!
   jwtIssuerUrl: String!
   jwtSigningKeyDecommissionPeriodDays: Int!
   jwtSigningKeyRotationPeriodDays: Int!
-  maxGraphQlComplexity: Int!
+  maxGraphQlComplexity: Int! @deprecated(reason: "Use rateLimits.graphql.capacity instead.")
   mcpServerConfig: MCPServerConfig!
   moduleRegistryMaxUploadSize: Int!
   oauthProviders: [IdpConfig!]!
@@ -862,6 +862,7 @@ type Config {
   otelTraceType: String
   rateLimitStorePluginData: [KeyValueEntry!]!
   rateLimitStorePluginType: String!
+  rateLimits: RateLimitsConfig!
   scimTokenMaxExpirationDays: Int!
   secretManagerPluginData: [KeyValueEntry!]!
   secretManagerPluginType: String!
@@ -3332,6 +3333,34 @@ type Query {
   version: Version!
   workspace(fullPath: String!): Workspace @deprecated(reason: "Use node query instead, which accepts a TRN (Tharsis Resource Name)")
   workspaces(after: String, before: String, favorites: Boolean, first: Int, groupId: String, groupPath: String, labelFilter: WorkspaceLabelsFilter, last: Int, search: String, sort: WorkspaceSort): WorkspaceConnection!
+}
+
+type RateLimitConfig {
+  capacity: Int!
+  refillRate: Float!
+}
+
+"""
+The API's rate limits. Each is a token bucket: capacity is the most a caller can use at once, and refillRate the
+tokens it earns back per second.
+"""
+type RateLimitsConfig {
+  """Failed password and client secret logins, per account and client IP."""
+  failedLoginCredentials: RateLimitConfig!
+
+  """Failed password logins, per client IP across all accounts."""
+  failedLoginIp: RateLimitConfig!
+
+  """Failed OIDC token logins, per service account and client IP."""
+  failedLoginOidc: RateLimitConfig!
+
+  """
+  GraphQL query cost, per caller. The capacity is also the largest cost of one query.
+  """
+  graphql: RateLimitConfig!
+
+  """HTTP and gRPC requests, per caller."""
+  http: RateLimitConfig!
 }
 
 input ReconcileWorkspaceInput {

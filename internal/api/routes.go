@@ -23,6 +23,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/core/sign"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/mcp"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/plugin"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/ratelimit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/services"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/tfe"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/ui"
@@ -54,6 +55,7 @@ func BuildRouter(
 	checkpointKeyManager sign.CheckpointKeyManager,
 	outboundHTTPClient *http.Client,
 	apiVersion string,
+	rateLimiter ratelimit.Limiter,
 ) (chi.Router, error) {
 	resolverState := resolver.State{
 		Config:         cfg,
@@ -74,9 +76,9 @@ func BuildRouter(
 	graphqlHandler, err := graphql.NewGraphQL(
 		&resolverState,
 		logger,
-		pluginCatalog.GraphqlRateLimitStore,
+		rateLimiter,
 		authenticator,
-		cfg.MaxGraphQLComplexity,
+		cfg.GraphQLRateLimitCapacity,
 		cfg.MaxGraphQLRequestBodySize,
 		maxSubscriptionDuration,
 		cfg.TharsisUIURL,
@@ -115,7 +117,7 @@ func BuildRouter(
 		middleware.HTTPRateLimiterMiddleware(
 			logger,
 			respWriter,
-			pluginCatalog.HTTPRateLimitStore,
+			rateLimiter,
 		),
 		// Caps unauthenticated request bodies, so it runs after authentication sets the caller.
 		middleware.NewHTTPBodyLimitMiddleware(),

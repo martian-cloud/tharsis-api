@@ -89,9 +89,9 @@ func (r *ConfigResolver) OIDCInternalIdentityProviderClientID() string {
 	return auth.TharsisOAuthClientID
 }
 
-// MaxGraphQLComplexity resolver
+// MaxGraphQLComplexity resolver. It reports the GraphQL rate limit capacity, which is the largest cost of one query.
 func (r *ConfigResolver) MaxGraphQLComplexity() int32 {
-	return int32(r.cfg.MaxGraphQLComplexity)
+	return int32(r.cfg.GraphQLRateLimitCapacity)
 }
 
 // ModuleRegistryMaxUploadSize resolver
@@ -109,9 +109,14 @@ func (r *ConfigResolver) VCSRepositorySizeLimit() int32 {
 	return int32(r.cfg.VCSRepositorySizeLimit)
 }
 
-// HTTPRateLimit resolver
+// HTTPRateLimit resolver returns the HTTP rate limit capacity, the same value sent in X-RateLimit-Limit.
 func (r *ConfigResolver) HTTPRateLimit() int32 {
-	return int32(r.cfg.HTTPRateLimit)
+	return int32(r.cfg.HTTPRateLimitCapacity)
+}
+
+// RateLimits resolver
+func (r *ConfigResolver) RateLimits() *RateLimitsConfigResolver {
+	return &RateLimitsConfigResolver{cfg: r.cfg}
 }
 
 // OtelTraceEnabled resolver
@@ -369,6 +374,52 @@ func (r *ConfigResolver) AdminLogTailStorePluginData() []*PluginDataEntryResolve
 // MCPServerConfig resolver
 func (r *ConfigResolver) MCPServerConfig() *MCPServerConfigResolver {
 	return &MCPServerConfigResolver{cfg: &r.cfg.MCPServerConfig}
+}
+
+// RateLimitsConfigResolver resolves the rate limits config
+type RateLimitsConfigResolver struct {
+	cfg *config.Config
+}
+
+// HTTP resolver
+func (r *RateLimitsConfigResolver) HTTP() *RateLimitConfigResolver {
+	return &RateLimitConfigResolver{capacity: r.cfg.HTTPRateLimitCapacity, refillRate: r.cfg.HTTPRateLimitRefillRate}
+}
+
+// GraphQL resolver
+func (r *RateLimitsConfigResolver) GraphQL() *RateLimitConfigResolver {
+	return &RateLimitConfigResolver{capacity: r.cfg.GraphQLRateLimitCapacity, refillRate: r.cfg.GraphQLRateLimitRefillRate}
+}
+
+// FailedLoginCredentials resolver
+func (r *RateLimitsConfigResolver) FailedLoginCredentials() *RateLimitConfigResolver {
+	return &RateLimitConfigResolver{capacity: r.cfg.FailedLoginCredentialsRateLimitCapacity, refillRate: r.cfg.FailedLoginCredentialsRateLimitRefillRate}
+}
+
+// FailedLoginOIDC resolver
+func (r *RateLimitsConfigResolver) FailedLoginOIDC() *RateLimitConfigResolver {
+	return &RateLimitConfigResolver{capacity: r.cfg.FailedLoginOIDCRateLimitCapacity, refillRate: r.cfg.FailedLoginOIDCRateLimitRefillRate}
+}
+
+// FailedLoginIP resolver
+func (r *RateLimitsConfigResolver) FailedLoginIP() *RateLimitConfigResolver {
+	return &RateLimitConfigResolver{capacity: r.cfg.FailedLoginIPRateLimitCapacity, refillRate: r.cfg.FailedLoginIPRateLimitRefillRate}
+}
+
+// RateLimitConfigResolver resolves one rate limit
+type RateLimitConfigResolver struct {
+	capacity   int
+	refillRate float64
+}
+
+// Capacity resolver
+func (r *RateLimitConfigResolver) Capacity() int32 {
+	return int32(r.capacity)
+}
+
+// RefillRate resolver
+func (r *RateLimitConfigResolver) RefillRate() float64 {
+	return r.refillRate
 }
 
 // MCPServerConfigResolver resolves MCP server config

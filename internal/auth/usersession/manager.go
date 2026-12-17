@@ -27,6 +27,7 @@ import (
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/gid"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/models/types"
+	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/internal/ratelimit"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/errors"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/logger"
 	"gitlab.com/infor-cloud/martian-cloud/tharsis/tharsis-api/pkg/pagination"
@@ -137,6 +138,7 @@ type sessionManager struct {
 	enableSecureCookies           bool
 	tharsisUIDomain               string
 	userCredentialLoginEnabled    bool
+	failedLoginLimiter            ratelimit.FailedLoginLimiter
 }
 
 // NewManager creates a new Manager instance
@@ -151,6 +153,7 @@ func NewManager(
 	tharsisAPIURL string,
 	tharsisUIURL string,
 	userCredentialLoginEnabled bool,
+	failedLoginLimiter ratelimit.FailedLoginLimiter,
 ) (Manager, error) {
 	parsedUIURL, err := url.Parse(tharsisUIURL)
 	if err != nil {
@@ -168,6 +171,7 @@ func NewManager(
 		enableSecureCookies:           SecureCookiesEnabled(tharsisAPIURL),
 		tharsisUIDomain:               parsedUIURL.Hostname(),
 		userCredentialLoginEnabled:    userCredentialLoginEnabled,
+		failedLoginLimiter:            failedLoginLimiter,
 	}, nil
 }
 
@@ -413,34 +417,12 @@ func (u *sessionManager) CreateSession(ctx context.Context, input *CreateSession
 			return nil, errors.New("user credential login is disabled", errors.WithErrorCode(errors.EInvalid))
 		}
 
-		// User can login with either username or email
-		usernameToSearch := *input.Username
-		if strings.Contains(usernameToSearch, "@") {
-			// Remove email domain if username is an email
-			parts := strings.Split(usernameToSearch, "@")
-			usernameToSearch = parts[0]
-		}
-
-		u, err := u.dbClient.Users.GetUserByTRN(ctx, trn.TypeUser.Build(usernameToSearch))
+		passwordUser, err := u.verifyPasswordLogin(ctx, *input.Username, *input.Password)
 		if err != nil {
 			return nil, err
 		}
 
-		if u == nil {
-			return nil, ErrInvalidLoginCredentials
-		}
-
-		// if an email was used to login, check if email matches
-		if usernameToSearch != *input.Username && u.Email != *input.Username {
-			return nil, ErrInvalidLoginCredentials
-		}
-
-		// Verify password
-		if ok := u.VerifyPassword(*input.Password); !ok {
-			return nil, ErrInvalidLoginCredentials
-		}
-
-		user = u
+		user = passwordUser
 		loginMethod = audit.UserLoginMethodPassword
 	} else {
 		return nil, errors.New("either token or username and password must be provided", errors.WithErrorCode(errors.EInvalid))
@@ -515,6 +497,48 @@ func (u *sessionManager) CreateSession(ctx context.Context, input *CreateSession
 		Session:      session,
 		ExpiresIn:    expiresIn(accessTokenExpiration),
 	}, nil
+}
+
+// verifyPasswordLogin returns the user a username or email and password log in as.
+func (u *sessionManager) verifyPasswordLogin(ctx context.Context, login string, password string) (*models.User, error) {
+	var user *models.User
+	err := u.failedLoginLimiter.Do(ctx, ratelimit.UserLoginKey(login), func() error {
+		found, err := u.dbClient.Users.GetUserByTRN(ctx, trn.TypeUser.Build(auth.ParseUsername(login)))
+		if err != nil {
+			return err
+		}
+
+		var reason string
+		switch {
+		case found == nil:
+			reason = "user not found"
+		// ParseUsername lowercases, so email logins are detected by their "@".
+		case strings.Contains(login, "@") && found.Email != login:
+			reason = "email does not match"
+		case !found.VerifyPassword(password):
+			reason = "invalid password"
+		default:
+			user = found
+			return nil
+		}
+
+		// Never logs what was typed, which may be a password entered as the username.
+		fields := []any{"reason", reason, "clientIP", auth.GetClientIP(ctx)}
+		if found != nil {
+			fields = append(fields, "userID", found.Metadata.ID)
+		}
+		u.logger.WithContextFields(ctx).Infow("Failed login attempt", fields...)
+		return ErrInvalidLoginCredentials
+	})
+	// A block looks like a wrong password, so it doesn't reveal the account.
+	if goerrors.Is(err, ratelimit.ErrLoginBlocked) {
+		return nil, ErrInvalidLoginCredentials
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return user, nil
 }
 
 // RefreshSession validates a refresh token and returns new tokens
